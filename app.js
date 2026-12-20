@@ -70,14 +70,13 @@ import {
 
 // ─── 1. FIREBASE CONFIG ─────────────────────────────────────
 const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCjqkvKOn4_xMc56wy4OI25Se9iDq4E25g",
-  authDomain: "onlineearning-cv.firebaseapp.com",
-  databaseURL: "https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "onlineearning-cv",
-  storageBucket: "onlineearning-cv.firebasestorage.app",
-  messagingSenderId: "261086044613",
-  appId: "1:261086044613:web:a04b593fdd7b7e1b9eabac",
-  measurementId: "G-MNX5V3YEJJ"
+  apiKey: "AIzaSyD55XeOJ88k_BfZPJifg0Yit8ZNCLLUPlU",
+  authDomain: "pay-earndesk.firebaseapp.com",
+  databaseURL: "https://gmailpay-earndesk-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "gmailpay-earndesk",
+  storageBucket: "gmailpay-earndesk.firebasestorage.app",
+  messagingSenderId: "134455924253",
+  appId: "1:134455924253:web:9ef1ad140625f01d5218f4",
 };
 
 // ─── 2. ADMIN ACCOUNTS & ROLES ──────────────────────────────
@@ -17154,24 +17153,15 @@ window.toggleGlobalSiteLook = async function () {
   });
 })();
 
-// RULE: Sync latest deployed version from Realtime Database (earningPlatform/settings/appVersion) to all Home page badges
+// RULE: Auto-sync latest deployed app.js?v=X.Y.Z version to all Home page version badges
 (function syncLiveVersionToHomepage() {
-  const DEFAULT_VER = "v11.1.4";
-  const applyVer = (verText) => {
-    document.querySelectorAll(".gpe-live-version").forEach((el) => {
-      el.textContent = `NEW • ${verText}`;
-    });
-  };
-  applyVer(`${DEFAULT_VER} (21 Dec 2026)`);
   try {
-    onValue(ref(db, "earningPlatform/settings/appVersion"), (snap) => {
-      const val = snap.val();
-      if (val) {
-        applyVer(String(val));
-      } else {
-        const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
-        update(ref(db, "earningPlatform/settings"), { appVersion: `${DEFAULT_VER} (${today})` }).catch(() => {});
-      }
+    const s = document.querySelector('script[src*="app.js?v="]');
+    const m = s && s.getAttribute("src").match(/v=([^&]+)/);
+    const ver = m ? `v${m[1]}` : "v11.0.7";
+    const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+    document.querySelectorAll(".gpe-live-version").forEach((el) => {
+      el.textContent = `NEW • ${ver} (${today})`;
     });
   } catch (_) {}
 })();
