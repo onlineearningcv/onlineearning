@@ -1,0 +1,122 @@
+{
+  "hosting": [
+    {
+      "site": "gpe-official",
+      "public": ".",
+      "cleanUrls": true,
+      "trailingSlash": false,
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**",
+        "*.apk",
+        "**/*.apk",
+        "telegram_bot/**",
+        "migration_package/**",
+        "legacy_redirect/**",
+        "*.bat",
+        "**/*.bat",
+        "*.sh",
+        "**/*.sh",
+        "database.rules.json",
+        "firestore.rules",
+        "firestore.indexes.json",
+        "patch_*.js"
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ],
+      "headers": [
+        {
+          "source": "/sitemap.xml",
+          "headers": [
+            { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+            { "key": "Cache-Control", "value": "public, max-age=3600" }
+          ]
+        },
+        {
+          "source": "/robots.txt",
+          "headers": [
+            { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+            { "key": "Cache-Control", "value": "public, max-age=3600" }
+          ]
+        },
+        {
+          "source": "**/*.@(jpg|jpeg|gif|png|webp|svg|ico|woff|woff2)",
+          "headers": [
+            { "key": "Cache-Control", "value": "public, max-age=604800" }
+          ]
+        },
+        {
+          "source": "**",
+          "headers": [
+            { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+            { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
+            { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" },
+            { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+            { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(self)" }
+          ]
+        }
+      ]
+    },
+    {
+      "site": "pay-earndesk-admin",
+      "public": "legacy_redirect",
+      "cleanUrls": true,
+      "redirects": [
+        {
+          "source": "/**",
+          "destination": "https://gpe-official.web.app",
+          "type": 301
+        }
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ]
+    },
+    {
+      "site": "pay-earndesk",
+      "public": ".",
+      "cleanUrls": true,
+      "trailingSlash": false,
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**",
+        "*.apk",
+        "**/*.apk",
+        "telegram_bot/**",
+        "migration_package/**",
+        "legacy_redirect/**",
+        "*.bat",
+        "**/*.bat",
+        "*.sh",
+        "**/*.sh",
+        "database.rules.json",
+        "firestore.rules",
+        "firestore.indexes.json",
+        "patch_*.js"
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ]
+    }
+  ],
+  "database": {
+    "rules": "database.rules.json"
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}
