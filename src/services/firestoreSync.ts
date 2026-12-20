@@ -1,0 +1,1448 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ADMIN_EMAIL,
+  OperationType,
+  db,
+  handleFirestoreError,
+} from '../firebase';
+import { createInitialState, nowLabel, todayShort } from '../store/portalStore';
+import type {
+  AffiliateVideo,
+  AppSettings,
+  ComplaintTicket,
+  ContactMessage,
+  NoticeCategory,
+  NoticeItem,
+  ReferralEntry,
+  SavedPaymentDetails,
+  SpecialTaskConfig,
+  SpecialTaskRequest,
+  TaskDefinition,
+  TaskSubmission,
+  TelegramSettings,
+  UserAccount,
+  UserAccountStatus,
+  WithdrawalMethod,
+  WithdrawalRecord,
+  WorkerRecord,
+} from '../types';
+
+/**
+ * Exact RTDB path map mirrored 1:1 with the OnlineEarning migration schema
+ * (`earningPlatform/...`) while live persistence runs against the provisioned
+ * Cloud Firestore database.
+ */
+export const RTDB_PATHS = {
+  root: 'earningPlatform',
+  users: (uid: string) => `earningPlatform/users/${uid}`,
+  tasks: (taskId: string) => `earningPlatform/tasks/${taskId}`,
+  submissions: (subId: string) => `earningPlatform/submissions/${subId}`,
+  withdrawals: (wdId: string) => `earningPlatform/withdrawals/${wdId}`,
+  complaints: (id: string) => `earningPlatform/complaints/${id}`,
+  affiliateSubmissions: (id: string) => `earningPlatform/affiliateSubmissions/${id}`,
+  workers: (uid: string) => `earningPlatform/workers/${uid}`,
+  recycleBin: (id: string) => `earningPlatform/recycleBin/${id}`,
+  inspectSessions: (id: string) => `earningPlatform/inspectSessions/${id}`,
+  specialTaskConfig: 'earningPlatform/specialTaskConfig',
+  specialTaskRequests: (uid: string) => `earningPlatform/specialTaskRequests/${uid}`,
+  telegramSettings: 'earningPlatform/telegramSettings',
+  settings: 'earningPlatform/settings',
+} as const;
+
+export const DEFAULT_SPECIAL_TASK_CONFIG: SpecialTaskConfig = {
+  app1: 'https://onlineearning.cv/services.html',
+  app2: 'https://onlineearning.cv/notices.html',
+  tutorial: 'https://onlineearning.cv/faq.html',
+  adminPass: 'OE@Task2026',
+  tgChannel: 'https://t.me/onlineearning_official',
+  tgGroup: 'https://t.me/onlineearning_help',
+};
+
+export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
+  botToken: '',
+  channelUrl: 'https://t.me/onlineearning_official',
+  groupUrl: 'https://t.me/onlineearning_help',
+  forceJoin: false,
+};
+
+function clampStr(val: string, max: number): string {
+  return String(val ?? '').trim().slice(0, max);
+}
+
+function makeRefCode(name: string): string {
+  const clean = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'OEUSR';
+  const rand = Math.floor(100 + Math.random() * 899);
+  return `${clean}${rand}`.slice(0, 12);
+}
+
+function makeAppId(): string {
+  return `OE-${Math.floor(100000 + Math.random() * 899999)}`;
+}
+
+function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `id_${Date.now()}`;
+}
+
+export function isUserAdminClaim(user: User | null): boolean {
+  return Boolean(
+    user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL
+  );
+}
+
+const inFlightProfiles = new Map<
+  string,
+  Promise<{ profile: UserAccount; isAdmin: boolean }>
+>();
+
+export function ensureUserProfile(
+  fbUser: User,
+  pendingReferralCode?: string
+): Promise<{ profile: UserAccount; isAdmin: boolean }> {
+  const uid = fbUser.uid;
+  const existing = inFlightProfiles.get(uid);
+  if (existing) return existing;
+
+  const promise = ensureUserProfileInternal(fbUser, pendingReferralCode).finally(
+    () => {
+      inFlightProfiles.delete(uid);
+    }
+  );
+  inFlightProfiles.set(uid, promise);
+  return promise;
+}
+
+async function ensureUserProfileInternal(
+  fbUser: User,
+  pendingReferralCode?: string
+): Promise<{ profile: UserAccount; isAdmin: boolean }> {
+  const uid = fbUser.uid;
+  const userPath = `users/${uid}`;
+  const privatePath = `users/${uid}/private/info`;
+
+  let isAdmin = isUserAdminClaim(fbUser);
+  if (!isAdmin) {
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', uid));
+      if (adminSnap.exists()) isAdmin = true;
+    } catch {
+      // Non-admins may not have an admins doc; keep false
+    }
+  }
+
+  const displayName = clampStr(
+    fbUser.displayName ||
+      fbUser.email?.split('@')[0] ||
+      fbUser.phoneNumber ||
+      'OnlineEarning Member',
+    80
+  );
+  const safeEmail = clampStr(fbUser.email || '', 160);
+  const safePhone = clampStr(fbUser.phoneNumber || '', 20);
+  const refCode = makeRefCode(displayName);
+  const appId = makeAppId();
+  const joinedAt = todayShort();
+  const cleanRef = pendingReferralCode
+    ? clampStr(pendingReferralCode.toUpperCase().replace(/[^A-Z0-9]/g, ''), 24)
+    : '';
+
+  const userRef = doc(db, 'users', uid);
+  const privRef = doc(db, 'users', uid, 'private', 'info');
+
+  let txResult: {
+    userData: Record<string, unknown>;
+    privData: Record<string, unknown>;
+  };
+
+  try {
+    txResult = await runTransaction(db, async (tx) => {
+      const profileSnap = await tx.get(userRef);
+      const privSnap = await tx.get(privRef);
+
+      let userData: Record<string, unknown>;
+      let privData: Record<string, unknown>;
+
+      if (!profileSnap.exists()) {
+        const newDoc = {
+          uid,
+          appId,
+          name: displayName,
+          balance: 0,
+          totalEarned: 0,
+          referralCode: refCode,
+          ...(cleanRef ? { referredBy: cleanRef } : {}),
+          verifiedGmails: 0,
+          activeReferrals: 0,
+          specialLoginBoxes: [] as number[],
+          whatsappShares: 0,
+          status: 'active' as UserAccountStatus,
+          mobileVerified: Boolean(fbUser.phoneNumber),
+          adminWarning: '',
+          adminWarningDismissed: true,
+          isTelegramVerified: false,
+          joinedAt,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        tx.set(userRef, newDoc);
+        userData = { ...newDoc };
+      } else {
+        userData = profileSnap.data() as Record<string, unknown>;
+      }
+
+      if (!privSnap.exists()) {
+        const privateDoc = {
+          uid,
+          email: safeEmail,
+          phone: safePhone,
+          upiId: '',
+          bankHolder: displayName,
+          bankAccount: '',
+          bankIfsc: '',
+          voucherType: 'Amazon Voucher' as const,
+          voucherEmail: safeEmail,
+          updatedAt: serverTimestamp(),
+        };
+        tx.set(privRef, privateDoc);
+        privData = { ...privateDoc };
+      } else {
+        privData = privSnap.data() as Record<string, unknown>;
+      }
+
+      return { userData, privData };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${userPath} (or ${privatePath})`);
+  }
+
+  return {
+    isAdmin,
+    profile: mapUserDoc(uid, txResult.userData, txResult.privData, isAdmin),
+  };
+}
+
+export function mapUserDoc(
+  uid: string,
+  data: Record<string, unknown>,
+  privData: Record<string, unknown> = {},
+  forceAdmin = false
+): UserAccount {
+  const statusRaw = String(data.status || 'active');
+  const status: UserAccountStatus =
+    statusRaw === 'suspended' || statusRaw === 'pending_review' ? statusRaw : 'active';
+  return {
+    id: uid,
+    appId: String(data.appId || 'OE-000000'),
+    name: String(data.name || 'Member'),
+    email: String(privData.email || data.email || ''),
+    phone: String(privData.phone || data.phone || ''),
+    mobileVerified: Boolean(data.mobileVerified),
+    status,
+    password: '',
+    role: forceAdmin ? 'admin' : 'user',
+    balance: Number(data.balance || 0),
+    pendingHold: 0,
+    totalEarned: Number(data.totalEarned || 0),
+    referralCode: String(data.referralCode || 'OEUSER'),
+    referredBy: data.referredBy ? String(data.referredBy) : undefined,
+    verifiedGmails: Number(data.verifiedGmails || 0),
+    activeReferrals: Number(data.activeReferrals || 0),
+    specialLoginBoxes: Array.isArray(data.specialLoginBoxes)
+      ? (data.specialLoginBoxes as number[])
+      : [],
+    whatsappShares: Number(data.whatsappShares || 0),
+    adminWarning: data.adminWarning ? String(data.adminWarning) : '',
+    adminWarningDismissed: Boolean(data.adminWarningDismissed ?? true),
+    isTelegramVerified: Boolean(data.isTelegramVerified),
+    savedPayment: {
+      upiId: String(privData.upiId || ''),
+      bankHolder: String(privData.bankHolder || data.name || ''),
+      bankAccount: String(privData.bankAccount || ''),
+      bankIfsc: String(privData.bankIfsc || ''),
+      voucherType:
+        privData.voucherType === 'Google Play Redeem Code'
+          ? 'Google Play Redeem Code'
+          : 'Amazon Voucher',
+      voucherEmail: String(privData.voucherEmail || privData.email || ''),
+    },
+    joinedAt: String(data.joinedAt || ''),
+  };
+}
+
+export async function fetchPublicPortalData(): Promise<{
+  notices: NoticeItem[] | null;
+  settings: AppSettings | null;
+}> {
+  let notices: NoticeItem[] | null = null;
+  let settings: AppSettings | null = null;
+
+  try {
+    const snap = await getDocs(query(collection(db, 'notices'), limit(50)));
+    if (!snap.empty) {
+      notices = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            category: data.category as NoticeCategory,
+            date: String(data.date || ''),
+            title: data.title ? String(data.title) : undefined,
+            message: String(data.message || ''),
+            isNew: Boolean(data.isNew),
+          };
+        })
+        .reverse();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'notices');
+  }
+
+  try {
+    const setSnap = await getDoc(doc(db, 'settings', 'portal'));
+    if (setSnap.exists()) {
+      const s = setSnap.data();
+      settings = {
+        appVersion: String(s.appVersion || 'v11.1.1'),
+        versionDate: String(s.versionDate || '19 Dec 2026'),
+        withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
+        maintenanceMode: Boolean(s.maintenanceMode ?? false),
+        minWithdrawal: Number(s.minWithdrawal || 100),
+        referralBonus: Number(s.referralBonus || 5),
+        siteLook: s.siteLook === 'ai' ? 'ai' : 'govt',
+      };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'settings/portal');
+  }
+
+  return { notices, settings };
+}
+
+/* ── Real-time Subscriptions ── */
+export function subscribeCurrentUser(
+  uid: string,
+  isAdmin: boolean,
+  onData: (profile: Partial<UserAccount>) => void
+) {
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      const statusRaw = String(d.status || 'active');
+      const status: UserAccountStatus =
+        statusRaw === 'suspended' || statusRaw === 'pending_review' ? statusRaw : 'active';
+      onData({
+        id: uid,
+        appId: String(d.appId || ''),
+        name: String(d.name || 'Member'),
+        role: isAdmin ? 'admin' : 'user',
+        balance: Number(d.balance || 0),
+        totalEarned: Number(d.totalEarned || 0),
+        referralCode: String(d.referralCode || ''),
+        referredBy: d.referredBy ? String(d.referredBy) : undefined,
+        verifiedGmails: Number(d.verifiedGmails || 0),
+        activeReferrals: Number(d.activeReferrals || 0),
+        specialLoginBoxes: Array.isArray(d.specialLoginBoxes)
+          ? (d.specialLoginBoxes as number[])
+          : [],
+        whatsappShares: Number(d.whatsappShares || 0),
+        status,
+        mobileVerified: Boolean(d.mobileVerified),
+        adminWarning: d.adminWarning ? String(d.adminWarning) : '',
+        adminWarningDismissed: Boolean(d.adminWarningDismissed ?? true),
+        isTelegramVerified: Boolean(d.isTelegramVerified),
+        joinedAt: String(d.joinedAt || ''),
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+  );
+}
+
+export function subscribePrivateInfo(
+  uid: string,
+  onData: (info: { email: string; phone: string; savedPayment: SavedPaymentDetails }) => void
+) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'private', 'info'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const p = snap.data();
+      onData({
+        email: String(p.email || ''),
+        phone: String(p.phone || ''),
+        savedPayment: {
+          upiId: String(p.upiId || ''),
+          bankHolder: String(p.bankHolder || ''),
+          bankAccount: String(p.bankAccount || ''),
+          bankIfsc: String(p.bankIfsc || ''),
+          voucherType:
+            p.voucherType === 'Google Play Redeem Code'
+              ? 'Google Play Redeem Code'
+              : 'Amazon Voucher',
+          voucherEmail: String(p.voucherEmail || ''),
+        },
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/private/info`)
+  );
+}
+
+export function subscribeAllUsersAdmin(onData: (users: UserAccount[]) => void) {
+  return onSnapshot(
+    query(collection(db, 'users'), limit(200)),
+    (snap) => {
+      const list = snap.docs.map((d) => mapUserDoc(d.id, d.data(), {}, false));
+      onData(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+  );
+}
+
+export function subscribeTasks(onData: (items: TaskDefinition[]) => void) {
+  return onSnapshot(
+    query(collection(db, 'tasks'), limit(100)),
+    (snap) => {
+      if (snap.empty) {
+        onData([]);
+        return;
+      }
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          code: (x.code || 'smart_gmail') as TaskDefinition['code'],
+          title: String(x.title || ''),
+          category: String(x.category || 'Micro-Task'),
+          rewardLabel: String(x.rewardLabel || `₹${Number(x.minReward || 0)}–₹${Number(x.maxReward || 0)}`),
+          minReward: Number(x.minReward || 0),
+          maxReward: Number(x.maxReward || 0),
+          shortDesc: String(x.shortDesc || ''),
+          instructions: x.instructions ? String(x.instructions) : undefined,
+          active: Boolean(x.active ?? true),
+          steps: Array.isArray(x.steps) ? x.steps.map(String) : [],
+          createdAt: x.createdLabel ? String(x.createdLabel) : undefined,
+        };
+      });
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'tasks')
+  );
+}
+
+export function subscribeWorkersAdmin(onData: (items: WorkerRecord[]) => void) {
+  return onSnapshot(
+    query(collection(db, 'workers'), limit(100)),
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          uid: d.id,
+          name: String(x.name || ''),
+          email: String(x.email || ''),
+          role: String(x.role || 'Verifier'),
+          status: x.status === 'inactive' ? ('inactive' as const) : ('active' as const),
+          canFullInspect: Boolean(x.canFullInspect),
+          canViewUsers: Boolean(x.canViewUsers),
+          createdAt: String(x.createdLabel || ''),
+        };
+      });
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'workers')
+  );
+}
+
+export function subscribeSpecialConfig(onData: (cfg: SpecialTaskConfig) => void) {
+  return onSnapshot(
+    doc(db, 'config', 'specialTaskConfig'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const x = snap.data();
+      onData({
+        app1: String(x.app1 || DEFAULT_SPECIAL_TASK_CONFIG.app1),
+        app2: String(x.app2 || DEFAULT_SPECIAL_TASK_CONFIG.app2),
+        tutorial: String(x.tutorial || DEFAULT_SPECIAL_TASK_CONFIG.tutorial),
+        adminPass: String(x.adminPass || DEFAULT_SPECIAL_TASK_CONFIG.adminPass),
+        tgChannel: String(x.tgChannel || DEFAULT_SPECIAL_TASK_CONFIG.tgChannel),
+        tgGroup: String(x.tgGroup || DEFAULT_SPECIAL_TASK_CONFIG.tgGroup),
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, 'config/specialTaskConfig')
+  );
+}
+
+export function subscribeSpecialRequestForUser(
+  uid: string,
+  onData: (req: SpecialTaskRequest | null) => void
+) {
+  return onSnapshot(
+    doc(db, 'specialTaskRequests', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapSpecialRequest(snap.id, snap.data()));
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, `specialTaskRequests/${uid}`)
+  );
+}
+
+export function subscribeAllSpecialRequestsAdmin(
+  onData: (items: SpecialTaskRequest[]) => void
+) {
+  return onSnapshot(
+    query(collection(db, 'specialTaskRequests'), limit(100)),
+    (snap) => {
+      onData(snap.docs.map((d) => mapSpecialRequest(d.id, d.data())));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'specialTaskRequests')
+  );
+}
+
+function mapSpecialRequest(id: string, x: Record<string, unknown>): SpecialTaskRequest {
+  const rawStatus = String(x.status || 'pending');
+  const status: SpecialTaskRequest['status'] =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    uid: id,
+    name: String(x.name || ''),
+    mobile: String(x.mobile || ''),
+    email: String(x.email || ''),
+    faceImage: String(x.faceImage || ''),
+    ip: String(x.ip || ''),
+    deviceId: String(x.deviceId || ''),
+    location: String(x.location || ''),
+    status,
+    assignedPassword: String(x.assignedPassword || ''),
+    assignedNumbers: Array.isArray(x.assignedNumbers)
+      ? x.assignedNumbers.map(String)
+      : [],
+    createdAt: String(x.createdLabel || ''),
+  };
+}
+
+export function subscribeTelegramSettingsAdmin(
+  onData: (settings: TelegramSettings) => void
+) {
+  return onSnapshot(
+    doc(db, 'config', 'telegramSettings'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const x = snap.data();
+      onData({
+        botToken: String(x.botToken || ''),
+        channelUrl: String(x.channelUrl || DEFAULT_TELEGRAM_SETTINGS.channelUrl),
+        groupUrl: String(x.groupUrl || DEFAULT_TELEGRAM_SETTINGS.groupUrl),
+        forceJoin: Boolean(x.forceJoin),
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, 'config/telegramSettings')
+  );
+}
+
+export function subscribeSubmissions(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: TaskSubmission[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'submissions'), limit(200))
+    : query(collection(db, 'submissions'), where('userId', '==', uid), limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          userId: String(x.userId || ''),
+          userName: String(x.userName || ''),
+          userEmail: x.userEmail ? String(x.userEmail) : undefined,
+          taskCode: x.taskCode as TaskDefinition['code'],
+          taskTitle: String(x.taskTitle || ''),
+          proofSummary: String(x.proofSummary || ''),
+          submittedEmail: x.submittedEmail ? String(x.submittedEmail) : undefined,
+          submittedPassword: x.submittedPassword ? String(x.submittedPassword) : undefined,
+          amount: Number(x.amount || 0),
+          creditedAmount: x.creditedAmount !== undefined ? Number(x.creditedAmount) : undefined,
+          adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
+          status: x.status as TaskSubmission['status'],
+          submittedAt: String(x.submittedAt || ''),
+          reviewedAt: x.reviewedAt ? String(x.reviewedAt) : undefined,
+          reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'submissions')
+  );
+}
+
+export function subscribeWithdrawals(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: WithdrawalRecord[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'withdrawals'), limit(200))
+    : query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          userId: String(x.userId || ''),
+          userName: String(x.userName || ''),
+          method: x.method as WithdrawalMethod,
+          destination: String(x.destination || ''),
+          amount: Number(x.amount || 0),
+          status: x.status as WithdrawalRecord['status'],
+          requestedAt: String(x.requestedAt || ''),
+          note: x.note ? String(x.note) : undefined,
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+  );
+}
+
+export function subscribeComplaints(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: ComplaintTicket[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'complaints'), limit(100))
+    : query(collection(db, 'complaints'), where('userId', '==', uid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          userId: String(x.userId || ''),
+          userName: String(x.userName || ''),
+          category: String(x.category || ''),
+          subject: String(x.subject || ''),
+          message: String(x.message || ''),
+          status: x.status as ComplaintTicket['status'],
+          reply: x.reply ? String(x.reply) : undefined,
+          createdAt: String(x.createdLabel || ''),
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'complaints')
+  );
+}
+
+export function subscribeReferrals(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: ReferralEntry[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'referrals'), limit(100))
+    : query(collection(db, 'referrals'), where('referrerId', '==', uid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          referrerId: String(x.referrerId || ''),
+          name: String(x.name || ''),
+          joinedAt: String(x.joinedAt || ''),
+          tasksCompleted: Number(x.tasksCompleted || 0),
+          bonusStatus: x.bonusStatus as ReferralEntry['bonusStatus'],
+          bonusAmount: Number(x.bonusAmount || 5),
+        };
+      });
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'referrals')
+  );
+}
+
+export function subscribeAffiliateVideos(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: AffiliateVideo[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'affiliateVideos'), limit(100))
+    : query(collection(db, 'affiliateVideos'), where('userId', '==', uid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          userId: String(x.userId || ''),
+          userName: String(x.userName || ''),
+          platform: x.platform as AffiliateVideo['platform'],
+          url: String(x.url || ''),
+          views: Number(x.views || 0),
+          payout: Number(x.payout || 0),
+          status: x.status as AffiliateVideo['status'],
+          submittedAt: String(x.submittedAt || ''),
+        };
+      });
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'affiliateVideos')
+  );
+}
+
+export function subscribeContactMessagesAdmin(
+  onData: (items: ContactMessage[]) => void
+) {
+  return onSnapshot(
+    query(collection(db, 'contactMessages'), limit(50)),
+    (snap) => {
+      const items = snap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          name: String(x.name || ''),
+          email: String(x.email || ''),
+          subject: String(x.subject || ''),
+          message: String(x.message || ''),
+          createdAt: String(x.createdLabel || ''),
+        };
+      });
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'contactMessages')
+  );
+}
+
+export function subscribeNoticesPublic(onData: (items: NoticeItem[]) => void) {
+  return onSnapshot(
+    query(collection(db, 'notices'), limit(50)),
+    (snap) => {
+      if (snap.empty) return;
+      const items = snap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            category: x.category as NoticeCategory,
+            date: String(x.date || ''),
+            title: x.title ? String(x.title) : undefined,
+            message: String(x.message || ''),
+            isNew: Boolean(x.isNew),
+          };
+        })
+        .reverse();
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'notices')
+  );
+}
+
+export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
+  return onSnapshot(
+    doc(db, 'settings', 'portal'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const s = snap.data();
+      onData({
+        appVersion: String(s.appVersion || 'v11.1.1'),
+        versionDate: String(s.versionDate || '19 Dec 2026'),
+        withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
+        maintenanceMode: Boolean(s.maintenanceMode ?? false),
+        minWithdrawal: Number(s.minWithdrawal || 100),
+        referralBonus: Number(s.referralBonus || 5),
+        siteLook: s.siteLook === 'ai' ? 'ai' : 'govt',
+      });
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
+  );
+}
+
+/* ── Write Mutations ── */
+export async function createSubmissionDoc(
+  user: UserAccount,
+  payload: {
+    taskCode: TaskDefinition['code'];
+    taskTitle: string;
+    proofSummary: string;
+    amount: number;
+    submittedEmail?: string;
+    submittedPassword?: string;
+  }
+): Promise<string> {
+  const id = sanitizeId(`SUB-${Date.now()}`);
+  const safeAmount = Math.min(500, Math.max(1, Number(payload.amount)));
+  // Best-effort parse submittedEmail from proof summary if caller didn't pass it explicitly
+  const emailMatch = payload.proofSummary.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const extractedEmail = clampStr(payload.submittedEmail || (emailMatch ? emailMatch[0] : ''), 160);
+  try {
+    await setDoc(doc(db, 'submissions', id), {
+      id,
+      userId: user.id,
+      userName: clampStr(user.name, 80),
+      userEmail: clampStr(user.email, 160),
+      taskCode: payload.taskCode,
+      taskTitle: clampStr(payload.taskTitle, 100),
+      proofSummary: clampStr(payload.proofSummary, 240),
+      ...(extractedEmail ? { submittedEmail: extractedEmail } : {}),
+      ...(payload.submittedPassword
+        ? { submittedPassword: clampStr(payload.submittedPassword, 120) }
+        : {}),
+      amount: safeAmount,
+      status: 'Pending',
+      submittedAt: nowLabel(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `submissions/${id}`);
+  }
+}
+
+export async function updateSpecialBoxesDoc(uid: string, nextBoxes: number[]) {
+  const clean = nextBoxes
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= 100)
+    .slice(0, 100)
+    .sort((a, b) => a - b);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      specialLoginBoxes: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function submitSpecialRequestDoc(
+  uid: string,
+  payload: Omit<
+    SpecialTaskRequest,
+    'uid' | 'status' | 'assignedPassword' | 'assignedNumbers' | 'createdAt'
+  >
+) {
+  try {
+    await setDoc(doc(db, 'specialTaskRequests', uid), {
+      uid,
+      name: clampStr(payload.name, 80),
+      mobile: clampStr(payload.mobile, 20),
+      email: clampStr(payload.email, 160),
+      faceImage: clampStr(payload.faceImage, 120000),
+      ip: clampStr(payload.ip || 'Browser', 60),
+      deviceId: clampStr(payload.deviceId || 'DEV-WEB', 60),
+      location: clampStr(payload.location || 'Not shared', 120),
+      status: 'pending',
+      assignedPassword: '',
+      assignedNumbers: [],
+      createdLabel: nowLabel(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `specialTaskRequests/${uid}`);
+  }
+}
+
+export async function updateWhatsappSharesDoc(uid: string, shares: number) {
+  const clean = Math.max(0, Math.min(100, Math.round(shares)));
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      whatsappShares: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function savePrivatePaymentDoc(
+  user: UserAccount,
+  patch: Partial<SavedPaymentDetails>
+) {
+  const merged = { ...user.savedPayment, ...patch };
+  try {
+    await setDoc(doc(db, 'users', user.id, 'private', 'info'), {
+      uid: user.id,
+      email: clampStr(user.email, 160),
+      phone: clampStr(user.phone, 20),
+      upiId: clampStr(merged.upiId, 100),
+      bankHolder: clampStr(merged.bankHolder, 80),
+      bankAccount: clampStr(merged.bankAccount, 30),
+      bankIfsc: clampStr(merged.bankIfsc.toUpperCase(), 15),
+      voucherType: merged.voucherType,
+      voucherEmail: clampStr(merged.voucherEmail, 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.id}/private/info`);
+  }
+}
+
+export async function saveUserProfileDoc(
+  user: UserAccount,
+  payload: { name: string; phone: string }
+) {
+  const cleanName = clampStr(payload.name, 80);
+  const cleanPhone = clampStr(payload.phone, 20);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', user.id), {
+    name: cleanName,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', user.id, 'private', 'info'), {
+    uid: user.id,
+    email: clampStr(user.email, 160),
+    phone: cleanPhone,
+    upiId: clampStr(user.savedPayment.upiId, 100),
+    bankHolder: clampStr(user.savedPayment.bankHolder || cleanName, 80),
+    bankAccount: clampStr(user.savedPayment.bankAccount, 30),
+    bankIfsc: clampStr(user.savedPayment.bankIfsc.toUpperCase(), 15),
+    voucherType: user.savedPayment.voucherType,
+    voucherEmail: clampStr(user.savedPayment.voucherEmail || user.email, 160),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
+  }
+}
+
+export async function markMobileVerifiedDoc(user: UserAccount, phone: string) {
+  const cleanPhone = clampStr(phone, 20);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', user.id), {
+    mobileVerified: true,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', user.id, 'private', 'info'), {
+    uid: user.id,
+    email: clampStr(user.email, 160),
+    phone: cleanPhone,
+    upiId: clampStr(user.savedPayment.upiId, 100),
+    bankHolder: clampStr(user.savedPayment.bankHolder || user.name, 80),
+    bankAccount: clampStr(user.savedPayment.bankAccount, 30),
+    bankIfsc: clampStr(user.savedPayment.bankIfsc.toUpperCase(), 15),
+    voucherType: user.savedPayment.voucherType,
+    voucherEmail: clampStr(user.savedPayment.voucherEmail || user.email, 160),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
+  }
+}
+
+export async function dismissUserWarningDoc(uid: string) {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      adminWarningDismissed: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+/**
+ * Atomic Anti-Double-Withdrawal Transaction Lock:
+ * Reads current server balance inside runTransaction before deducting so rapid
+ * or concurrent withdrawal clicks can never overdraw the ledger.
+ */
+export async function createWithdrawalBatch(
+  user: UserAccount,
+  payload: { method: WithdrawalMethod; destination: string; amount: number }
+): Promise<string> {
+  const id = sanitizeId(`WD-${Date.now()}`);
+  const safeAmount = Math.min(1000, Math.max(100, Number(payload.amount)));
+  const userRef = doc(db, 'users', user.id);
+  const wdRef = doc(db, 'withdrawals', id);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) {
+        throw new Error('User ledger record not found.');
+      }
+      const serverBalance = Number(snap.data().balance || 0);
+      if (safeAmount > serverBalance) {
+        throw new Error(
+          `Insufficient available balance. Current balance: ₹${serverBalance.toFixed(2)}.`
+        );
+      }
+      const nextBalance = Number((serverBalance - safeAmount).toFixed(2));
+      tx.set(wdRef, {
+        id,
+        userId: user.id,
+        userName: clampStr(user.name, 80),
+        method: payload.method,
+        destination: clampStr(payload.destination, 200),
+        amount: safeAmount,
+        status: 'Pending',
+        requestedAt: nowLabel(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(userRef, {
+        balance: nextBalance,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return id;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Insufficient available balance')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${id}`);
+  }
+}
+
+export async function createComplaintDoc(
+  user: UserAccount,
+  payload: { category: string; subject: string; message: string }
+): Promise<string> {
+  const id = sanitizeId(`TKT-${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'complaints', id), {
+      id,
+      userId: user.id,
+      userName: clampStr(user.name, 80),
+      category: clampStr(payload.category, 100),
+      subject: clampStr(payload.subject, 120),
+      message: clampStr(payload.message, 1000),
+      status: 'Open',
+      createdLabel: nowLabel(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `complaints/${id}`);
+  }
+}
+
+export async function createAffiliateVideoDoc(
+  user: UserAccount,
+  payload: { platform: 'YouTube Shorts' | 'Instagram Reels'; url: string; views: number }
+): Promise<string> {
+  const id = sanitizeId(`AFF-${Date.now()}`);
+  const views = Math.max(100, Math.min(100000000, Math.round(payload.views)));
+  const payout = Number(((views / 1000) * 10).toFixed(2));
+  try {
+    await setDoc(doc(db, 'affiliateVideos', id), {
+      id,
+      userId: user.id,
+      userName: clampStr(user.name, 80),
+      platform: payload.platform,
+      url: clampStr(payload.url, 300),
+      views,
+      payout,
+      status: 'Pending',
+      submittedAt: todayShort(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `affiliateVideos/${id}`);
+  }
+}
+
+export async function createContactMessageDoc(payload: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}): Promise<void> {
+  const id = sanitizeId(`MSG-${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'contactMessages', id), {
+      id,
+      name: clampStr(payload.name, 80),
+      email: clampStr(payload.email, 160),
+      subject: clampStr(payload.subject || 'General Inquiry', 120),
+      message: clampStr(payload.message, 1500),
+      createdLabel: nowLabel(),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `contactMessages/${id}`);
+  }
+}
+
+/* ── Admin Mutations ── */
+export async function adminApproveSubmissionBatch(
+  sub: TaskSubmission,
+  options?: { creditedAmount?: number; adminRemark?: string; reviewedBy?: string }
+) {
+  const credit = Math.max(
+    1,
+    Math.min(500, Number(options?.creditedAmount ?? sub.amount))
+  );
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'submissions', sub.id), {
+    status: 'Approved',
+    creditedAmount: credit,
+    adminRemark: clampStr(options?.adminRemark || 'Verified & credited', 300),
+    reviewedAt: nowLabel(),
+    reviewedBy: clampStr(options?.reviewedBy || ADMIN_EMAIL, 120),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', sub.userId), {
+    balance: increment(credit),
+    totalEarned: increment(credit),
+    ...(sub.taskCode === 'smart_gmail' ? { verifiedGmails: increment(1) } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `submissions/${sub.id}`);
+  }
+}
+
+export async function adminRejectSubmission(
+  subId: string,
+  adminRemark?: string,
+  reviewedBy?: string
+) {
+  try {
+    await updateDoc(doc(db, 'submissions', subId), {
+      status: 'Rejected',
+      adminRemark: clampStr(adminRemark || 'Rejected by verification desk', 300),
+      reviewedAt: nowLabel(),
+      reviewedBy: clampStr(reviewedBy || ADMIN_EMAIL, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `submissions/${subId}`);
+  }
+}
+
+export async function adminWarnUserDoc(uid: string, warningText: string) {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      adminWarning: clampStr(warningText, 500),
+      adminWarningDismissed: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function adminUpdateUserStatusDoc(
+  uid: string,
+  status: UserAccountStatus
+) {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function adminPayWithdrawal(wdId: string, note?: string) {
+  try {
+    await updateDoc(doc(db, 'withdrawals', wdId), {
+      status: 'Paid',
+      ...(note ? { note: clampStr(note, 200) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawals/${wdId}`);
+  }
+}
+
+export async function adminRejectWithdrawalBatch(wd: WithdrawalRecord, note?: string) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'withdrawals', wd.id), {
+    status: 'Rejected',
+    ...(note ? { note: clampStr(note, 200) } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', wd.userId), {
+    balance: increment(wd.amount),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${wd.id}`);
+  }
+}
+
+export async function adminResolveComplaint(ticketId: string, reply: string) {
+  try {
+    await updateDoc(doc(db, 'complaints', ticketId), {
+      status: 'Resolved',
+      reply: clampStr(reply, 1000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `complaints/${ticketId}`);
+  }
+}
+
+export async function adminApproveAffiliateBatch(vid: AffiliateVideo) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'affiliateVideos', vid.id), {
+    status: 'Approved',
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', vid.userId), {
+    balance: increment(vid.payout),
+    totalEarned: increment(vid.payout),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `affiliateVideos/${vid.id}`);
+  }
+}
+
+export async function adminSaveTaskDoc(task: TaskDefinition) {
+  const id = sanitizeId(task.id || `TASK-${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'tasks', id), {
+      id,
+      code: task.code,
+      title: clampStr(task.title, 120),
+      category: clampStr(task.category, 60),
+      rewardLabel: clampStr(task.rewardLabel || `₹${task.minReward}–₹${task.maxReward}`, 40),
+      minReward: Math.max(0, Number(task.minReward || 0)),
+      maxReward: Math.max(0, Number(task.maxReward || 0)),
+      shortDesc: clampStr(task.shortDesc, 300),
+      instructions: clampStr(task.instructions || '', 1500),
+      active: Boolean(task.active),
+      steps: task.steps.slice(0, 12).map((s) => clampStr(s, 200)),
+      createdLabel: task.createdAt || todayShort(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tasks/${id}`);
+  }
+}
+
+export async function adminDeleteTaskDoc(id: string) {
+  try {
+    await deleteDoc(doc(db, 'tasks', sanitizeId(id)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `tasks/${id}`);
+  }
+}
+
+export async function adminSaveWorkerDoc(worker: WorkerRecord) {
+  const uid = sanitizeId(worker.uid || `WRK-${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'workers', uid), {
+      uid,
+      name: clampStr(worker.name, 80),
+      email: clampStr(worker.email, 160),
+      role: clampStr(worker.role, 60),
+      status: worker.status === 'inactive' ? 'inactive' : 'active',
+      canFullInspect: Boolean(worker.canFullInspect),
+      canViewUsers: Boolean(worker.canViewUsers),
+      createdLabel: worker.createdAt || todayShort(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `workers/${uid}`);
+  }
+}
+
+export async function adminDeleteWorkerDoc(uid: string) {
+  try {
+    await deleteDoc(doc(db, 'workers', sanitizeId(uid)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workers/${uid}`);
+  }
+}
+
+export async function adminSaveSpecialConfig(cfg: SpecialTaskConfig) {
+  try {
+    await setDoc(doc(db, 'config', 'specialTaskConfig'), {
+      app1: clampStr(cfg.app1, 300),
+      app2: clampStr(cfg.app2, 300),
+      tutorial: clampStr(cfg.tutorial, 300),
+      adminPass: clampStr(cfg.adminPass, 120),
+      tgChannel: clampStr(cfg.tgChannel, 300),
+      tgGroup: clampStr(cfg.tgGroup, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'config/specialTaskConfig');
+  }
+}
+
+export async function adminUpdateSpecialRequest(
+  uid: string,
+  patch: {
+    status: SpecialTaskRequest['status'];
+    assignedPassword?: string;
+    assignedNumbers?: string[];
+  }
+) {
+  try {
+    await updateDoc(doc(db, 'specialTaskRequests', sanitizeId(uid)), {
+      status: patch.status,
+      ...(patch.assignedPassword !== undefined
+        ? { assignedPassword: clampStr(patch.assignedPassword, 120) }
+        : {}),
+      ...(patch.assignedNumbers !== undefined
+        ? { assignedNumbers: patch.assignedNumbers.slice(0, 100).map((n) => clampStr(n, 30)) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `specialTaskRequests/${uid}`);
+  }
+}
+
+export async function adminSaveTelegramSettings(settings: TelegramSettings) {
+  try {
+    await setDoc(doc(db, 'config', 'telegramSettings'), {
+      botToken: clampStr(settings.botToken, 200),
+      channelUrl: clampStr(settings.channelUrl, 300),
+      groupUrl: clampStr(settings.groupUrl, 300),
+      forceJoin: Boolean(settings.forceJoin),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'config/telegramSettings');
+  }
+}
+
+export async function adminAddNoticeDoc(payload: {
+  category: NoticeCategory;
+  title?: string;
+  message: string;
+  isNew: boolean;
+}) {
+  const id = sanitizeId(`nt_${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'notices', id), {
+      id,
+      category: payload.category,
+      date: todayShort(),
+      ...(payload.title?.trim() ? { title: clampStr(payload.title, 100) } : {}),
+      message: clampStr(payload.message, 400),
+      isNew: payload.isNew,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `notices/${id}`);
+  }
+}
+
+export async function adminDeleteNoticeDoc(id: string) {
+  try {
+    await deleteDoc(doc(db, 'notices', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `notices/${id}`);
+  }
+}
+
+export async function adminSaveSettingsDoc(settings: AppSettings) {
+  const siteLook = settings.siteLook === 'ai' ? 'ai' : 'govt';
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'settings', 'portal'), {
+    appVersion: clampStr(settings.appVersion, 24),
+    versionDate: clampStr(settings.versionDate, 40),
+    withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
+    maintenanceMode: Boolean(settings.maintenanceMode),
+    minWithdrawal: Number(settings.minWithdrawal || 100),
+    referralBonus: Number(settings.referralBonus || 5),
+    siteLook,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'config', 'settings'), {
+    siteLook,
+    appVersion: clampStr(settings.appVersion, 24),
+    withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
+    maintenanceMode: Boolean(settings.maintenanceMode),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/portal');
+  }
+}
+
+export async function adminSeedDefaultsToFirestore(): Promise<void> {
+  const initial = createInitialState();
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'settings', 'portal'), {
+    ...initial.settings,
+    siteLook: 'govt',
+    updatedAt: serverTimestamp(),
+  });
+  for (const n of initial.notices.slice(0, 8)) {
+    const id = sanitizeId(n.id);
+    batch.set(doc(db, 'notices', id), {
+      id,
+      category: n.category,
+      date: n.date,
+      ...(n.title ? { title: n.title } : {}),
+      message: n.message,
+      isNew: Boolean(n.isNew),
+      createdAt: serverTimestamp(),
+    });
+  }
+  for (const t of initial.tasks.slice(0, 6)) {
+    const id = sanitizeId(t.id);
+    batch.set(doc(db, 'tasks', id), {
+      ...t,
+      id,
+      createdLabel: todayShort(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'notices/seed');
+  }
+}
