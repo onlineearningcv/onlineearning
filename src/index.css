@@ -186,3 +186,24 @@
   }
 }
 
+
+/* ── AI MODERN DARK GLASSMORPHISM LOOK (ADMIN & USER) ── */
+html[data-site-look="ai"] body {
+  background: #060d1b !important;
+  color: #f8fafc !important;
+}
+html[data-site-look="ai"] .bg-white,
+html[data-site-look="ai"] aside,
+html[data-site-look="ai"] header {
+  background: rgba(15, 23, 42, 0.86) !important;
+  color: #f8fafc !important;
+  border-color: rgba(56, 189, 248, 0.25) !important;
+  backdrop-filter: blur(14px);
+}
+html[data-site-look="ai"] input,
+html[data-site-look="ai"] select,
+html[data-site-look="ai"] textarea {
+  background: rgba(15, 23, 42, 0.9) !important;
+  color: #f8fafc !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
