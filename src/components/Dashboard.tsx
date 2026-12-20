@@ -1,0 +1,825 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  CheckCircle2,
+  CheckSquare,
+  Copy,
+  History,
+  Home,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Moon,
+  Palette,
+  Settings,
+  Shield,
+  Smartphone,
+  Star,
+  Sun,
+  Users,
+  Video,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { formatINR } from '../store/portalStore';
+import type {
+  AffiliateVideo,
+  AppSettings,
+  ComplaintTicket,
+  DashboardTab,
+  ReferralEntry,
+  SavedPaymentDetails,
+  SpecialTaskConfig,
+  SpecialTaskRequest,
+  TaskDefinition,
+  TaskSubmission,
+  UserAccount,
+  WithdrawalMethod,
+  WithdrawalRecord,
+} from '../types';
+import { stripIndianPrefix } from './AuthPortal';
+import { BrandMark } from './BrandMark';
+import { AffiliateSection, ReferSection, SupportSection } from './CommunitySections';
+import { SpecialLoginUserView } from './SpecialLoginUserView';
+import { TaskWorkspace } from './TaskWorkspace';
+import { WalletSection, type MethodAvailability } from './WalletSection';
+
+interface DashboardProps {
+  user: UserAccount;
+  settings: AppSettings;
+  tasks: TaskDefinition[];
+  submissions: TaskSubmission[];
+  withdrawals: WithdrawalRecord[];
+  complaints: ComplaintTicket[];
+  referrals: ReferralEntry[];
+  affiliateVideos: AffiliateVideo[];
+  specialConfig: SpecialTaskConfig;
+  specialRequest: SpecialTaskRequest | null;
+  isDark: boolean;
+  methodAvailability: MethodAvailability;
+  onOpenThemeStudio: () => void;
+  onOpenNotifications: () => void;
+  onToggleTheme: () => void;
+  onGoPublic: () => void;
+  onSwitchToAdmin: () => void;
+  onLogout: () => void;
+  onSubmitTask: (payload: {
+    taskCode: TaskDefinition['code'];
+    taskTitle: string;
+    proofSummary: string;
+    amount: number;
+  }) => void;
+  onToggleSpecialBox: (boxNum: number) => void;
+  onSubmitSpecialRequest: (
+    payload: Omit<
+      SpecialTaskRequest,
+      'uid' | 'status' | 'assignedPassword' | 'assignedNumbers' | 'createdAt'
+    >
+  ) => Promise<void>;
+  onIncrementShare: (step?: number) => void;
+  onResetShares: () => void;
+  onSavePayment: (details: Partial<SavedPaymentDetails>) => void;
+  onRequestWithdrawal: (payload: {
+    method: WithdrawalMethod;
+    destination: string;
+    amount: number;
+  }) => string | null;
+  onSubmitComplaint: (payload: { category: string; subject: string; message: string }) => void;
+  onSubmitAffiliateVideo: (payload: {
+    platform: 'YouTube Shorts' | 'Instagram Reels';
+    url: string;
+    views: number;
+  }) => void;
+  onDismissWarning: () => void;
+  onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
+  onMarkMobileVerified: (phone: string) => void;
+  onToast: (msg: string) => void;
+}
+
+const SIDEBAR_ITEMS: {
+  key: DashboardTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { key: 'home', label: 'Dashboard', icon: Home },
+  { key: 'tasks', label: 'Micro-Tasks', icon: CheckSquare },
+  { key: 'special_login', label: 'Special Login Task', icon: Star },
+  { key: 'wallet', label: 'Withdraw Funds', icon: Wallet },
+  { key: 'affiliate', label: 'Creator Affiliate', icon: Video },
+  { key: 'refer', label: 'Refer & Earn', icon: Users },
+  { key: 'verify_mobile', label: 'Verify Mobile (OTP)', icon: Smartphone },
+  { key: 'history', label: 'History', icon: History },
+  { key: 'support', label: 'Support Desk', icon: MessageSquare },
+  { key: 'settings', label: 'Settings', icon: Settings },
+];
+
+export const Dashboard: React.FC<DashboardProps> = (props) => {
+  const { user, settings, tasks, submissions, withdrawals, isDark, onToggleTheme, onToast } = props;
+  const [tab, setTab] = useState<DashboardTab>('home');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [taskSeed, setTaskSeed] = useState<TaskDefinition['code']>('smart_gmail');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'Approved' | 'Pending' | 'Rejected'>(
+    'all'
+  );
+
+  // Mobile OTP tab state
+  const [otpPhone, setOtpPhone] = useState(stripIndianPrefix(user.phone));
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+
+  // Settings tab state
+  const [setName, setSetName] = useState(user.name);
+  const [setPhone, setSetPhone] = useState(stripIndianPrefix(user.phone));
+  const [wantPwd, setWantPwd] = useState(false);
+  const [newPwd, setNewPwd] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const openTask = (code: TaskDefinition['code']) => {
+    if (code === 'special_login') {
+      setTab('special_login');
+      return;
+    }
+    setTaskSeed(code);
+    setTab('tasks');
+  };
+
+  const handleCopyAppId = async () => {
+    try {
+      await navigator.clipboard.writeText(user.appId);
+    } catch {
+      // ignore
+    }
+    onToast(`APP ID ${user.appId} copied`);
+  };
+
+  const mySubs = useMemo(
+    () => submissions.filter((s) => s.userId === user.id),
+    [submissions, user.id]
+  );
+  const myWds = useMemo(
+    () => withdrawals.filter((w) => w.userId === user.id),
+    [withdrawals, user.id]
+  );
+
+  // Anti-Double-Withdrawal Ledger metrics
+  const ledger = useMemo(() => {
+    const approvedEarnings = mySubs
+      .filter((s) => s.status === 'Approved')
+      .reduce((acc, s) => acc + s.amount, 0);
+    const pendingVerify = mySubs
+      .filter((s) => s.status === 'Pending')
+      .reduce((acc, s) => acc + s.amount, 0);
+    const pendingWithdraw = myWds
+      .filter((w) => w.status === 'Pending')
+      .reduce((acc, w) => acc + w.amount, 0);
+    const totalWithdrawn = myWds
+      .filter((w) => w.status === 'Paid')
+      .reduce((acc, w) => acc + w.amount, 0);
+    const derivedAvailable = Math.max(0, approvedEarnings - (pendingWithdraw + totalWithdrawn));
+    // Reconcile smoothly with Firestore balance while never double-spending pending withdrawals
+    const available = Math.min(user.balance, Math.max(derivedAvailable, user.balance));
+    return {
+      available,
+      lifetimeEarned: Math.max(user.totalEarned, approvedEarnings),
+      pendingVerify,
+      pendingWithdraw,
+      totalWithdrawn,
+    };
+  }, [mySubs, myWds, user.balance, user.totalEarned]);
+
+  const filteredSubs =
+    historyFilter === 'all' ? mySubs : mySubs.filter((s) => s.status === historyFilter);
+
+  const tabTitle = SIDEBAR_ITEMS.find((i) => i.key === tab)?.label || 'Dashboard';
+
+  const SidebarContent = (
+    <div className="flex flex-col h-full">
+      <div className="h-16 px-5 border-b border-[#E2E8F0] dark:border-sky-400/20 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={props.onGoPublic}
+          className="flex items-center gap-2.5 cursor-pointer"
+        >
+          <span className="gpe-brand-logo-slot inline-flex">
+            <BrandMark className="w-7 h-7" rotate />
+          </span>
+          <span className="font-display font-extrabold text-base text-[#09090B] dark:text-white">
+            Online<span className="text-[#0D9488] dark:text-teal-400">Earning</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="Close drawer"
+          className="lg:hidden text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto oe-scroll">
+        {SIDEBAR_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                setTab(item.key);
+                setDrawerOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'bg-[#09090B] text-white dark:bg-sky-600'
+                  : 'text-[#334155] dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-1.5">
+        {user.role === 'admin' && (
+          <button
+            type="button"
+            onClick={props.onSwitchToAdmin}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#2563EB] dark:text-sky-300 hover:bg-blue-50 dark:hover:bg-sky-900/40 transition-colors cursor-pointer"
+          >
+            <Shield className="w-4 h-4" />
+            Admin Command Center
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={props.onLogout}
+          className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#DC2626] dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          Sign Out
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      id="view-dashboard"
+      className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#060d1b] text-[#09090B] dark:text-slate-100"
+    >
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 bg-white dark:bg-[#0c1322] border-r border-[#CBD5E1] dark:border-sky-400/20 sticky top-0 h-screen">
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {drawerOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div className="fixed inset-0 bg-slate-950/60" onClick={() => setDrawerOpen(false)} />
+          <aside className="relative z-10 w-64 max-w-[80vw] bg-white dark:bg-[#0c1322] h-full shadow-xl">
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#061121]/95 backdrop-blur border-b border-[#CBD5E1] dark:border-sky-400/20 px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded border border-[#CBD5E1] dark:border-sky-400/25 cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <h1 className="font-display text-lg font-bold text-[#09090B] dark:text-white truncate">
+              {tabTitle}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTab('wallet')}
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded bg-[#F8FAFC] dark:bg-slate-900 border border-[#CBD5E1] dark:border-sky-400/25 text-xs font-mono-nums font-bold text-[#0D9488] dark:text-teal-400 cursor-pointer whitespace-nowrap"
+            >
+              {formatINR(ledger.available)}
+            </button>
+            <button
+              type="button"
+              onClick={props.onOpenNotifications}
+              aria-label="Open notifications"
+              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={props.onOpenThemeStudio}
+              aria-label="Open Theme Studio"
+              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle theme"
+              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1200px] w-full mx-auto space-y-6">
+          {/* Official Admin Warning Banner */}
+          {user.adminWarning && !user.adminWarningDismissed && (
+            <div
+              role="alert"
+              className="rounded border border-rose-400 bg-rose-50 dark:bg-rose-950/40 p-4 flex flex-wrap items-center justify-between gap-4"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-[#DC2626] dark:text-rose-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-bold text-[#DC2626] dark:text-rose-300">
+                    Official Admin Warning
+                  </p>
+                  <p className="text-sm text-rose-900 dark:text-rose-100 mt-0.5">
+                    {user.adminWarning}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={props.onDismissWarning}
+                className="px-4 py-2 rounded bg-[#DC2626] hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                I Understand
+              </button>
+            </div>
+          )}
+
+          {tab === 'home' && (
+            <>
+              {/* Wallet Balance Card (5 Ledger Figures) */}
+              <div className="rounded bg-gradient-to-br from-[#09090B] via-[#0f172a] to-[#06192E] border border-slate-800 dark:border-sky-400/30 p-6 sm:p-7 text-white space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs text-teal-300 font-semibold">
+                      Welcome back, {user.name.split(' ')[0]} · Anti-Double-Withdrawal Ledger
+                    </p>
+                    <p className="font-mono-nums text-4xl font-bold tracking-tight mt-1">
+                      {formatINR(ledger.available)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCopyAppId}
+                      className="mt-1.5 inline-flex items-center gap-1 font-mono-nums text-xs text-sky-300 hover:text-white cursor-pointer"
+                    >
+                      APP ID: {user.appId} <Copy className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTab('wallet')}
+                      className="h-10 px-4 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Withdraw Funds
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('tasks')}
+                      className="h-10 px-4 rounded border border-sky-300/40 bg-white/5 hover:bg-white/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Browse Tasks
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/10 font-mono-nums">
+                  <div>
+                    <p className="text-[11px] text-slate-400 font-sans">Lifetime Earned</p>
+                    <p className="text-base font-bold text-white mt-0.5">
+                      {formatINR(ledger.lifetimeEarned)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-400 font-sans">Pending Verify</p>
+                    <p className="text-base font-bold text-amber-300 mt-0.5">
+                      {formatINR(ledger.pendingVerify)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-400 font-sans">Pending Withdraw</p>
+                    <p className="text-base font-bold text-sky-300 mt-0.5">
+                      {formatINR(ledger.pendingWithdraw)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-400 font-sans">Total Withdrawn</p>
+                    <p className="text-base font-bold text-emerald-300 mt-0.5">
+                      {formatINR(ledger.totalWithdrawn)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Glowing Special Login Task Banner */}
+              <button
+                type="button"
+                onClick={() => setTab('special_login')}
+                className="oe-special-banner w-full text-left rounded border border-amber-400/70 bg-gradient-to-r from-[#09090B] via-[#1c1917] to-[#451a03] p-5 text-white flex flex-wrap items-center justify-between gap-4 cursor-pointer"
+              >
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-amber-300 inline-flex items-center gap-1.5">
+                    <Star className="w-3.5 h-3.5" /> Featured Daily Desk
+                  </p>
+                  <h2 className="font-display text-lg sm:text-xl font-extrabold">
+                    Special Login Task — Daily Earning ₹200
+                  </h2>
+                  <p className="text-xs text-slate-300">
+                    Unlock the 100-Box Table (#1 – #100) with shared credentials and copy buttons.
+                  </p>
+                </div>
+                <span className="px-4 py-2 rounded bg-amber-500 text-[#09090B] text-xs font-bold whitespace-nowrap">
+                  Open 100-Box Desk →
+                </span>
+              </button>
+
+              {/* Quick Task Launchers */}
+              <div className="space-y-3">
+                <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white">
+                  Available Earning Tasks
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {tasks.slice(0, 3).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => openTask(t.code)}
+                      className="oe-theme-card text-left bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
+                    >
+                      <div>
+                        <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
+                          {t.category}
+                        </p>
+                        <h3 className="font-display text-base font-bold text-[#09090B] dark:text-white mt-1">
+                          {t.title}
+                        </h3>
+                        <p className="text-xs text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+                          {t.shortDesc}
+                        </p>
+                      </div>
+                      <p className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-4 pt-3 border-t border-[#E2E8F0] dark:border-slate-700">
+                        {t.rewardLabel} →
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'tasks' && (
+            <TaskWorkspace
+              key={taskSeed}
+              user={user}
+              tasks={tasks}
+              submissions={submissions}
+              initialSelectedTask={taskSeed}
+              onSubmitTask={props.onSubmitTask}
+              onToggleSpecialBox={props.onToggleSpecialBox}
+              onIncrementShare={props.onIncrementShare}
+              onResetShares={props.onResetShares}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'special_login' && (
+            <SpecialLoginUserView
+              user={user}
+              config={props.specialConfig}
+              request={props.specialRequest}
+              onSubmitRequest={props.onSubmitSpecialRequest}
+              onToggleSpecialBox={props.onToggleSpecialBox}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'wallet' && (
+            <WalletSection
+              user={user}
+              settings={settings}
+              withdrawals={withdrawals}
+              methodAvailability={props.methodAvailability}
+              onSavePayment={props.onSavePayment}
+              onRequestWithdrawal={props.onRequestWithdrawal}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'verify_mobile' && (
+            <div className="oe-theme-card max-w-lg bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#0D9488]" />
+                  Verify Mobile Number (OTP)
+                </h2>
+                {user.mobileVerified && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[#059669] dark:text-emerald-400">
+                    <CheckCircle2 className="w-4 h-4" /> Verified
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#475569] dark:text-slate-400">
+                Prefixes like +91 or leading 0 are automatically stripped to keep a clean 10-digit mobile number linked to your account.
+              </p>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">10-Digit Mobile Number</span>
+                <input
+                  type="tel"
+                  value={otpPhone}
+                  onChange={(e) => setOtpPhone(stripIndianPrefix(e.target.value))}
+                  placeholder="9876543210"
+                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums"
+                />
+              </label>
+
+              {!otpSent ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (otpPhone.length !== 10) {
+                      onToast('Enter a valid 10-digit mobile number.');
+                      return;
+                    }
+                    setOtpSent(true);
+                    onToast(`OTP verification requested for +91 ${otpPhone}`);
+                  }}
+                  className="px-4 py-2 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Save &amp; Send Verification OTP
+                </button>
+              ) : (
+                <div className="space-y-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold">Enter 6-Digit OTP Code</span>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                      className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums tracking-widest"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (otpCode.length !== 6) {
+                        onToast('Enter the 6-digit OTP code.');
+                        return;
+                      }
+                      props.onMarkMobileVerified(otpPhone);
+                      setOtpSent(false);
+                      setOtpCode('');
+                    }}
+                    className="px-4 py-2 rounded bg-[#09090B] dark:bg-sky-600 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Verify &amp; Save Mobile
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'settings' && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingSettings(true);
+                const err = await props.onSaveProfile({
+                  name: setName.trim(),
+                  phone: stripIndianPrefix(setPhone),
+                  newPassword: wantPwd && newPwd.length >= 6 ? newPwd : undefined,
+                });
+                setSavingSettings(false);
+                if (err) {
+                  onToast(err);
+                } else {
+                  setWantPwd(false);
+                  setNewPwd('');
+                  onToast('Account settings saved.');
+                }
+              }}
+              className="oe-theme-card max-w-xl bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 space-y-4"
+            >
+              <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white">
+                Account Settings
+              </h2>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">Full Name</span>
+                <input
+                  required
+                  type="text"
+                  value={setName}
+                  onChange={(e) => setSetName(e.target.value)}
+                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">10-Digit Mobile</span>
+                <input
+                  required
+                  type="tel"
+                  value={setPhone}
+                  onChange={(e) => setSetPhone(stripIndianPrefix(e.target.value))}
+                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wantPwd}
+                  onChange={(e) => setWantPwd(e.target.checked)}
+                  className="w-4 h-4 accent-[#0D9488]"
+                />
+                <span>Do you want to update password?</span>
+              </label>
+              {wantPwd && (
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">New Password (min 6 chars)</span>
+                  <input
+                    type="password"
+                    value={newPwd}
+                    onChange={(e) => setNewPwd(e.target.value)}
+                    className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                  />
+                </label>
+              )}
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2.5 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer"
+              >
+                {savingSettings ? 'Saving...' : 'Save Settings'}
+              </button>
+            </form>
+          )}
+
+          {tab === 'history' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap gap-2">
+                {(['all', 'Approved', 'Pending', 'Rejected'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setHistoryFilter(st)}
+                    className={`px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                      historyFilter === st
+                        ? 'bg-[#09090B] text-white dark:bg-sky-600'
+                        : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border border-[#CBD5E1] dark:border-sky-400/25'
+                    }`}
+                  >
+                    {st === 'all' ? 'All Submissions' : st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-700">
+                  <h2 className="font-display text-sm font-bold text-[#09090B] dark:text-white">
+                    Task Submissions
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-slate-700">
+                      <tr>
+                        <th className="px-4 py-3">ID</th>
+                        <th className="px-4 py-3">Task</th>
+                        <th className="px-4 py-3">Proof</th>
+                        <th className="px-4 py-3 text-right">Amount</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+                      {filteredSubs.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-4 py-3 font-mono-nums text-xs">{s.id}</td>
+                          <td className="px-4 py-3 font-medium">{s.taskTitle}</td>
+                          <td className="px-4 py-3 font-mono-nums text-xs max-w-[220px] truncate">
+                            {s.proofSummary}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono-nums font-bold">
+                            ₹{s.amount.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-3 text-xs font-semibold">
+                            <span
+                              className={
+                                s.status === 'Approved'
+                                  ? 'text-[#059669] dark:text-emerald-400'
+                                  : s.status === 'Rejected'
+                                  ? 'text-[#DC2626] dark:text-rose-400'
+                                  : 'text-[#D97706] dark:text-amber-400'
+                              }
+                            >
+                              {s.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-700">
+                  <h2 className="font-display text-sm font-bold text-[#09090B] dark:text-white">
+                    Withdrawal History
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-slate-700">
+                      <tr>
+                        <th className="px-4 py-3">ID</th>
+                        <th className="px-4 py-3">Method</th>
+                        <th className="px-4 py-3">Destination</th>
+                        <th className="px-4 py-3 text-right">Amount</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+                      {myWds.map((w) => (
+                        <tr key={w.id}>
+                          <td className="px-4 py-3 font-mono-nums text-xs">{w.id}</td>
+                          <td className="px-4 py-3 font-medium">{w.method}</td>
+                          <td className="px-4 py-3 font-mono-nums text-xs max-w-[260px] truncate">
+                            {w.destination}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono-nums font-bold">
+                            ₹{w.amount.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-3 text-xs font-semibold">
+                            <span
+                              className={
+                                w.status === 'Paid'
+                                  ? 'text-[#059669] dark:text-emerald-400'
+                                  : w.status === 'Rejected'
+                                  ? 'text-[#DC2626] dark:text-rose-400'
+                                  : 'text-[#D97706] dark:text-amber-400'
+                              }
+                            >
+                              {w.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'refer' && (
+            <ReferSection
+              user={user}
+              settings={settings}
+              referrals={props.referrals}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'affiliate' && (
+            <AffiliateSection
+              user={user}
+              videos={props.affiliateVideos}
+              onSubmitVideo={props.onSubmitAffiliateVideo}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'support' && (
+            <SupportSection
+              user={user}
+              complaints={props.complaints}
+              onSubmitComplaint={props.onSubmitComplaint}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
