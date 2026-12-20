@@ -70,13 +70,14 @@ import {
 
 // ─── 1. FIREBASE CONFIG ─────────────────────────────────────
 const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyD55XeOJ88k_BfZPJifg0Yit8ZNCLLUPlU",
-  authDomain: "pay-earndesk.firebaseapp.com",
-  databaseURL: "https://gmailpay-earndesk-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "gmailpay-earndesk",
-  storageBucket: "gmailpay-earndesk.firebasestorage.app",
-  messagingSenderId: "134455924253",
-  appId: "1:134455924253:web:9ef1ad140625f01d5218f4",
+  apiKey: "AIzaSyCjqkvKOn4_xMc56wy4OI25Se9iDq4E25g",
+  authDomain: "onlineearning-cv.firebaseapp.com",
+  databaseURL: "https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "onlineearning-cv",
+  storageBucket: "onlineearning-cv.firebasestorage.app",
+  messagingSenderId: "261086044613",
+  appId: "1:261086044613:web:a04b593fdd7b7e1b9eabac",
+  measurementId: "G-MNX5V3YEJJ"
 };
 
 // ─── 2. ADMIN ACCOUNTS & ROLES ──────────────────────────────
