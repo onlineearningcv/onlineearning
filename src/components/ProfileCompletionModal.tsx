@@ -1,0 +1,178 @@
+import React, { useState } from 'react';
+import { ShieldCheck, X } from 'lucide-react';
+import { stripIndianPrefix } from './AuthPortal';
+
+interface ProfileCompletionModalProps {
+  open: boolean;
+  initialName: string;
+  initialPhone: string;
+  onSave: (payload: {
+    name: string;
+    phone: string;
+    newPassword?: string;
+  }) => Promise<string | null>;
+  onClose?: () => void;
+  mandatory?: boolean;
+}
+
+export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
+  open,
+  initialName,
+  initialPhone,
+  onSave,
+  onClose,
+  mandatory = false,
+}) => {
+  const [name, setName] = useState(initialName);
+  const [phone, setPhone] = useState(stripIndianPrefix(initialPhone));
+  const [wantPassword, setWantPassword] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!name.trim()) {
+      setError('Full name is required.');
+      return;
+    }
+    const cleanPhone = stripIndianPrefix(phone);
+    if (cleanPhone.length !== 10) {
+      setError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (wantPassword) {
+      if (newPassword.length < 6) {
+        setError('New password must be at least 6 characters.');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setError('Password confirmation does not match.');
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      const err = await onSave({
+        name: name.trim(),
+        phone: cleanPhone,
+        newPassword: wantPassword ? newPassword : undefined,
+      });
+      if (err) setError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+      <div className="oe-theme-card w-full max-w-md rounded border border-[#CBD5E1] bg-white p-6 shadow-2xl dark:border-sky-400/25 dark:bg-slate-900 space-y-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#0D9488] dark:text-teal-400" />
+              Complete Your Profile
+            </h2>
+            <p className="text-xs text-[#475569] dark:text-slate-400 mt-1">
+              Confirm your full name and 10-digit mobile number for payout security.
+            </p>
+          </div>
+          {!mandatory && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {error && (
+          <div className="p-3 rounded bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-700/50 text-xs font-semibold text-rose-700 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              Full Name
+            </span>
+            <input
+              required
+              type="text"
+              maxLength={80}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Enter your full name"
+              className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm text-[#09090B] dark:text-white"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              10-Digit Mobile Number (+91 / 0 auto-stripped)
+            </span>
+            <input
+              required
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(stripIndianPrefix(e.target.value))}
+              placeholder="9876543210"
+              className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums text-[#09090B] dark:text-white"
+            />
+          </label>
+
+          <label className="flex items-center gap-2 text-xs font-semibold text-[#334155] dark:text-slate-200 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={wantPassword}
+              onChange={(e) => setWantPassword(e.target.checked)}
+              className="w-4 h-4 accent-[#0D9488]"
+            />
+            <span>Do you want to update password?</span>
+          </label>
+
+          {wantPassword && (
+            <div className="space-y-3 p-3 rounded border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b]">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">New Password</span>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full h-9 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">Confirm Password</span>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="w-full h-9 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </label>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full h-10 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {saving ? 'Saving Profile...' : 'Save & Continue'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};
