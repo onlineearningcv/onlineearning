@@ -1,0 +1,2322 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Bell,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  Copy,
+  Eye,
+  EyeOff,
+  FileText,
+  Flag,
+  LayoutDashboard,
+  Layers,
+  ListChecks,
+  MailSearch,
+  Menu,
+  MessageSquare,
+  Moon,
+  Palette,
+  Printer,
+  RotateCcw,
+  Settings,
+  ShieldAlert,
+  Star,
+  Sun,
+  Trash2,
+  UserCheck,
+  Users,
+  Video,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
+import type { SiteLookMode } from '../data/themes';
+import { formatINR } from '../store/portalStore';
+import type {
+  AdminTab,
+  NoticeCategory,
+  PortalState,
+  RecycleItem,
+  SpecialTaskConfig,
+  SpecialTaskRequest,
+  TaskDefinition,
+  TaskSubmission,
+  TelegramSettings,
+  UserAccount,
+  UserAccountStatus,
+  WithdrawalStatus,
+  WorkerRecord,
+} from '../types';
+import { BrandMark } from './BrandMark';
+import { EmailTesterModal } from './EmailTesterModal';
+import type { ScreenPreviewMode } from './PortalOverlays';
+import type { MethodAvailability } from './WalletSection';
+
+interface AdminDeskProps {
+  state: PortalState;
+  isDark: boolean;
+  siteLook: SiteLookMode;
+  onToggleSiteLook: () => void;
+  methodAvailability: MethodAvailability;
+  onUpdateMethodAvailability: (patch: Partial<MethodAvailability>) => void;
+  specialConfig: SpecialTaskConfig;
+  specialRequests: SpecialTaskRequest[];
+  workers: WorkerRecord[];
+  telegramSettings: TelegramSettings;
+  recycleItems: RecycleItem[];
+  onOpenThemeStudio: () => void;
+  onOpenPreview: (mode: ScreenPreviewMode, reason?: string) => void;
+  onToggleTheme: () => void;
+  onBackToUser: () => void;
+  onGoPublic: () => void;
+  onApproveSubmission: (id: string, options?: { creditedAmount?: number; adminRemark?: string }) => void;
+  onRejectSubmission: (id: string, adminRemark?: string) => void;
+  onPayWithdrawal: (id: string, note?: string) => void;
+  onRejectWithdrawal: (id: string, note?: string) => void;
+  onAddNotice: (payload: { category: NoticeCategory; title?: string; message: string; isNew: boolean }) => void;
+  onDeleteNotice: (id: string) => void;
+  onResolveComplaint: (id: string, reply: string) => void;
+  onApproveAffiliate: (id: string) => void;
+  onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
+  onSaveTask: (task: TaskDefinition) => void;
+  onDeleteTask: (task: TaskDefinition) => void;
+  onSaveWorker: (worker: WorkerRecord) => void;
+  onDeleteWorker: (worker: WorkerRecord) => void;
+  onSaveSpecialConfig: (cfg: SpecialTaskConfig) => void;
+  onUpdateSpecialRequest: (
+    uid: string,
+    patch: { status: SpecialTaskRequest['status']; assignedPassword?: string; assignedNumbers?: string[] }
+  ) => void;
+  onSaveTelegramSettings: (cfg: TelegramSettings) => void;
+  onWarnUser: (uid: string, warningText: string) => void;
+  onUpdateUserStatus: (uid: string, status: UserAccountStatus) => void;
+  onRestoreRecycleItem: (item: RecycleItem) => void;
+  onDeleteRecycleItem: (id: string) => void;
+  onSeedDefaults: () => void;
+  onToast: (msg: string) => void;
+}
+
+type AccordionKey =
+  | 'tasks'
+  | 'submissions'
+  | 'withdrawals'
+  | 'users'
+  | 'workers'
+  | null;
+
+type SubCategoryFilter = 'all' | 'smart_gmail' | 'whatsapp_share' | 'survey_link' | 'instagram_video' | 'special_login';
+
+const EMPTY_TASK: TaskDefinition = {
+  id: '',
+  code: 'smart_gmail',
+  title: '',
+  category: 'Gmail Micro-Task',
+  rewardLabel: '₹14–₹35',
+  minReward: 14,
+  maxReward: 35,
+  shortDesc: '',
+  instructions: '',
+  active: true,
+  steps: ['Open task instructions', 'Complete required action accurately', 'Submit proof for verification'],
+};
+
+export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
+  const {
+    state,
+    isDark,
+    siteLook,
+    onToggleSiteLook,
+    methodAvailability,
+    onUpdateMethodAvailability,
+    specialConfig,
+    specialRequests,
+    workers,
+    telegramSettings,
+    recycleItems,
+    onOpenThemeStudio,
+    onOpenPreview,
+    onToggleTheme,
+    onBackToUser,
+    onGoPublic,
+    onApproveSubmission,
+    onRejectSubmission,
+    onPayWithdrawal,
+    onRejectWithdrawal,
+    onAddNotice,
+    onDeleteNotice,
+    onResolveComplaint,
+    onApproveAffiliate,
+    onUpdateSettings,
+    onSaveTask,
+    onDeleteTask,
+    onSaveWorker,
+    onDeleteWorker,
+    onSaveSpecialConfig,
+    onUpdateSpecialRequest,
+    onSaveTelegramSettings,
+    onWarnUser,
+    onUpdateUserStatus,
+    onRestoreRecycleItem,
+    onDeleteRecycleItem,
+    onSeedDefaults,
+    onToast,
+  } = props;
+
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [openTree, setOpenTree] = useState<AccordionKey>('submissions');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Filters synced to sidebar accordion trees
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
+  const [subCatFilter, setSubCatFilter] = useState<SubCategoryFilter>('all');
+  const [subSearch, setSubSearch] = useState('');
+  const [wdFilter, setWdFilter] = useState<'all' | WithdrawalStatus>('all');
+  const [userFilter, setUserFilter] = useState<'all' | UserAccountStatus>('all');
+  const [userSearch, setUserSearch] = useState('');
+
+  // Verifications Detail Drawer
+  const [activeSub, setActiveSub] = useState<TaskSubmission | null>(null);
+  const [drawerCredit, setDrawerCredit] = useState<string>('');
+  const [drawerRemark, setDrawerRemark] = useState<string>('');
+  const [drawerRejectReason, setDrawerRejectReason] = useState<string>(REJECTION_REASONS[0]);
+
+  // Registered Users Multi-Inspect & Warning modal
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [inspectUid, setInspectUid] = useState<string | null>(null);
+  const [warnTarget, setWarnTarget] = useState<{ uid: string; name: string } | null>(null);
+  const [warnText, setWarnText] = useState('');
+
+  // Email tester & notice form
+  const [emailTesterOpen, setEmailTesterOpen] = useState(false);
+  const [emailTesterSeed, setEmailTesterSeed] = useState('');
+  const [noticeCategory, setNoticeCategory] = useState<NoticeCategory>('whats_new');
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeMessage, setNoticeMessage] = useState('');
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const [wdNotes, setWdNotes] = useState<Record<string, string>>({});
+  const [suspendReason, setSuspendReason] = useState<string>(SUSPEND_REASON_PRESETS[0]);
+
+  // Task Editor state
+  const [taskDraft, setTaskDraft] = useState<TaskDefinition>({ ...EMPTY_TASK });
+  const [stepsText, setStepsText] = useState(EMPTY_TASK.steps.join('\n'));
+
+  // Worker Create state
+  const [workerDraft, setWorkerDraft] = useState<WorkerRecord>({
+    uid: '',
+    name: '',
+    email: '',
+    role: 'Junior Verifier',
+    status: 'active',
+    canFullInspect: false,
+    canViewUsers: false,
+    createdAt: '',
+  });
+
+  // Special Login Config draft
+  const [specialDraft, setSpecialDraft] = useState<SpecialTaskConfig>(specialConfig);
+  const [assignPassMap, setAssignPassMap] = useState<Record<string, string>>({});
+  const [assignNumsMap, setAssignNumsMap] = useState<Record<string, string>>({});
+
+  // Telegram Hub draft
+  const [tgDraft, setTgDraft] = useState<TelegramSettings>(telegramSettings);
+  const [showBotToken, setShowBotToken] = useState(false);
+
+  // Admin Reports filter state
+  const [reportKind, setReportKind] = useState<'submissions' | 'withdrawals' | 'users'>('submissions');
+  const [reportStatus, setReportStatus] = useState<'all' | 'Pending' | 'Approved' | 'Rejected' | 'Paid'>('all');
+  const [reportMember, setReportMember] = useState<string>('all');
+
+  const toggleTree = (key: Exclude<AccordionKey, null>) => {
+    setOpenTree((prev) => (prev === key ? null : key));
+  };
+
+  const pendingSubs = state.submissions.filter((s) => s.status === 'Pending');
+  const pendingWds = state.withdrawals.filter((w) => w.status === 'Pending');
+  const openTickets = state.complaints.filter((c) => c.status === 'Open');
+
+  // 5-Card Category-wise Financial Hisab Strip
+  const hisab = useMemo(() => {
+    const totalPaidOut = state.withdrawals
+      .filter((w) => w.status === 'Paid')
+      .reduce((acc, w) => acc + w.amount, 0);
+    const gmailPaid = state.submissions
+      .filter((s) => s.status === 'Approved' && s.taskCode === 'smart_gmail')
+      .reduce((acc, s) => acc + (s.creditedAmount ?? s.amount), 0);
+    const waPaid = state.submissions
+      .filter((s) => s.status === 'Approved' && s.taskCode === 'whatsapp_share')
+      .reduce((acc, s) => acc + (s.creditedAmount ?? s.amount), 0);
+    const otherPaid = state.submissions
+      .filter(
+        (s) =>
+          s.status === 'Approved' &&
+          s.taskCode !== 'smart_gmail' &&
+          s.taskCode !== 'whatsapp_share'
+      )
+      .reduce((acc, s) => acc + (s.creditedAmount ?? s.amount), 0);
+    const pendingTotal = pendingSubs.reduce((acc, s) => acc + s.amount, 0);
+    return { totalPaidOut, gmailPaid, waPaid, otherPaid, pendingTotal };
+  }, [state.withdrawals, state.submissions, pendingSubs]);
+
+  // Duplicate Email Detector: flag DUP when same submittedEmail submitted by >1 distinct userId
+  const dupEmailUserSets = useMemo(() => {
+    const map: Record<string, Set<string>> = {};
+    for (const s of state.submissions) {
+      const candidate = (s.submittedEmail || '').trim().toLowerCase();
+      if (!candidate) continue;
+      if (!map[candidate]) map[candidate] = new Set();
+      map[candidate].add(s.userId);
+    }
+    return map;
+  }, [state.submissions]);
+
+  const isDuplicateSub = (sub: TaskSubmission) => {
+    const em = (sub.submittedEmail || '').trim().toLowerCase();
+    return Boolean(em && dupEmailUserSets[em] && dupEmailUserSets[em].size > 1);
+  };
+
+  const filteredSubs = useMemo(() => {
+    return state.submissions.filter((s) => {
+      if (subStatusFilter !== 'all' && s.status !== subStatusFilter) return false;
+      if (subCatFilter !== 'all' && s.taskCode !== subCatFilter) return false;
+      const q = subSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        s.userName.toLowerCase().includes(q) ||
+        (s.submittedEmail || '').toLowerCase().includes(q) ||
+        s.taskTitle.toLowerCase().includes(q) ||
+        s.proofSummary.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q)
+      );
+    });
+  }, [state.submissions, subStatusFilter, subCatFilter, subSearch]);
+
+  const filteredWds = useMemo(() => {
+    return state.withdrawals.filter((w) => wdFilter === 'all' || w.status === wdFilter);
+  }, [state.withdrawals, wdFilter]);
+
+  const filteredUsers = useMemo(() => {
+    return state.users.filter((u) => {
+      const st = u.status || 'active';
+      if (userFilter !== 'all' && st !== userFilter) return false;
+      const q = userSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.appId.toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q)
+      );
+    });
+  }, [state.users, userFilter, userSearch]);
+
+  const inspectedUser: UserAccount | null = useMemo(() => {
+    if (!inspectUid) return null;
+    return state.users.find((u) => u.id === inspectUid) || null;
+  }, [inspectUid, state.users]);
+
+  const copyText = async (txt: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+    } catch {
+      // ignore
+    }
+    onToast(`${label} copied`);
+  };
+
+  const openSubDrawer = (sub: TaskSubmission) => {
+    setActiveSub(sub);
+    setDrawerCredit(String(sub.creditedAmount ?? sub.amount));
+    setDrawerRemark(sub.adminRemark || '');
+  };
+
+  const toggleUserSelection = (uid: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const navigate = (nextTab: AdminTab) => {
+    setTab(nextTab);
+    setMobileMenuOpen(false);
+    if (nextTab === 'special_login') setSpecialDraft(specialConfig);
+    if (nextTab === 'telegram') setTgDraft(telegramSettings);
+  };
+
+  const handleSaveTaskForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!taskDraft.title.trim()) {
+      onToast('Task title is required');
+      return;
+    }
+    onSaveTask({
+      ...taskDraft,
+      id: taskDraft.id || `TASK-${Date.now()}`,
+      rewardLabel: taskDraft.rewardLabel.trim() || `₹${taskDraft.minReward}–₹${taskDraft.maxReward}`,
+      steps: stepsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    });
+    setTaskDraft({ ...EMPTY_TASK });
+    setStepsText(EMPTY_TASK.steps.join('\n'));
+    setTab('tasks_list');
+  };
+
+  const handleSaveWorkerForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workerDraft.name.trim() || !workerDraft.email.trim()) {
+      onToast('Worker name and email are required');
+      return;
+    }
+    onSaveWorker({
+      ...workerDraft,
+      uid: workerDraft.uid || `WRK-${Date.now()}`,
+    });
+    setWorkerDraft({
+      uid: '',
+      name: '',
+      email: '',
+      role: 'Junior Verifier',
+      status: 'active',
+      canFullInspect: false,
+      canViewUsers: false,
+      createdAt: '',
+    });
+    setTab('workers_roster');
+  };
+
+  const handleDownloadReportCsv = () => {
+    let rows: string[][] = [];
+    if (reportKind === 'submissions') {
+      rows = [
+        ['ID', 'User', 'Task', 'Email', 'Amount', 'Status', 'Submitted At'],
+        ...state.submissions
+          .filter((s) => (reportStatus === 'all' || s.status === reportStatus) && (reportMember === 'all' || s.userId === reportMember))
+          .map((s) => [s.id, s.userName, s.taskTitle, s.submittedEmail || '', String(s.creditedAmount ?? s.amount), s.status, s.submittedAt]),
+      ];
+    } else if (reportKind === 'withdrawals') {
+      rows = [
+        ['ID', 'User', 'Method', 'Destination', 'Amount', 'Status', 'Requested At'],
+        ...state.withdrawals
+          .filter((w) => (reportStatus === 'all' || w.status === reportStatus) && (reportMember === 'all' || w.userId === reportMember))
+          .map((w) => [w.id, w.userName, w.method, w.destination, String(w.amount), w.status, w.requestedAt]),
+      ];
+    } else {
+      rows = [
+        ['App ID', 'Name', 'Status', 'Balance', 'Total Earned', 'Gmails', 'Joined'],
+        ...state.users.map((u) => [u.appId, u.name, u.status || 'active', String(u.balance), String(u.totalEarned), String(u.verifiedGmails), u.joinedAt]),
+      ];
+    }
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `onlineearning_${reportKind}_report.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast('Report CSV exported');
+  };
+
+  const SidebarContent = (
+    <nav className="p-2.5 space-y-1 text-xs">
+      <button
+        type="button"
+        onClick={() => navigate('overview')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'overview'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <LayoutDashboard className="w-4 h-4 shrink-0" />
+        Overview
+      </button>
+
+      {/* Task Manager Accordion */}
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleTree('tasks')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Layers className="w-4 h-4 shrink-0" /> Task Manager
+          </span>
+          {openTree === 'tasks' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </button>
+        {openTree === 'tasks' && (
+          <div className="pl-7 pr-1 py-1 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => navigate('tasks_create')}
+              className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                tab === 'tasks_create'
+                  ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Create / Edit Task
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('tasks_list')}
+              className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                tab === 'tasks_list'
+                  ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Active &amp; Inactive Tasks ({state.tasks.length})
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Verifications Accordion (Status + Category Tree) */}
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleTree('submissions')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <ClipboardCheck className="w-4 h-4 shrink-0" /> Verifications
+            {pendingSubs.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold tabular-nums">
+                {pendingSubs.length}
+              </span>
+            )}
+          </span>
+          {openTree === 'submissions' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </button>
+        {openTree === 'submissions' && (
+          <div className="pl-7 pr-1 py-1 space-y-1">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 px-2 pt-0.5">Status</div>
+            {(['all', 'Pending', 'Approved', 'Rejected'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => {
+                  setSubStatusFilter(st);
+                  navigate('submissions');
+                }}
+                className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
+                  tab === 'submissions' && subStatusFilter === st
+                    ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {st === 'all' ? 'All Statuses' : st}
+              </button>
+            ))}
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 px-2 pt-1.5">Category</div>
+            {(
+              [
+                ['all', 'All Categories'],
+                ['smart_gmail', 'Gmail'],
+                ['whatsapp_share', 'WhatsApp'],
+                ['survey_link', 'Earn More'],
+                ['instagram_video', 'Instagram/Video'],
+                ['special_login', 'Special Login'],
+              ] as const
+            ).map(([catKey, label]) => (
+              <button
+                key={catKey}
+                type="button"
+                onClick={() => {
+                  setSubCatFilter(catKey);
+                  navigate('submissions');
+                }}
+                className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
+                  tab === 'submissions' && subCatFilter === catKey
+                    ? 'bg-[#0D9488]/15 text-[#0D9488] dark:text-teal-300 font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Withdrawals Accordion */}
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleTree('withdrawals')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Wallet className="w-4 h-4 shrink-0" /> Withdrawals
+            {pendingWds.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                {pendingWds.length}
+              </span>
+            )}
+          </span>
+          {openTree === 'withdrawals' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </button>
+        {openTree === 'withdrawals' && (
+          <div className="pl-7 pr-1 py-1 space-y-0.5">
+            {(
+              [
+                ['Pending', 'Pending'],
+                ['Paid', 'Approved / Paid'],
+                ['Rejected', 'Rejected'],
+                ['all', 'All Requests'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setWdFilter(k);
+                  navigate('withdrawals');
+                }}
+                className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                  tab === 'withdrawals' && wdFilter === k
+                    ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Registered Users Accordion */}
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleTree('users')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Users className="w-4 h-4 shrink-0" /> Registered Users
+          </span>
+          {openTree === 'users' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </button>
+        {openTree === 'users' && (
+          <div className="pl-7 pr-1 py-1 space-y-0.5">
+            {(
+              [
+                ['all', 'All Members'],
+                ['active', 'Active'],
+                ['pending_review', 'Pending Review'],
+                ['suspended', 'Suspended'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setUserFilter(k);
+                  navigate('users');
+                }}
+                className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                  tab === 'users' && userFilter === k
+                    ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => navigate('complaints')}
+        className={`w-full flex items-center justify-between px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'complaints'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <span className="flex items-center gap-2.5">
+          <MessageSquare className="w-4 h-4 shrink-0" /> Complaints &amp; Notices
+        </span>
+        {openTickets.length > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {openTickets.length}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('affiliate')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'affiliate'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Video className="w-4 h-4 shrink-0" /> Affiliate
+      </button>
+
+      {/* Staff / Workers Accordion */}
+      <div>
+        <button
+          type="button"
+          onClick={() => toggleTree('workers')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <UserCheck className="w-4 h-4 shrink-0" /> Staff / Workers
+          </span>
+          {openTree === 'workers' ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </button>
+        {openTree === 'workers' && (
+          <div className="pl-7 pr-1 py-1 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => navigate('workers_create')}
+              className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                tab === 'workers_create'
+                  ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Create Staff
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('workers_roster')}
+              className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
+                tab === 'workers_roster'
+                  ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Staff Roster ({workers.length})
+            </button>
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => navigate('telegram')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'telegram'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Bot className="w-4 h-4 shrink-0" /> Telegram Hub
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('special_login')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'special_login'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
+        }`}
+      >
+        <Star className="w-4 h-4 shrink-0" /> Special Login Task
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('settings')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'settings'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Settings className="w-4 h-4 shrink-0" /> Settings
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('recycle')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'recycle'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Trash2 className="w-4 h-4 shrink-0" /> Recycle ({recycleItems.length})
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('reports')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'reports'
+            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <FileText className="w-4 h-4 shrink-0" /> Admin Reports
+      </button>
+    </nav>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#060d1b] text-[#09090B] dark:text-slate-100 flex flex-col">
+      {/* Sticky Command Center Header */}
+      <header className="sticky top-0 z-30 h-14 bg-white dark:bg-slate-950/95 border-b border-[#CBD5E1] dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="lg:hidden p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer"
+            aria-label="Toggle admin menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          <div className="gpe-brand-logo-slot shrink-0">
+            <BrandMark className="w-7 h-7" />
+          </div>
+          <div className="truncate">
+            <div className="font-bold text-sm leading-none truncate">OnlineEarning Admin</div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              Command Center • {state.settings.appVersion}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* 1-Click Global Design System Toggle */}
+          <button
+            type="button"
+            onClick={onToggleSiteLook}
+            className="px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-cyan-400/40 text-xs font-bold bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            title="Switch between Govt Monochrome Portal and AI Modern Dark Glassmorphism"
+          >
+            {siteLook === 'govt' ? 'Look: Govt' : 'Look: AI Modern'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEmailTesterSeed('');
+              setEmailTesterOpen(true);
+            }}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            title="Email Format Tester"
+          >
+            <MailSearch className="w-3.5 h-3.5" /> Tester
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('reports')}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            title="Admin Reports & PDF Export"
+          >
+            <Printer className="w-3.5 h-3.5" /> PDF
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenThemeStudio}
+            className="p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            title="Theme Studio"
+          >
+            <Palette className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            title="Toggle Day/Night"
+          >
+            {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onBackToUser}
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> User Desk
+          </button>
+
+          <button
+            type="button"
+            onClick={onGoPublic}
+            className="hidden md:inline-flex items-center px-2.5 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+          >
+            Site
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex min-h-0">
+        {/* Desktop Accordion Sidebar */}
+        <aside className="hidden lg:block w-60 shrink-0 bg-white dark:bg-slate-950/70 border-r border-[#CBD5E1] dark:border-sky-400/15 overflow-y-auto">
+          {SidebarContent}
+        </aside>
+
+        {/* Mobile Drawer Sidebar */}
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-40 lg:hidden flex">
+            <div className="fixed inset-0 bg-slate-950/60" onClick={() => setMobileMenuOpen(false)} />
+            <aside className="relative w-64 max-w-[85vw] bg-white dark:bg-slate-950 h-full overflow-y-auto border-r border-[#CBD5E1] dark:border-slate-800">
+              <div className="p-3 border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between">
+                <span className="font-bold text-sm">Admin Menu</span>
+                <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {SidebarContent}
+            </aside>
+          </div>
+        )}
+
+        {/* Main Content Panel */}
+        <main className="flex-1 p-4 sm:p-6 overflow-y-auto pb-24 space-y-5">
+          {/* 1. OVERVIEW */}
+          {tab === 'overview' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold">Executive Overview</h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Real-time OnlineEarning operations, category-wise hisab &amp; verification queues.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSeedDefaults}
+                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Seed Default Tasks &amp; Notices
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {[
+                  ['Registered Users', String(state.users.length), 'text-[#2563EB] dark:text-sky-400'],
+                  ['Pending Verifications', String(pendingSubs.length), 'text-amber-600 dark:text-amber-400'],
+                  ['Pending Withdrawals', String(pendingWds.length), 'text-rose-600 dark:text-rose-400'],
+                  ['Open Support Tickets', String(openTickets.length), 'text-[#0D9488] dark:text-teal-400'],
+                ].map(([label, val, cls]) => (
+                  <div key={label} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
+                      {label}
+                    </div>
+                    <div className={`text-2xl font-bold tabular-nums mt-1 ${cls}`}>{val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* 5-Card Category-wise Financial Hisab */}
+              <section>
+                <h2 className="text-sm font-bold mb-2.5">Category-Wise Financial Hisab</h2>
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                  {[
+                    ['Total Paid Out', formatINR(hisab.totalPaidOut)],
+                    ['Gmail Verified', formatINR(hisab.gmailPaid)],
+                    ['WhatsApp Share', formatINR(hisab.waPaid)],
+                    ['Other Tasks', formatINR(hisab.otherPaid)],
+                    ['Pending Liability', formatINR(hisab.pendingTotal)],
+                  ].map(([lbl, val]) => (
+                    <div key={lbl} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-3.5">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{lbl}</div>
+                      <div className="text-lg font-bold tabular-nums mt-1">{val}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* 2. TASK MANAGER: CREATE / EDIT */}
+          {tab === 'tasks_create' && (
+            <div className="max-w-2xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h1 className="text-lg font-bold">{taskDraft.id ? 'Edit Task' : 'Create New Task'}</h1>
+                {taskDraft.id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTaskDraft({ ...EMPTY_TASK });
+                      setStepsText(EMPTY_TASK.steps.join('\n'));
+                    }}
+                    className="text-xs underline cursor-pointer"
+                  >
+                    New blank task
+                  </button>
+                )}
+              </div>
+              <form onSubmit={handleSaveTaskForm} className="space-y-3 text-xs">
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Task Title</span>
+                    <input
+                      value={taskDraft.title}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, title: e.target.value }))}
+                      placeholder="e.g. Fresh Gmail Micro-Task"
+                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                      required
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Task Code / Category</span>
+                    <select
+                      value={taskDraft.code}
+                      onChange={(e) =>
+                        setTaskDraft((p) => ({ ...p, code: e.target.value as TaskDefinition['code'] }))
+                      }
+                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="smart_gmail">Gmail (smart_gmail)</option>
+                      <option value="special_login">Special Login (special_login)</option>
+                      <option value="whatsapp_share">WhatsApp (whatsapp_share)</option>
+                      <option value="telegram_join">Telegram Join (telegram_join)</option>
+                      <option value="survey_link">Earn More / Link (survey_link)</option>
+                      <option value="instagram_video">Instagram / Video (instagram_video)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Min Reward (₹)</span>
+                    <input
+                      type="number"
+                      value={taskDraft.minReward}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, minReward: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Max Reward (₹)</span>
+                    <input
+                      type="number"
+                      value={taskDraft.maxReward}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, maxReward: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Display Label</span>
+                    <input
+                      value={taskDraft.rewardLabel}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, rewardLabel: e.target.value }))}
+                      placeholder="₹14–₹35"
+                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    />
+                  </label>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="font-semibold">Short Description</span>
+                  <input
+                    value={taskDraft.shortDesc}
+                    onChange={(e) => setTaskDraft((p) => ({ ...p, shortDesc: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="font-semibold">Instructions</span>
+                  <textarea
+                    rows={3}
+                    value={taskDraft.instructions || ''}
+                    onChange={(e) => setTaskDraft((p) => ({ ...p, instructions: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="font-semibold">Steps (one per line)</span>
+                  <textarea
+                    rows={3}
+                    value={stepsText}
+                    onChange={(e) => setStepsText(e.target.value)}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={taskDraft.active}
+                    onChange={(e) => setTaskDraft((p) => ({ ...p, active: e.target.checked }))}
+                  />
+                  Active (visible to users)
+                </label>
+
+                <div className="pt-2 flex gap-2">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer"
+                  >
+                    Save Task
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 3. TASK MANAGER: ACTIVE & INACTIVE LIST */}
+          {tab === 'tasks_list' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="text-lg font-bold flex items-center gap-2">
+                  <ListChecks className="w-5 h-5" /> Active &amp; Inactive Tasks
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaskDraft({ ...EMPTY_TASK });
+                    setStepsText(EMPTY_TASK.steps.join('\n'));
+                    setTab('tasks_create');
+                  }}
+                  className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  + Create Task
+                </button>
+              </div>
+              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {state.tasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-sm">{t.title}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            t.active
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {t.active ? 'Active' : 'Inactive'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">{t.code} • {t.rewardLabel}</div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-2">{t.shortDesc}</p>
+                    </div>
+                    <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTaskDraft(t);
+                          setStepsText(t.steps.join('\n'));
+                          setTab('tasks_create');
+                        }}
+                        className="px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSaveTask({ ...t, active: !t.active })}
+                        className="px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                      >
+                        {t.active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTask(t)}
+                        className="px-2.5 py-1 rounded text-rose-600 border border-rose-200 dark:border-rose-900 font-semibold cursor-pointer ml-auto"
+                      >
+                        Recycle
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4. VERIFICATIONS — 4-COLUMN MINI-BOX GRID + RIGHT DRAWER */}
+          {tab === 'submissions' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-bold">
+                    Task Verifications ({filteredSubs.length})
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Filter: {subStatusFilter} • Category: {subCatFilter} — Click any mini-box to open the Review Drawer.
+                  </p>
+                </div>
+                <input
+                  value={subSearch}
+                  onChange={(e) => setSubSearch(e.target.value)}
+                  placeholder="Search email, user, ID..."
+                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-60"
+                />
+              </div>
+
+              {filteredSubs.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-[#CBD5E1] dark:border-slate-700 rounded">
+                  No submissions match the current filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {filteredSubs.map((sub, idx) => {
+                    const isDup = isDuplicateSub(sub);
+                    const statusBadge =
+                      sub.status === 'Approved'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : sub.status === 'Rejected'
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300';
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => openSubDrawer(sub)}
+                        className={`text-left oe-theme-card rounded border p-3 transition cursor-pointer hover:border-[#2563EB] dark:hover:border-cyan-400 ${
+                          isDup
+                            ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20'
+                            : 'border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+                          <span className="tabular-nums text-slate-500">#{idx + 1} • {sub.id.slice(-6)}</span>
+                          <div className="flex items-center gap-1">
+                            {isDup && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                                <Flag className="w-2.5 h-2.5" /> DUP
+                              </span>
+                            )}
+                            <span className={`px-1.5 py-0.5 rounded uppercase ${statusBadge}`}>
+                              {sub.status}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-2 font-bold text-xs truncate">{sub.userName}</div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 font-mono">
+                          {sub.submittedEmail || sub.proofSummary}
+                        </div>
+                        {sub.submittedPassword && (
+                          <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                            Pass: {sub.submittedPassword}
+                          </div>
+                        )}
+                        <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
+                          <span className="truncate text-slate-500">{sub.taskCode}</span>
+                          <span className="font-bold tabular-nums">{formatINR(sub.creditedAmount ?? sub.amount)}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5. WITHDRAWALS */}
+          {tab === 'withdrawals' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-lg font-bold">Withdrawals ({filteredWds.length})</h1>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {(['UPI', 'Bank', 'Voucher', 'Recharge'] as const).map((m) => (
+                    <label
+                      key={m}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer font-semibold"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={methodAvailability[m]}
+                        onChange={(e) => onUpdateMethodAvailability({ [m]: e.target.checked })}
+                      />
+                      {m}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-[#CBD5E1] dark:border-slate-800 uppercase text-[10px] tracking-wider">
+                    <tr>
+                      <th className="p-3">ID / Date</th>
+                      <th className="p-3">Member</th>
+                      <th className="p-3">Method &amp; Details</th>
+                      <th className="p-3">Amount</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3">Action / UTR</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredWds.map((w) => (
+                      <tr key={w.id}>
+                        <td className="p-3 tabular-nums">
+                          <div className="font-bold">{w.id}</div>
+                          <div className="text-[10px] text-slate-500">{w.requestedAt}</div>
+                        </td>
+                        <td className="p-3 font-semibold">{w.userName}</td>
+                        <td className="p-3">
+                          <div className="font-bold">{w.method}</div>
+                          <div className="text-[11px] font-mono break-all text-slate-500">{w.destination}</div>
+                        </td>
+                        <td className="p-3 font-bold tabular-nums">{formatINR(w.amount)}</td>
+                        <td className="p-3 font-bold">{w.status}</td>
+                        <td className="p-3">
+                          {w.status === 'Pending' ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                value={wdNotes[w.id] || ''}
+                                onChange={(e) => setWdNotes((p) => ({ ...p, [w.id]: e.target.value }))}
+                                placeholder="UTR / Code"
+                                className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent text-[11px] w-28"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => onPayWithdrawal(w.id, wdNotes[w.id])}
+                                className="px-2 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                              >
+                                Paid
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onRejectWithdrawal(w.id, wdNotes[w.id])}
+                                className="px-2 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">{w.note || '—'}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 6. REGISTERED USERS — MULTI-ID CHECKBOXES + WARN USER */}
+          {tab === 'users' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-lg font-bold">Registered Users ({filteredUsers.length})</h1>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <input
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search name, App ID, email..."
+                    className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                  <select
+                    value={suspendReason}
+                    onChange={(e) => setSuspendReason(e.target.value)}
+                    className="px-2 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    {SUSPEND_REASON_PRESETS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-[#CBD5E1] dark:border-slate-800 uppercase text-[10px]">
+                    <tr>
+                      <th className="p-3 w-8">Sel</th>
+                      <th className="p-3">Member / App ID</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3">Balance</th>
+                      <th className="p-3">Earned</th>
+                      <th className="p-3">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredUsers.map((u) => {
+                      const st = u.status || 'active';
+                      return (
+                        <tr key={u.id}>
+                          <td className="p-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedUserIds.includes(u.id)}
+                              onChange={() => toggleUserSelection(u.id)}
+                            />
+                          </td>
+                          <td className="p-3">
+                            <div className="font-bold">{u.name}</div>
+                            <div className="text-[10px] text-slate-500 font-mono">{u.appId} • {u.id.slice(0, 10)}</div>
+                          </td>
+                          <td className="p-3">
+                            <select
+                              value={st}
+                              onChange={(e) => onUpdateUserStatus(u.id, e.target.value as UserAccountStatus)}
+                              className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                            >
+                              <option value="active">Active</option>
+                              <option value="pending_review">Pending Review</option>
+                              <option value="suspended">Suspended</option>
+                            </select>
+                          </td>
+                          <td className="p-3 font-bold tabular-nums">{formatINR(u.balance)}</td>
+                          <td className="p-3 tabular-nums">{formatINR(u.totalEarned)}</td>
+                          <td className="p-3">
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setInspectUid(u.id)}
+                                className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                              >
+                                Inspect
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWarnTarget({ uid: u.id, name: u.name });
+                                  setWarnText(suspendReason);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+                              >
+                                <AlertTriangle className="w-3 h-3" /> Warn User
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 7. COMPLAINTS & NOTICE BOARD */}
+          {tab === 'complaints' && (
+            <div className="grid xl:grid-cols-2 gap-5">
+              <div className="space-y-3">
+                <h1 className="text-lg font-bold">Support Complaints ({state.complaints.length})</h1>
+                {state.complaints.map((c) => (
+                  <div key={c.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{c.subject}</span>
+                      <span className="font-bold uppercase text-[10px]">{c.status}</span>
+                    </div>
+                    <div className="text-slate-500">{c.userName} • {c.category} • {c.createdAt}</div>
+                    <p>{c.message}</p>
+                    {c.status === 'Open' ? (
+                      <div className="flex gap-2 pt-1">
+                        <input
+                          value={replies[c.id] || ''}
+                          onChange={(e) => setReplies((p) => ({ ...p, [c.id]: e.target.value }))}
+                          placeholder="Write official reply..."
+                          className="flex-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onResolveComplaint(c.id, replies[c.id] || 'Resolved by support desk.')}
+                          className="px-3 py-1.5 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Resolve
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="p-2 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300">
+                        Reply: {c.reply}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                <h2 className="text-lg font-bold flex items-center gap-2">
+                  <Bell className="w-5 h-5" /> Official Notice Board
+                </h2>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!noticeMessage.trim()) return;
+                    onAddNotice({
+                      category: noticeCategory,
+                      title: noticeTitle.trim() || undefined,
+                      message: noticeMessage.trim(),
+                      isNew: true,
+                    });
+                    setNoticeTitle('');
+                    setNoticeMessage('');
+                  }}
+                  className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2.5 text-xs"
+                >
+                  <select
+                    value={noticeCategory}
+                    onChange={(e) => setNoticeCategory(e.target.value as NoticeCategory)}
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="whats_new">What&apos;s New (Blue)</option>
+                    <option value="notification">Notifications (Teal)</option>
+                    <option value="app_update">Latest App Updates (Amber)</option>
+                  </select>
+                  <input
+                    value={noticeTitle}
+                    onChange={(e) => setNoticeTitle(e.target.value)}
+                    placeholder="Optional headline"
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                  <textarea
+                    rows={2}
+                    value={noticeMessage}
+                    onChange={(e) => setNoticeMessage(e.target.value)}
+                    placeholder="Notice message..."
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    required
+                  />
+                  <button type="submit" className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                    Publish Notice
+                  </button>
+                </form>
+
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {state.notices.map((n) => (
+                    <div key={n.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3 flex items-start justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-bold">{n.title || n.category} <span className="font-normal text-slate-500">• {n.date}</span></div>
+                        <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
+                      </div>
+                      <button type="button" onClick={() => onDeleteNotice(n.id)} className="text-rose-600 p-1 cursor-pointer">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8. AFFILIATE */}
+          {tab === 'affiliate' && (
+            <div className="space-y-3">
+              <h1 className="text-lg font-bold">Creator Affiliate Videos ({state.affiliateVideos.length})</h1>
+              <div className="grid md:grid-cols-2 gap-3">
+                {state.affiliateVideos.map((v) => (
+                  <div key={v.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 text-xs space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">{v.userName} • {v.platform}</span>
+                      <span className="font-bold uppercase">{v.status}</span>
+                    </div>
+                    <a href={v.url} target="_blank" rel="noreferrer" className="text-[#2563EB] dark:text-cyan-400 underline break-all block">
+                      {v.url}
+                    </a>
+                    <div className="flex items-center justify-between">
+                      <span className="tabular-nums">Views: {v.views.toLocaleString('en-IN')} • Payout: {formatINR(v.payout)}</span>
+                      {v.status === 'Pending' && (
+                        <button
+                          type="button"
+                          onClick={() => onApproveAffiliate(v.id)}
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 9. STAFF / WORKERS CREATE */}
+          {tab === 'workers_create' && (
+            <div className="max-w-lg oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+              <h1 className="text-lg font-bold">Create Staff / Worker Account</h1>
+              <form onSubmit={handleSaveWorkerForm} className="space-y-3">
+                <label className="block space-y-1">
+                  <span className="font-semibold">Full Name</span>
+                  <input
+                    value={workerDraft.name}
+                    onChange={(e) => setWorkerDraft((p) => ({ ...p, name: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    required
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Email Address</span>
+                  <input
+                    type="email"
+                    value={workerDraft.email}
+                    onChange={(e) => setWorkerDraft((p) => ({ ...p, email: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    required
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Role</span>
+                  <select
+                    value={workerDraft.role}
+                    onChange={(e) => setWorkerDraft((p) => ({ ...p, role: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="Junior Verifier">Junior Verifier</option>
+                    <option value="Senior Verifier">Senior Verifier</option>
+                    <option value="Payout Operator">Payout Operator</option>
+                    <option value="Support Agent">Support Agent</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={workerDraft.canFullInspect}
+                    onChange={(e) => setWorkerDraft((p) => ({ ...p, canFullInspect: e.target.checked }))}
+                  />
+                  Allow Full Inspect permission
+                </label>
+                <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={workerDraft.canViewUsers}
+                    onChange={(e) => setWorkerDraft((p) => ({ ...p, canViewUsers: e.target.checked }))}
+                  />
+                  Allow Registered Users directory access
+                </label>
+                <button type="submit" className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                  Save Staff Record
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* 10. STAFF / WORKERS ROSTER */}
+          {tab === 'workers_roster' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h1 className="text-lg font-bold">Staff Roster ({workers.length})</h1>
+                <button
+                  type="button"
+                  onClick={() => setTab('workers_create')}
+                  className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  + Add Staff
+                </button>
+              </div>
+              <div className="grid md:grid-cols-2 gap-3 text-xs">
+                {workers.map((w) => (
+                  <div key={w.uid} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-sm">{w.name}</span>
+                      <span className="uppercase text-[10px] font-bold">{w.status}</span>
+                    </div>
+                    <div className="text-slate-500">{w.email} • {w.role}</div>
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={w.canFullInspect}
+                          onChange={(e) => onSaveWorker({ ...w, canFullInspect: e.target.checked })}
+                        />
+                        Full Inspect
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={w.canViewUsers}
+                          onChange={(e) => onSaveWorker({ ...w, canViewUsers: e.target.checked })}
+                        />
+                        View Users
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteWorker(w)}
+                        className="ml-auto text-rose-600 font-semibold cursor-pointer"
+                      >
+                        Recycle
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 11. TELEGRAM HUB */}
+          {tab === 'telegram' && (
+            <div className="max-w-xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+              <h1 className="text-lg font-bold flex items-center gap-2">
+                <Bot className="w-5 h-5" /> Telegram Hub Settings
+              </h1>
+              <p className="text-slate-500">
+                Bot token is strictly admin-only and never exposed to users or public endpoints.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSaveTelegramSettings(tgDraft);
+                }}
+                className="space-y-3"
+              >
+                <label className="block space-y-1">
+                  <span className="font-semibold">Telegram Bot API Token</span>
+                  <div className="flex gap-2">
+                    <input
+                      type={showBotToken ? 'text' : 'password'}
+                      value={tgDraft.botToken}
+                      onChange={(e) => setTgDraft((p) => ({ ...p, botToken: e.target.value }))}
+                      placeholder="123456:ABC-DEF..."
+                      autoComplete="off"
+                      className="flex-1 px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowBotToken((v) => !v)}
+                      className="px-3 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer"
+                      aria-label="Toggle token visibility"
+                    >
+                      {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Channel URL</span>
+                  <input
+                    value={tgDraft.channelUrl}
+                    onChange={(e) => setTgDraft((p) => ({ ...p, channelUrl: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Support Group URL</span>
+                  <input
+                    value={tgDraft.groupUrl}
+                    onChange={(e) => setTgDraft((p) => ({ ...p, groupUrl: e.target.value }))}
+                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tgDraft.forceJoin}
+                    onChange={(e) => setTgDraft((p) => ({ ...p, forceJoin: e.target.checked }))}
+                  />
+                  Require channel join verification
+                </label>
+                <div>
+                  <button type="submit" className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                    Save Telegram Settings
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 12. SPECIAL LOGIN TASK STANDALONE PANEL */}
+          {tab === 'special_login' && (
+            <div className="space-y-5 text-xs">
+              <div className="oe-theme-card rounded border border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-900/70 p-5 space-y-3">
+                <h1 className="text-lg font-bold flex items-center gap-2">
+                  <Star className="w-5 h-5 text-amber-500" /> Special Login Task Config (Daily ₹200)
+                </h1>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(
+                    [
+                      ['app1', 'App 1 Download Link'],
+                      ['app2', 'App 2 Download Link'],
+                      ['tutorial', 'Tutorial Video Link'],
+                      ['adminPass', 'Shared Admin Password'],
+                      ['tgChannel', 'Telegram Channel'],
+                      ['tgGroup', 'Help Telegram Group'],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <label key={field} className="block space-y-1">
+                      <span className="font-semibold">{label}</span>
+                      <input
+                        value={specialDraft[field]}
+                        onChange={(e) => setSpecialDraft((p) => ({ ...p, [field]: e.target.value }))}
+                        className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSaveSpecialConfig(specialDraft)}
+                  className="px-4 py-2 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+                >
+                  Save Special Task Config
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <h2 className="text-sm font-bold">Member Special Login Requests ({specialRequests.length})</h2>
+                <div className="grid md:grid-cols-2 gap-3">
+                  {specialRequests.map((req) => (
+                    <div key={req.uid} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-sm">{req.name}</div>
+                          <div className="text-slate-500">{req.mobile} • {req.email}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">Device: {req.deviceId} • GPS: {req.location}</div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 uppercase text-[10px] font-bold">
+                          {req.status}
+                        </span>
+                      </div>
+                      {req.faceImage && (
+                        <img
+                          src={req.faceImage}
+                          alt={`${req.name} verification`}
+                          className="w-20 h-20 object-cover rounded border border-[#CBD5E1] dark:border-slate-700"
+                        />
+                      )}
+                      <input
+                        value={assignPassMap[req.uid] ?? (req.assignedPassword || specialConfig.adminPass)}
+                        onChange={(e) => setAssignPassMap((p) => ({ ...p, [req.uid]: e.target.value }))}
+                        placeholder="Assigned Shared Password"
+                        className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                      />
+                      <textarea
+                        rows={2}
+                        value={assignNumsMap[req.uid] ?? req.assignedNumbers.join(', ')}
+                        onChange={(e) => setAssignNumsMap((p) => ({ ...p, [req.uid]: e.target.value }))}
+                        placeholder="100 Mobile Numbers (comma or newline separated)"
+                        className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent font-mono"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rawNums = assignNumsMap[req.uid] ?? req.assignedNumbers.join(', ');
+                            const parsed = rawNums
+                              .split(/[,\n]+/)
+                              .map((x) => x.trim())
+                              .filter(Boolean)
+                              .slice(0, 100);
+                            onUpdateSpecialRequest(req.uid, {
+                              status: 'approved',
+                              assignedPassword: assignPassMap[req.uid] ?? specialConfig.adminPass,
+                              assignedNumbers: parsed,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Approve &amp; Assign 100-Box Table
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSpecialRequest(req.uid, { status: 'rejected' })}
+                          className="px-3 py-1.5 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 13. SETTINGS */}
+          {tab === 'settings' && (
+            <div className="max-w-2xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+              <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-semibold">App Version</span>
+                  <input
+                    value={state.settings.appVersion}
+                    onChange={(e) => onUpdateSettings({ appVersion: e.target.value })}
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Min Withdrawal (₹)</span>
+                  <input
+                    type="number"
+                    value={state.settings.minWithdrawal}
+                    onChange={(e) => onUpdateSettings({ minWithdrawal: Number(e.target.value) })}
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={state.settings.withdrawalsEnabled}
+                    onChange={(e) => onUpdateSettings({ withdrawalsEnabled: e.target.checked })}
+                  />
+                  Withdrawals Enabled
+                </label>
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={state.settings.maintenanceMode}
+                    onChange={(e) => onUpdateSettings({ maintenanceMode: e.target.checked })}
+                  />
+                  Maintenance Mode Banner
+                </label>
+              </div>
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <div className="font-bold">Full-Screen Kill-Switch &amp; Overlay Previews</div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenPreview('maintenance', 'Scheduled database maintenance')}
+                    className="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+                  >
+                    Preview Maintenance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPreview('hosting_off', 'Hosting temporarily offline')}
+                    className="px-3 py-1.5 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                  >
+                    Preview Hosting Off
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPreview('suspended', suspendReason)}
+                    className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-slate-700 font-bold cursor-pointer"
+                  >
+                    Preview Suspension Screen
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 14. RECYCLE BIN */}
+          {tab === 'recycle' && (
+            <div className="space-y-3 text-xs">
+              <h1 className="text-lg font-bold">Recycle Bin ({recycleItems.length})</h1>
+              {recycleItems.length === 0 ? (
+                <div className="p-8 text-center text-slate-500 border border-dashed border-[#CBD5E1] dark:border-slate-700 rounded">
+                  Recycle bin is empty.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {recycleItems.map((item) => (
+                    <div key={item.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold">{item.label}</div>
+                        <div className="text-[10px] text-slate-500 uppercase">{item.kind} • {item.deletedAt}</div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onRestoreRecycleItem(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Restore
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecycleItem(item.id)}
+                          className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 15. ADMIN REPORTS (PDF & PRINT — HIDDEN FROM USERS) */}
+          {tab === 'reports' && (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-bold">Admin Reports (PDF / Print / CSV)</h1>
+                  <p className="text-slate-500">Exclusive admin ledger export view. Hidden from standard user accounts.</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadReportCsv}
+                    className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 font-bold cursor-pointer"
+                  >
+                    Download CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <select
+                  value={reportKind}
+                  onChange={(e) => setReportKind(e.target.value as 'submissions' | 'withdrawals' | 'users')}
+                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="submissions">Task Submissions Report</option>
+                  <option value="withdrawals">Withdrawals Report</option>
+                  <option value="users">Members Summary Report</option>
+                </select>
+                <select
+                  value={reportStatus}
+                  onChange={(e) => setReportStatus(e.target.value as typeof reportStatus)}
+                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Approved">Approved</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Rejected">Rejected</option>
+                </select>
+                <select
+                  value={reportMember}
+                  onChange={(e) => setReportMember(e.target.value)}
+                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="all">All Members</option>
+                  {state.users.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name} ({u.appId})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 overflow-x-auto">
+                <div className="text-sm font-bold mb-2">
+                  OnlineEarning Official {reportKind.toUpperCase()} Report — {new Date().toLocaleDateString('en-IN')}
+                </div>
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-[#CBD5E1] dark:border-slate-800 uppercase">
+                    <tr>
+                      <th className="py-2 pr-3">ID</th>
+                      <th className="py-2 pr-3">Member</th>
+                      <th className="py-2 pr-3">Detail</th>
+                      <th className="py-2 pr-3">Amount</th>
+                      <th className="py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {reportKind === 'submissions' &&
+                      state.submissions
+                        .filter((s) => (reportStatus === 'all' || s.status === reportStatus) && (reportMember === 'all' || s.userId === reportMember))
+                        .map((s) => (
+                          <tr key={s.id}>
+                            <td className="py-2 pr-3 font-mono">{s.id}</td>
+                            <td className="py-2 pr-3">{s.userName}</td>
+                            <td className="py-2 pr-3">{s.submittedEmail || s.taskTitle}</td>
+                            <td className="py-2 pr-3 tabular-nums font-bold">{formatINR(s.creditedAmount ?? s.amount)}</td>
+                            <td className="py-2 font-bold">{s.status}</td>
+                          </tr>
+                        ))}
+                    {reportKind === 'withdrawals' &&
+                      state.withdrawals
+                        .filter((w) => (reportStatus === 'all' || w.status === reportStatus) && (reportMember === 'all' || w.userId === reportMember))
+                        .map((w) => (
+                          <tr key={w.id}>
+                            <td className="py-2 pr-3 font-mono">{w.id}</td>
+                            <td className="py-2 pr-3">{w.userName}</td>
+                            <td className="py-2 pr-3">{w.method} — {w.destination}</td>
+                            <td className="py-2 pr-3 tabular-nums font-bold">{formatINR(w.amount)}</td>
+                            <td className="py-2 font-bold">{w.status}</td>
+                          </tr>
+                        ))}
+                    {reportKind === 'users' &&
+                      state.users.map((u) => (
+                        <tr key={u.id}>
+                          <td className="py-2 pr-3 font-mono">{u.appId}</td>
+                          <td className="py-2 pr-3">{u.name}</td>
+                          <td className="py-2 pr-3">Gmails: {u.verifiedGmails} • Joined: {u.joinedAt}</td>
+                          <td className="py-2 pr-3 tabular-nums font-bold">{formatINR(u.balance)}</td>
+                          <td className="py-2 font-bold uppercase">{u.status || 'active'}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Floating Multi-Inspect Switcher Bar */}
+      {selectedUserIds.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[94vw] rounded bg-[#09090B] text-white dark:bg-slate-900 border border-slate-700 dark:border-cyan-400/50 shadow-2xl px-3 py-2 flex items-center gap-2 overflow-x-auto text-xs">
+          <span className="font-bold whitespace-nowrap text-amber-400">
+            Inspect Queue ({selectedUserIds.length}):
+          </span>
+          {selectedUserIds.map((id) => {
+            const u = state.users.find((x) => x.id === id);
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setInspectUid(id)}
+                className={`px-2 py-1 rounded whitespace-nowrap cursor-pointer font-semibold ${
+                  inspectUid === id ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700'
+                }`}
+              >
+                {u ? u.name : id.slice(0, 8)}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedUserIds([]);
+              setInspectUid(null);
+            }}
+            className="px-2 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer shrink-0"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      {/* Right-Side Verification Detail Drawer */}
+      {activeSub && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="fixed inset-0 bg-slate-950/60" onClick={() => setActiveSub(null)} />
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-950 h-full overflow-y-auto border-l border-[#CBD5E1] dark:border-sky-400/20 p-5 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#CBD5E1] dark:border-slate-800">
+              <div>
+                <div className="font-bold text-sm">{activeSub.taskTitle}</div>
+                <div className="text-[11px] text-slate-500 font-mono">{activeSub.id} • {activeSub.status}</div>
+              </div>
+              <button type="button" onClick={() => setActiveSub(null)} className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {isDuplicateSub(activeSub) && (
+              <div className="p-2.5 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 font-bold flex items-center gap-1.5">
+                <Flag className="w-4 h-4" /> Duplicate Flag: Email submitted by multiple user IDs!
+              </div>
+            )}
+
+            <div className="space-y-2 p-3 rounded border border-[#CBD5E1] dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Member:</span>
+                <span className="font-bold">{activeSub.userName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Submitted Email:</span>
+                <span className="flex items-center gap-1 font-mono font-semibold">
+                  {activeSub.submittedEmail || '—'}
+                  {activeSub.submittedEmail && (
+                    <button type="button" onClick={() => copyText(activeSub.submittedEmail || '', 'Email')} className="cursor-pointer">
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Submitted Password:</span>
+                <span className="flex items-center gap-1 font-mono font-semibold">
+                  {activeSub.submittedPassword || '—'}
+                  {activeSub.submittedPassword && (
+                    <button type="button" onClick={() => copyText(activeSub.submittedPassword || '', 'Password')} className="cursor-pointer">
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Proof Summary:</span>
+                <div className="font-mono mt-0.5 break-all">{activeSub.proofSummary}</div>
+              </div>
+              <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-800">
+                Submitted: {activeSub.submittedAt}
+                {activeSub.reviewedAt ? ` • Reviewed: ${activeSub.reviewedAt}` : ''}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectUid(activeSub.userId);
+                  setActiveSub(null);
+                }}
+                className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                Full Inspect User
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWarnTarget({ uid: activeSub.userId, name: activeSub.userName });
+                  setWarnText('Please verify your submission details carefully before resubmitting.');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" /> Warn User
+              </button>
+            </div>
+
+            {activeSub.status === 'Pending' && (
+              <div className="space-y-3 pt-3 border-t border-[#CBD5E1] dark:border-slate-800">
+                <label className="block space-y-1">
+                  <span className="font-semibold">Credit Amount (₹)</span>
+                  <input
+                    type="number"
+                    value={drawerCredit}
+                    onChange={(e) => setDrawerCredit(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Admin Remark</span>
+                  <input
+                    value={drawerRemark}
+                    onChange={(e) => setDrawerRemark(e.target.value)}
+                    placeholder="Verified & credited"
+                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApproveSubmission(activeSub.id, {
+                      creditedAmount: Number(drawerCredit) || activeSub.amount,
+                      adminRemark: drawerRemark || 'Verified & credited',
+                    });
+                    setActiveSub(null);
+                  }}
+                  className="w-full py-2 rounded bg-emerald-600 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" /> Approve &amp; Credit Wallet
+                </button>
+
+                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Rejection Reason (20 Presets)</span>
+                    <select
+                      value={drawerRejectReason}
+                      onChange={(e) => setDrawerRejectReason(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      {REJECTION_REASONS.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRejectSubmission(activeSub.id, drawerRemark || drawerRejectReason);
+                      setActiveSub(null);
+                    }}
+                    className="w-full py-2 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                  >
+                    Reject Submission
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Full Inspect User Modal */}
+      {inspectedUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto oe-theme-card rounded border border-[#CBD5E1] dark:border-cyan-400/30 bg-white dark:bg-slate-950 p-5 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[#CBD5E1] dark:border-slate-800 pb-3">
+              <div>
+                <h2 className="text-base font-bold">Full Inspect: {inspectedUser.name}</h2>
+                <div className="text-slate-500 font-mono">{inspectedUser.appId} • {inspectedUser.id}</div>
+              </div>
+              <button type="button" onClick={() => setInspectUid(null)} className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Balance</div>
+                <div className="font-bold tabular-nums">{formatINR(inspectedUser.balance)}</div>
+              </div>
+              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Total Earned</div>
+                <div className="font-bold tabular-nums">{formatINR(inspectedUser.totalEarned)}</div>
+              </div>
+              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Gmails</div>
+                <div className="font-bold tabular-nums">{inspectedUser.verifiedGmails}</div>
+              </div>
+              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Status</div>
+                <div className="font-bold uppercase">{inspectedUser.status || 'active'}</div>
+              </div>
+            </div>
+            <div>
+              <div className="font-bold mb-1.5">Recent Submissions</div>
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {state.submissions
+                  .filter((s) => s.userId === inspectedUser.id)
+                  .slice(0, 15)
+                  .map((s) => (
+                    <div key={s.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                      <span className="truncate">{s.submittedEmail || s.taskTitle}</span>
+                      <span className="font-bold tabular-nums ml-2">{formatINR(s.creditedAmount ?? s.amount)} • {s.status}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Official Warning Modal */}
+      {warnTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <div className="w-full max-w-md oe-theme-card rounded border border-amber-400 bg-white dark:bg-slate-950 p-5 space-y-3 text-xs shadow-2xl">
+            <h2 className="text-sm font-bold flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 text-amber-500" /> Issue Official Warning to {warnTarget.name}
+            </h2>
+            <textarea
+              rows={3}
+              value={warnText}
+              onChange={(e) => setWarnText(e.target.value)}
+              className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+              placeholder="Write official warning message..."
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setWarnTarget(null)} className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!warnText.trim()) return;
+                  onWarnUser(warnTarget.uid, warnText.trim());
+                  setWarnTarget(null);
+                }}
+                className="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+              >
+                Send Warning
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <EmailTesterModal
+        open={emailTesterOpen}
+        onClose={() => setEmailTesterOpen(false)}
+        initialEmail={emailTesterSeed}
+        submissions={state.submissions}
+      />
+    </div>
+  );
+};
