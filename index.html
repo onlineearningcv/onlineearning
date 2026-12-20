@@ -1,103 +1,53 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" class="scroll-smooth">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>OnlineEarning — Verified Micro-Tasks &amp; Earning Portal</title>
-  <meta name="title" content="OnlineEarning — Corporate Micro-Task &amp; Verified Earning Desk" />
-  <meta name="description" content="OnlineEarning (OnlineEarning.pp.ua) is a corporate micro-task earning portal. Complete verified Gmail, WhatsApp share, Earn More link tasks, and creator affiliate tasks with fast UPI payouts." />
-  <meta name="keywords" content="OnlineEarning, OnlineEarning.pp.ua, micro tasks, earn online, UPI withdrawal, affiliate desk" />
-  <meta name="theme-color" content="#001A2E" />
-  <meta name="application-name" content="OnlineEarning" />
-  <meta name="apple-mobile-web-app-title" content="OnlineEarning" />
-  <meta name="robots" content="index, follow" id="meta-robots" />
-  <meta name="google-site-verification" content="google6d2dd234f1eccea6" />
-  <link rel="canonical" href="https://onlineearning.cv/" />
-
-  <!-- Open Graph / Facebook -->
-  <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://onlineearning.cv/" />
-  <meta property="og:title" content="OnlineEarning — Corporate Micro-Task &amp; Earning Desk" />
-  <meta property="og:site_name" content="OnlineEarning" />
-  <meta property="og:description" content="Complete verified Gmail, WhatsApp, Earn More &amp; Affiliate tasks on OnlineEarning.pp.ua and withdraw directly via UPI, Recharge, or Bank Transfer." />
-
-  <!-- Twitter -->
-  <meta property="twitter:card" content="summary_large_image" />
-  <meta property="twitter:url" content="https://onlineearning.cv/" />
-  <meta property="twitter:title" content="OnlineEarning — Corporate Micro-Task &amp; Earning Desk" />
-  <meta property="twitter:description" content="Complete verified tasks on OnlineEarning.pp.ua and claim instant UPI &amp; Bank rewards." />
-
-  <!-- Google Search Structured Data (Schema.org) for Brand Name "OnlineEarning" -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    "name": "OnlineEarning",
-    "alternateName": "OnlineEarning Corporate Desk",
-    "url": "https://onlineearning.cv/"
-  }
-  </script>
-
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <meta http-equiv="Pragma" content="no-cache" />
-  <meta http-equiv="Expires" content="0" />
-
-  <!-- ── Fonts ── -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Poppins:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-
-  <!-- ── Tailwind CSS CDN ── -->
-  <script src="https://cdn.tailwindcss.com"></script>
-
-  <!-- ── PDF Export Libraries (jsPDF + autoTable) ── -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              navy:  "#002B49",
-              dark:  "#001A2E",
-              blue:  "#00558F",
-              gold:  "#F59E0B",
-              light: "#E0F0FF",
-            },
-          },
-          fontFamily: {
-            sans: ["Inter", "Poppins", "Plus Jakarta Sans", "sans-serif"],
-            heading: ["Poppins", "Inter", "sans-serif"],
-          },
-        },
-      },
-    };
-  </script>
-
-  <!-- ── Global Styles ── -->
-  
-<script>
-  (function () {
-    try {
-      var m = localStorage.getItem("gpe_mono_mode") || "day";
-      document.documentElement.setAttribute("data-mono-mode", m);
-    } catch (_) {}
-  })();
-</script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script>
-    (function(){
-      try {
-        var t = localStorage.getItem("gp_theme") || "default";
-        document.documentElement.setAttribute("data-theme", t);
-      } catch(e) {}
-    })();
-  </script>
-</head>
-
-<body>
-  <div id="app"></div>
-  <script type="module" src="/src/main.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OnlineEarning — Verified Micro-Tasks &amp; Earning Portal</title>
+    <meta name="description" content="Complete verified Gmail, WhatsApp share, Special Login, and creator affiliate tasks on OnlineEarning and withdraw via UPI, Bank Transfer, Gift Vouchers, or Mobile Recharge." />
+    <link rel="canonical" href="https://onlineearning.cv/" />
+    <meta property="og:title" content="OnlineEarning — Verified Micro-Tasks &amp; Earning Portal" />
+    <meta property="og:description" content="Complete verified micro-tasks, track daily earnings, check live official notices, and withdraw securely via UPI, Bank, Voucher, or Recharge." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://onlineearning.cv/" />
+    <meta property="og:site_name" content="OnlineEarning" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="OnlineEarning — Verified Micro-Tasks &amp; Earning Portal" />
+    <meta name="twitter:description" content="Complete simple digital tasks, track daily earnings, and withdraw securely on OnlineEarning." />
+    <meta name="theme-color" content="#0F172A" />
+    <script>
+      (function () {
+        try {
+          var look = localStorage.getItem('gp_site_look');
+          if (look !== 'ai' && look !== 'govt') look = 'govt';
+          document.documentElement.dataset.siteLook = look;
+          var theme = localStorage.getItem('gp_theme') || 'light-clean';
+          document.documentElement.setAttribute('data-theme', theme);
+          var isDark = theme !== 'light-clean';
+          if (look === 'ai') isDark = true;
+          document.documentElement.classList.toggle('dark', isDark);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "OnlineEarning",
+        "url": "https://onlineearning.cv/",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "All",
+        "description": "Verified digital micro-task and earning portal with UPI, Bank Transfer, Gift Voucher, and Mobile Recharge payouts."
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-[#F8FAFC] text-[#09090B] antialiased selection:bg-[#0D9488]/20 selection:text-[#0F172A] dark:bg-[#060d1b] dark:text-slate-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
+
+
