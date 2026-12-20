@@ -19,11 +19,11 @@
       (function () {
         try {
           var look = localStorage.getItem('gp_site_look');
-          look = 'ai';
+          if (look !== 'ai' && look !== 'govt') look = 'ai';
           document.documentElement.dataset.siteLook = look;
           var theme = localStorage.getItem('gp_theme') || 'light-clean';
           document.documentElement.setAttribute('data-theme', theme);
-          var isDark = true;
+          var isDark = theme !== 'light-clean';
           if (look === 'ai') isDark = true;
           document.documentElement.classList.toggle('dark', isDark);
         } catch (e) {}
