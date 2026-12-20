@@ -1,0 +1,188 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --gp-bg: #eef4fb;
+    --gp-surface: #ffffff;
+    --gp-border: #cbd5e1;
+    --gp-accent: #0284c7;
+    --gp-accent-2: #0f766e;
+  }
+
+  /* 9 Curated Themes from onlineearning.cv */
+  html[data-theme="default"] {
+    --gp-bg: radial-gradient(circle at 20% 0%, rgba(2, 132, 199, 0.2), transparent 48%), linear-gradient(180deg, #001a2e 0%, #020c18 100%);
+    --gp-surface: rgba(0, 43, 73, 0.85);
+    --gp-border: rgba(56, 189, 248, 0.22);
+    --gp-accent: #0284c7;
+    --gp-accent-2: #f59e0b;
+  }
+  html[data-theme="monochrome-bw"] {
+    --gp-bg: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.09), transparent 52%), linear-gradient(180deg, #000000 0%, #080808 100%);
+    --gp-surface: rgba(20, 20, 20, 0.94);
+    --gp-border: rgba(255, 255, 255, 0.22);
+    --gp-accent: #ffffff;
+    --gp-accent-2: #a3a3a3;
+  }
+  html[data-theme="cyber-purple"] {
+    --gp-bg: radial-gradient(circle at 80% 10%, rgba(236, 72, 153, 0.16), transparent 45%), radial-gradient(circle at 10% 30%, rgba(139, 92, 246, 0.25), transparent 50%), linear-gradient(180deg, #0b0618 0%, #120826 100%);
+    --gp-surface: rgba(34, 16, 70, 0.82);
+    --gp-border: rgba(168, 85, 247, 0.28);
+    --gp-accent: #9333ea;
+    --gp-accent-2: #ec4899;
+  }
+  html[data-theme="emerald-fintech"] {
+    --gp-bg: radial-gradient(circle at 20% 10%, rgba(16, 185, 129, 0.22), transparent 50%), radial-gradient(circle at 85% 80%, rgba(20, 184, 166, 0.16), transparent 45%), linear-gradient(180deg, #031712 0%, #052119 100%);
+    --gp-surface: rgba(6, 46, 36, 0.82);
+    --gp-border: rgba(16, 185, 129, 0.26);
+    --gp-accent: #10b981;
+    --gp-accent-2: #34d399;
+  }
+  html[data-theme="royal-gold"] {
+    --gp-bg: radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.16), transparent 55%), linear-gradient(180deg, #09090b 0%, #14120e 100%);
+    --gp-surface: rgba(28, 25, 23, 0.86);
+    --gp-border: rgba(245, 158, 11, 0.28);
+    --gp-accent: #f59e0b;
+    --gp-accent-2: #fbbf24;
+  }
+  html[data-theme="ocean-aurora"] {
+    --gp-bg: radial-gradient(circle at 75% 15%, rgba(6, 182, 212, 0.22), transparent 50%), radial-gradient(circle at 15% 75%, rgba(56, 189, 248, 0.16), transparent 50%), linear-gradient(180deg, #041821 0%, #06212e 100%);
+    --gp-surface: rgba(8, 51, 68, 0.82);
+    --gp-border: rgba(6, 182, 212, 0.26);
+    --gp-accent: #06b6d4;
+    --gp-accent-2: #38bdf8;
+  }
+  html[data-theme="crimson-pro"] {
+    --gp-bg: radial-gradient(circle at 20% 10%, rgba(239, 68, 68, 0.2), transparent 50%), radial-gradient(circle at 80% 80%, rgba(244, 63, 94, 0.15), transparent 50%), linear-gradient(180deg, #18060c 0%, #240912 100%);
+    --gp-surface: rgba(58, 13, 28, 0.84);
+    --gp-border: rgba(244, 63, 94, 0.28);
+    --gp-accent: #e11d48;
+    --gp-accent-2: #fb7185;
+  }
+  html[data-theme="indigo-cosmos"] {
+    --gp-bg: radial-gradient(circle at 80% 15%, rgba(99, 102, 241, 0.26), transparent 50%), radial-gradient(circle at 15% 80%, rgba(59, 130, 246, 0.2), transparent 50%), linear-gradient(180deg, #070b1d 0%, #0d1330 100%);
+    --gp-surface: rgba(24, 33, 74, 0.84);
+    --gp-border: rgba(129, 140, 248, 0.28);
+    --gp-accent: #4f46e5;
+    --gp-accent-2: #a78bfa;
+  }
+  html[data-theme="light-clean"] {
+    --gp-bg: #f1f5f9;
+    --gp-surface: #ffffff;
+    --gp-border: #e2e8f0;
+    --gp-accent: #0284c7;
+    --gp-accent-2: #0f766e;
+  }
+
+  /* Dual Site Look: Govt (Sharp Monochrome Portal) vs AI (Dark Glassmorphism #060d1b) */
+  html[data-site-look="govt"] body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 15px;
+  }
+  html[data-site-look="govt"]:not(.dark) body {
+    background-color: #f8fafc;
+    color: #09090b;
+  }
+  html[data-site-look="govt"] .oe-theme-card {
+    border-radius: 4px;
+    border-width: 1px;
+  }
+  html[data-site-look="govt"]:not(.dark) .oe-theme-card {
+    background-color: #ffffff;
+    border-color: #cbd5e1;
+    color: #09090b;
+  }
+  html[data-site-look="ai"] body {
+    background-color: #060d1b;
+    background-image:
+      radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.14), transparent 36%),
+      radial-gradient(circle at 88% 18%, rgba(168, 85, 247, 0.14), transparent 38%),
+      radial-gradient(circle at 50% 90%, rgba(245, 158, 11, 0.08), transparent 40%);
+    background-attachment: fixed;
+  }
+  html[data-site-look="ai"] .oe-theme-card {
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    background-color: rgba(15, 23, 42, 0.72);
+    border-color: rgba(56, 189, 248, 0.22);
+    box-shadow: 0 12px 32px -12px rgba(2, 132, 199, 0.25);
+  }
+
+  html.dark body {
+    background: var(--gp-bg);
+    background-attachment: fixed;
+  }
+
+  body {
+    font-family: var(--font-body);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-nums, .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @keyframes oe-float-subtle {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+  .oe-bot-float {
+    animation: oe-float-subtle 3.6s ease-in-out infinite;
+  }
+
+  @keyframes oe-special-glow {
+    0%, 100% {
+      box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.35);
+    }
+    50% {
+      box-shadow: 0 0 22px 2px rgba(217, 119, 6, 0.45);
+    }
+  }
+  .oe-special-banner {
+    animation: oe-special-glow 3s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Smooth subtle scrollbars for notice panels and sidebars */
+.oe-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.oe-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.oe-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+.dark .oe-scroll::-webkit-scrollbar-thumb {
+  background: rgba(14, 165, 233, 0.45);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+
