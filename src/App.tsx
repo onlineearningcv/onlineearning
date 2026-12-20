@@ -1,0 +1,1053 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  updateProfile,
+} from 'firebase/auth';
+import { AdminDesk } from './components/AdminDesk';
+import { AuthPortal } from './components/AuthPortal';
+import { triggerLogoRotate } from './components/BrandMark';
+import { Dashboard } from './components/Dashboard';
+import { LandingPage } from './components/LandingPage';
+import {
+  BigScreenPreviewModal,
+  FloatingSupportBot,
+  NotificationCenterModal,
+  type ScreenPreviewMode,
+} from './components/PortalOverlays';
+import { ProfileCompletionModal } from './components/ProfileCompletionModal';
+import { PublicLayout } from './components/PublicLayout';
+import {
+  AboutPage,
+  ContactPage,
+  FaqPage,
+  LegalPage,
+  NoticesPage,
+  ServicesPage,
+} from './components/SubPages';
+import { ThemeStudioModal } from './components/ThemeStudioModal';
+import type { MethodAvailability } from './components/WalletSection';
+import {
+  PLATFORM_THEMES,
+  applyPlatformTheme,
+  applySiteLook,
+  getStoredSiteLook,
+  getStoredTheme,
+  type PlatformThemeId,
+  type SiteLookMode,
+} from './data/themes';
+import { auth, googleProvider } from './firebase';
+import {
+  DEFAULT_SPECIAL_TASK_CONFIG,
+  DEFAULT_TELEGRAM_SETTINGS,
+  adminAddNoticeDoc,
+  adminApproveAffiliateBatch,
+  adminApproveSubmissionBatch,
+  adminDeleteNoticeDoc,
+  adminDeleteTaskDoc,
+  adminDeleteWorkerDoc,
+  adminPayWithdrawal,
+  adminRejectSubmission,
+  adminRejectWithdrawalBatch,
+  adminResolveComplaint,
+  adminSaveSettingsDoc,
+  adminSaveSpecialConfig,
+  adminSaveTaskDoc,
+  adminSaveTelegramSettings,
+  adminSaveWorkerDoc,
+  adminSeedDefaultsToFirestore,
+  adminUpdateSpecialRequest,
+  adminUpdateUserStatusDoc,
+  adminWarnUserDoc,
+  createAffiliateVideoDoc,
+  createComplaintDoc,
+  createContactMessageDoc,
+  createSubmissionDoc,
+  createWithdrawalBatch,
+  dismissUserWarningDoc,
+  ensureUserProfile,
+  fetchPublicPortalData,
+  markMobileVerifiedDoc,
+  savePrivatePaymentDoc,
+  saveUserProfileDoc,
+  submitSpecialRequestDoc,
+  subscribeAffiliateVideos,
+  subscribeAllSpecialRequestsAdmin,
+  subscribeAllUsersAdmin,
+  subscribeComplaints,
+  subscribeContactMessagesAdmin,
+  subscribeCurrentUser,
+  subscribeNoticesPublic,
+  subscribePrivateInfo,
+  subscribeReferrals,
+  subscribeSettingsPublic,
+  subscribeSpecialConfig,
+  subscribeSpecialRequestForUser,
+  subscribeSubmissions,
+  subscribeTasks,
+  subscribeTelegramSettingsAdmin,
+  subscribeWithdrawals,
+  subscribeWorkersAdmin,
+  updateSpecialBoxesDoc,
+  updateWhatsappSharesDoc,
+} from './services/firestoreSync';
+import { createInitialState, nowLabel } from './store/portalStore';
+import type {
+  AffiliateVideo,
+  AppSettings,
+  AppView,
+  AuthMode,
+  ComplaintTicket,
+  ContactMessage,
+  NoticeCategory,
+  NoticeItem,
+  PortalState,
+  RecycleItem,
+  ReferralEntry,
+  SavedPaymentDetails,
+  SpecialTaskConfig,
+  SpecialTaskRequest,
+  TaskDefinition,
+  TaskSubmission,
+  TelegramSettings,
+  UserAccount,
+  UserAccountStatus,
+  WithdrawalMethod,
+  WithdrawalRecord,
+  WorkerRecord,
+} from './types';
+
+const DEFAULT_PORTAL = createInitialState();
+const RECYCLE_STORAGE_KEY = 'oe_recycle_bin_v1';
+
+function viewToPath(view: AppView, authMode: AuthMode): string {
+  if (view === 'auth') return authMode === 'signup' ? '/register' : '/login';
+  if (view === 'dashboard') return '/dashboard';
+  if (view === 'admin') return '/admin';
+  if (view === 'landing') return '/';
+  return `/${view}`;
+}
+
+export default function App() {
+  const [view, setView] = useState<AppView>('landing');
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [toast, setToast] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [activeTheme, setActiveTheme] = useState<PlatformThemeId>(getStoredTheme);
+  const [siteLook, setSiteLook] = useState<SiteLookMode>(getStoredSiteLook);
+  const [themeStudioOpen, setThemeStudioOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [previewState, setPreviewState] = useState<{ mode: ScreenPreviewMode; reason?: string }>({
+    mode: 'none',
+  });
+
+  const [methodAvailability, setMethodAvailability] = useState<MethodAvailability>(() => {
+    try {
+      const raw = localStorage.getItem('oe_withdraw_methods_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<MethodAvailability>;
+        return {
+          UPI: parsed.UPI ?? true,
+          Bank: parsed.Bank ?? true,
+          Voucher: parsed.Voucher ?? true,
+          Recharge: parsed.Recharge ?? true,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { UPI: true, Bank: true, Voucher: true, Recharge: true };
+  });
+
+  const [recycleItems, setRecycleItems] = useState<RecycleItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECYCLE_STORAGE_KEY);
+      if (raw) return JSON.parse(raw) as RecycleItem[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const isDark = PLATFORM_THEMES.find((t) => t.id === activeTheme)?.isDark ?? false;
+
+  // Public Firestore data (falls back to clean defaults until admin seeds cloud docs)
+  const [notices, setNotices] = useState<NoticeItem[]>(DEFAULT_PORTAL.notices);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_PORTAL.settings);
+  const [tasks, setTasks] = useState<TaskDefinition[]>(DEFAULT_PORTAL.tasks);
+  const [specialConfig, setSpecialConfig] = useState<SpecialTaskConfig>(DEFAULT_SPECIAL_TASK_CONFIG);
+
+  // Authenticated state synced from Firebase
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [profileChecked, setProfileChecked] = useState(false);
+  const [allUsers, setAllUsers] = useState<UserAccount[]>([]);
+  const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
+  const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
+  const [referrals, setReferrals] = useState<ReferralEntry[]>([]);
+  const [affiliateVideos, setAffiliateVideos] = useState<AffiliateVideo[]>([]);
+  const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
+  const [workers, setWorkers] = useState<WorkerRecord[]>([]);
+  const [specialRequest, setSpecialRequest] = useState<SpecialTaskRequest | null>(null);
+  const [allSpecialRequests, setAllSpecialRequests] = useState<SpecialTaskRequest[]>([]);
+  const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
+    DEFAULT_TELEGRAM_SETTINGS
+  );
+
+  // Refs for popstate auth guard
+  const authGuardRef = useRef({ signedIn: false, isAdmin: false });
+  useEffect(() => {
+    authGuardRef.current = { signedIn: Boolean(currentUser), isAdmin };
+  }, [currentUser, isAdmin]);
+
+  useEffect(() => {
+    applyPlatformTheme(activeTheme);
+  }, [activeTheme]);
+
+  useEffect(() => {
+    applySiteLook(siteLook);
+  }, [siteLook]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECYCLE_STORAGE_KEY, JSON.stringify(recycleItems));
+    } catch {
+      // ignore
+    }
+  }, [recycleItems]);
+
+  const navigateWithHistory = useCallback(
+    (nextView: AppView, nextAuthMode?: AuthMode, replace = false) => {
+      const mode = nextAuthMode ?? authMode;
+      // Strict auth guard: never expose dashboard or admin when logged out
+      if (nextView === 'dashboard' && !authGuardRef.current.signedIn) {
+        setView('landing');
+        window.history.replaceState({ view: 'landing' }, '', '/');
+        return;
+      }
+      if (nextView === 'admin' && (!authGuardRef.current.signedIn || !authGuardRef.current.isAdmin)) {
+        setView('landing');
+        window.history.replaceState({ view: 'landing' }, '', '/');
+        return;
+      }
+      if (nextAuthMode) setAuthMode(nextAuthMode);
+      setView(nextView);
+      const nextPath = viewToPath(nextView, mode);
+      try {
+        if (replace) {
+          window.history.replaceState({ view: nextView, authMode: mode }, '', nextPath);
+        } else if (window.location.pathname !== nextPath) {
+          window.history.pushState({ view: nextView, authMode: mode }, '', nextPath);
+        }
+      } catch {
+        // ignore sandbox history errors
+      }
+    },
+    [authMode]
+  );
+
+  // Intercept browser Back/Forward so logged-out users always land on / cleanly
+  useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname;
+      const { signedIn, isAdmin: adminFlag } = authGuardRef.current;
+      if (path === '/login') {
+        setAuthMode('login');
+        setView('auth');
+      } else if (path === '/register') {
+        setAuthMode('signup');
+        setView('auth');
+      } else if (path === '/dashboard') {
+        if (signedIn) setView('dashboard');
+        else {
+          setView('landing');
+          window.history.replaceState({ view: 'landing' }, '', '/');
+        }
+      } else if (path === '/admin') {
+        if (signedIn && adminFlag) setView('admin');
+        else {
+          setView('landing');
+          window.history.replaceState({ view: 'landing' }, '', '/');
+        }
+      } else {
+        setView('landing');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  const handleToggleDarkLight = () => {
+    setActiveTheme((prev) => (prev === 'light-clean' ? 'emerald-fintech' : 'light-clean'));
+  };
+
+  const handleToggleSiteLook = async () => {
+    const nextLook: SiteLookMode = siteLook === 'govt' ? 'ai' : 'govt';
+    setSiteLook(nextLook);
+    applySiteLook(nextLook);
+    const nextSettings = { ...settings, siteLook: nextLook };
+    setSettings(nextSettings);
+    if (isAdmin) {
+      await adminSaveSettingsDoc(nextSettings);
+    }
+    showToast(
+      nextLook === 'govt'
+        ? 'Switched to Monochrome Govt Portal Look'
+        : 'Switched to AI Modern Dark Glassmorphism Look'
+    );
+  };
+
+  const handleUpdateMethodAvailability = (patch: Partial<MethodAvailability>) => {
+    setMethodAvailability((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem('oe_withdraw_methods_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    showToast('Withdrawal method availability updated');
+  };
+
+  // Load public notices & settings once, plus live updates
+  useEffect(() => {
+    let active = true;
+    fetchPublicPortalData()
+      .then((res) => {
+        if (!active) return;
+        if (res.notices) setNotices(res.notices);
+        if (res.settings) {
+          setSettings(res.settings);
+          if (res.settings.siteLook) {
+            setSiteLook(res.settings.siteLook);
+            applySiteLook(res.settings.siteLook);
+          }
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+
+    const unsubNotices = subscribeNoticesPublic(setNotices);
+    const unsubSettings = subscribeSettingsPublic((s) => {
+      setSettings(s);
+      if (s.siteLook) {
+        setSiteLook(s.siteLook);
+        applySiteLook(s.siteLook);
+      }
+    });
+    const unsubTasks = subscribeTasks((cloudTasks) => {
+      if (cloudTasks.length > 0) setTasks(cloudTasks);
+    });
+    const unsubSpecialCfg = subscribeSpecialConfig(setSpecialConfig);
+
+    return () => {
+      active = false;
+      unsubNotices();
+      unsubSettings();
+      unsubTasks();
+      unsubSpecialCfg();
+    };
+  }, []);
+
+  // Firebase Auth readiness gate & profile creation
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(null);
+        setIsAdmin(false);
+        setProfileChecked(false);
+        setAllUsers([]);
+        setSubmissions([]);
+        setWithdrawals([]);
+        setComplaints([]);
+        setReferrals([]);
+        setAffiliateVideos([]);
+        setContactMessages([]);
+        setWorkers([]);
+        setSpecialRequest(null);
+        setAllSpecialRequests([]);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const pendingRef = sessionStorage.getItem('oe_pending_ref') || undefined;
+        sessionStorage.removeItem('oe_pending_ref');
+        const { profile, isAdmin: adminFlag } = await ensureUserProfile(fbUser, pendingRef);
+        setIsAdmin(adminFlag);
+        setCurrentUser(profile);
+        setProfileChecked(true);
+        setAuthReady(true);
+      } catch (err) {
+        console.error(err);
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Live Firestore subscriptions scoped to current user (or all collections for admin)
+  const uid = currentUser?.id;
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    const unsubs = [
+      subscribeCurrentUser(uid, isAdmin, (partial) => {
+        setCurrentUser((prev) => (prev && prev.id === uid ? { ...prev, ...partial } : prev));
+      }),
+      subscribePrivateInfo(uid, (info) => {
+        setCurrentUser((prev) =>
+          prev && prev.id === uid
+            ? { ...prev, email: info.email, phone: info.phone, savedPayment: info.savedPayment }
+            : prev
+        );
+      }),
+      subscribeSubmissions(uid, isAdmin, setSubmissions),
+      subscribeWithdrawals(uid, isAdmin, setWithdrawals),
+      subscribeComplaints(uid, isAdmin, setComplaints),
+      subscribeReferrals(uid, isAdmin, setReferrals),
+      subscribeAffiliateVideos(uid, isAdmin, setAffiliateVideos),
+      subscribeSpecialRequestForUser(uid, setSpecialRequest),
+    ];
+
+    if (isAdmin) {
+      unsubs.push(subscribeAllUsersAdmin(setAllUsers));
+      unsubs.push(subscribeContactMessagesAdmin(setContactMessages));
+      unsubs.push(subscribeWorkersAdmin(setWorkers));
+      unsubs.push(subscribeAllSpecialRequestsAdmin(setAllSpecialRequests));
+      unsubs.push(subscribeTelegramSettingsAdmin(setTelegramSettings));
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, uid, isAdmin]);
+
+  // Compute pending hold dynamically from live pending submissions
+  const hydratedUser: UserAccount | null = useMemo(() => {
+    if (!currentUser) return null;
+    const pendingSum = submissions
+      .filter((s) => s.userId === currentUser.id && s.status === 'Pending')
+      .reduce((acc, s) => acc + s.amount, 0);
+    return { ...currentUser, pendingHold: pendingSum };
+  }, [currentUser, submissions]);
+
+  const portalState: PortalState = useMemo(
+    () => ({
+      users: isAdmin ? allUsers : hydratedUser ? [hydratedUser] : [],
+      currentUserId: hydratedUser?.id || null,
+      notices,
+      tasks,
+      submissions,
+      withdrawals,
+      complaints,
+      referrals,
+      affiliateVideos,
+      contactMessages,
+      settings,
+    }),
+    [
+      isAdmin,
+      allUsers,
+      hydratedUser,
+      notices,
+      tasks,
+      submissions,
+      withdrawals,
+      complaints,
+      referrals,
+      affiliateVideos,
+      contactMessages,
+      settings,
+    ]
+  );
+
+  const openAuth = (mode: AuthMode) => {
+    navigateWithHistory('auth', mode);
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleGoogleSignIn = async (referralCode: string): Promise<string | null> => {
+    setAuthBusy(true);
+    try {
+      if (referralCode) {
+        sessionStorage.setItem('oe_pending_ref', referralCode);
+      }
+      const cred = await signInWithPopup(auth, googleProvider);
+      const { profile, isAdmin: adminFlag } = await ensureUserProfile(cred.user, referralCode);
+      setIsAdmin(adminFlag);
+      setCurrentUser(profile);
+      setProfileChecked(true);
+      authGuardRef.current = { signedIn: true, isAdmin: adminFlag };
+      navigateWithHistory(adminFlag ? 'admin' : 'dashboard');
+      showToast(`Signed in as ${profile.name}`);
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (msg.includes('popup-closed-by-user')) return 'Sign-in popup was closed before completing.';
+      if (msg.includes('popup-blocked')) {
+        return 'Popup was blocked by your browser. Please allow popups and try again.';
+      }
+      return msg;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailAuth = async (
+    mode: 'login' | 'signup',
+    email: string,
+    password: string,
+    name: string,
+    referralCode: string
+  ): Promise<string | null> => {
+    setAuthBusy(true);
+    try {
+      if (referralCode) sessionStorage.setItem('oe_pending_ref', referralCode);
+      const cred =
+        mode === 'signup'
+          ? await createUserWithEmailAndPassword(auth, email, password)
+          : await signInWithEmailAndPassword(auth, email, password);
+      if (mode === 'signup' && name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim() });
+      }
+      const { profile, isAdmin: adminFlag } = await ensureUserProfile(cred.user, referralCode);
+      setIsAdmin(adminFlag);
+      setCurrentUser(profile);
+      setProfileChecked(true);
+      authGuardRef.current = { signedIn: true, isAdmin: adminFlag };
+      navigateWithHistory(adminFlag ? 'admin' : 'dashboard');
+      showToast(`Welcome, ${profile.name}`);
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      return msg.replace('Firebase: ', '');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    triggerLogoRotate();
+    authGuardRef.current = { signedIn: false, isAdmin: false };
+    navigateWithHistory('landing', undefined, true);
+    showToast('Signed out securely');
+  };
+
+  const handleSaveProfile = async (payload: {
+    name: string;
+    phone: string;
+    newPassword?: string;
+  }): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    try {
+      await saveUserProfileDoc(hydratedUser, {
+        name: payload.name,
+        phone: payload.phone,
+      });
+      if (payload.newPassword && auth.currentUser) {
+        await updatePassword(auth.currentUser, payload.newPassword);
+      }
+      setCurrentUser((prev) =>
+        prev ? { ...prev, name: payload.name, phone: payload.phone } : prev
+      );
+      showToast('Profile saved securely');
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not update profile.';
+    }
+  };
+
+  const handleMarkMobileVerified = async (phone: string) => {
+    if (!hydratedUser) return;
+    await markMobileVerifiedDoc(hydratedUser, phone);
+    showToast('Mobile number verified!');
+  };
+
+  const handleDismissWarning = async () => {
+    if (!hydratedUser) return;
+    await dismissUserWarningDoc(hydratedUser.id);
+    showToast('Warning acknowledged');
+  };
+
+  const handleSubmitTask = async (payload: {
+    taskCode: TaskDefinition['code'];
+    taskTitle: string;
+    proofSummary: string;
+    amount: number;
+  }) => {
+    if (!hydratedUser) return;
+    const subId = await createSubmissionDoc(hydratedUser, payload);
+    showToast(`Task submitted (${subId}) & synced to Firebase`);
+  };
+
+  const handleToggleSpecialBox = async (boxNum: number) => {
+    if (!hydratedUser) return;
+    const exists = hydratedUser.specialLoginBoxes.includes(boxNum);
+    const next = exists
+      ? hydratedUser.specialLoginBoxes.filter((n) => n !== boxNum)
+      : [...hydratedUser.specialLoginBoxes, boxNum];
+    await updateSpecialBoxesDoc(hydratedUser.id, next);
+  };
+
+  const handleSubmitSpecialRequest = async (
+    payload: Omit<
+      SpecialTaskRequest,
+      'uid' | 'status' | 'assignedPassword' | 'assignedNumbers' | 'createdAt'
+    >
+  ) => {
+    if (!hydratedUser) return;
+    await submitSpecialRequestDoc(hydratedUser.id, payload);
+    showToast('Special Login Task request submitted');
+  };
+
+  const handleIncrementShare = async (step = 1) => {
+    if (!hydratedUser) return;
+    const next = Math.min(100, hydratedUser.whatsappShares + step);
+    await updateWhatsappSharesDoc(hydratedUser.id, next);
+  };
+
+  const handleResetShares = async () => {
+    if (!hydratedUser) return;
+    await updateWhatsappSharesDoc(hydratedUser.id, 0);
+    showToast('Share counter reset to 0');
+  };
+
+  const handleSavePayment = async (details: Partial<SavedPaymentDetails>) => {
+    if (!hydratedUser) return;
+    await savePrivatePaymentDoc(hydratedUser, details);
+  };
+
+  const handleRequestWithdrawal = (payload: {
+    method: WithdrawalMethod;
+    destination: string;
+    amount: number;
+  }): string | null => {
+    if (!hydratedUser) return 'Please sign in first.';
+    if (payload.amount > hydratedUser.balance) {
+      return `Insufficient available balance. Current balance: ₹${hydratedUser.balance.toFixed(2)}.`;
+    }
+    createWithdrawalBatch(hydratedUser, payload)
+      .then((id) => showToast(`Withdrawal ${id} submitted via locked ledger`))
+      .catch((err) => showToast(err instanceof Error ? err.message : 'Withdrawal failed'));
+    return null;
+  };
+
+  const handleSubmitComplaint = async (payload: {
+    category: string;
+    subject: string;
+    message: string;
+  }) => {
+    if (!hydratedUser) return;
+    const id = await createComplaintDoc(hydratedUser, payload);
+    showToast(`Ticket ${id} saved to Firebase`);
+  };
+
+  const handleSubmitAffiliateVideo = async (payload: {
+    platform: 'YouTube Shorts' | 'Instagram Reels';
+    url: string;
+    views: number;
+  }) => {
+    if (!hydratedUser) return;
+    const id = await createAffiliateVideoDoc(hydratedUser, payload);
+    showToast(`Affiliate video submitted (${id})`);
+  };
+
+  const handleContactMessage = async (payload: {
+    name: string;
+    email: string;
+    subject: string;
+    message: string;
+  }) => {
+    await createContactMessageDoc(payload);
+    showToast('Message saved to Contact Desk');
+  };
+
+  /* ── Admin Actions ── */
+  const handleApproveSubmission = async (
+    id: string,
+    options?: { creditedAmount?: number; adminRemark?: string }
+  ) => {
+    const sub = submissions.find((s) => s.id === id);
+    if (!sub || sub.status !== 'Pending') return;
+    await adminApproveSubmissionBatch(sub, options);
+    showToast(`Submission ${id} approved & wallet credited`);
+  };
+
+  const handleRejectSubmission = async (id: string, adminRemark?: string) => {
+    await adminRejectSubmission(id, adminRemark);
+    showToast(`Submission ${id} rejected`);
+  };
+
+  const handlePayWithdrawal = async (id: string, note?: string) => {
+    await adminPayWithdrawal(id, note);
+    showToast(`Withdrawal ${id} marked Paid`);
+  };
+
+  const handleRejectWithdrawal = async (id: string, note?: string) => {
+    const wd = withdrawals.find((w) => w.id === id);
+    if (!wd || wd.status !== 'Pending') return;
+    await adminRejectWithdrawalBatch(wd, note);
+    showToast(`Withdrawal ${id} rejected & refunded`);
+  };
+
+  const handleAddNotice = async (payload: {
+    category: NoticeCategory;
+    title?: string;
+    message: string;
+    isNew: boolean;
+  }) => {
+    await adminAddNoticeDoc(payload);
+    showToast('Notice published to Firebase');
+  };
+
+  const handleDeleteNotice = async (id: string) => {
+    const existing = notices.find((n) => n.id === id);
+    if (existing) {
+      setRecycleItems((prev) => [
+        {
+          id: `RCY-${Date.now()}`,
+          kind: 'notice',
+          label: existing.title || existing.message.slice(0, 60),
+          deletedAt: nowLabel(),
+          payload: existing,
+        },
+        ...prev,
+      ]);
+    }
+    await adminDeleteNoticeDoc(id);
+    showToast('Notice moved to Recycle Bin');
+  };
+
+  const handleResolveComplaint = async (id: string, reply: string) => {
+    await adminResolveComplaint(id, reply);
+    showToast(`Ticket ${id} resolved`);
+  };
+
+  const handleApproveAffiliate = async (id: string) => {
+    const vid = affiliateVideos.find((v) => v.id === id);
+    if (!vid || vid.status !== 'Pending') return;
+    await adminApproveAffiliateBatch(vid);
+    showToast(`Affiliate video ${id} approved`);
+  };
+
+  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    await adminSaveSettingsDoc(next);
+    showToast('Portal settings synced to Firebase');
+  };
+
+  const handleSaveTask = async (task: TaskDefinition) => {
+    await adminSaveTaskDoc(task);
+    showToast(`Task "${task.title}" saved`);
+  };
+
+  const handleDeleteTask = async (task: TaskDefinition) => {
+    setRecycleItems((prev) => [
+      {
+        id: `RCY-${Date.now()}`,
+        kind: 'task',
+        label: task.title,
+        deletedAt: nowLabel(),
+        payload: task,
+      },
+      ...prev,
+    ]);
+    await adminDeleteTaskDoc(task.id);
+    showToast('Task moved to Recycle Bin');
+  };
+
+  const handleSaveWorker = async (worker: WorkerRecord) => {
+    await adminSaveWorkerDoc(worker);
+    showToast(`Staff record "${worker.name}" saved`);
+  };
+
+  const handleDeleteWorker = async (worker: WorkerRecord) => {
+    setRecycleItems((prev) => [
+      {
+        id: `RCY-${Date.now()}`,
+        kind: 'worker',
+        label: `${worker.name} (${worker.role})`,
+        deletedAt: nowLabel(),
+        payload: worker,
+      },
+      ...prev,
+    ]);
+    await adminDeleteWorkerDoc(worker.uid);
+    showToast('Staff record moved to Recycle Bin');
+  };
+
+  const handleSaveSpecialConfig = async (cfg: SpecialTaskConfig) => {
+    setSpecialConfig(cfg);
+    await adminSaveSpecialConfig(cfg);
+    showToast('Special Login Task config saved');
+  };
+
+  const handleUpdateSpecialRequest = async (
+    targetUid: string,
+    patch: { status: SpecialTaskRequest['status']; assignedPassword?: string; assignedNumbers?: string[] }
+  ) => {
+    await adminUpdateSpecialRequest(targetUid, patch);
+    showToast(`Special task request marked ${patch.status}`);
+  };
+
+  const handleSaveTelegramSettings = async (cfg: TelegramSettings) => {
+    setTelegramSettings(cfg);
+    await adminSaveTelegramSettings(cfg);
+    showToast('Telegram Hub settings saved securely');
+  };
+
+  const handleWarnUser = async (targetUid: string, warningText: string) => {
+    await adminWarnUserDoc(targetUid, warningText);
+    showToast('Official warning sent to user dashboard');
+  };
+
+  const handleUpdateUserStatus = async (targetUid: string, status: UserAccountStatus) => {
+    await adminUpdateUserStatusDoc(targetUid, status);
+    showToast(`Member status updated to ${status}`);
+  };
+
+  const handleRestoreRecycleItem = async (item: RecycleItem) => {
+    if (item.kind === 'task') {
+      await adminSaveTaskDoc(item.payload as TaskDefinition);
+    } else if (item.kind === 'worker') {
+      await adminSaveWorkerDoc(item.payload as WorkerRecord);
+    } else if (item.kind === 'notice') {
+      const n = item.payload as NoticeItem;
+      await adminAddNoticeDoc({
+        category: n.category,
+        title: n.title,
+        message: n.message,
+        isNew: Boolean(n.isNew),
+      });
+    }
+    setRecycleItems((prev) => prev.filter((x) => x.id !== item.id));
+    showToast(`Restored "${item.label}"`);
+  };
+
+  const handleDeleteRecycleItem = (id: string) => {
+    setRecycleItems((prev) => prev.filter((x) => x.id !== id));
+    showToast('Removed from Recycle Bin');
+  };
+
+  const handleSeedDefaults = async () => {
+    await adminSeedDefaultsToFirestore();
+    showToast('Default tasks, notices & settings seeded');
+  };
+
+  const showMandatoryProfileModal =
+    Boolean(hydratedUser) &&
+    profileChecked &&
+    !hydratedUser?.phone &&
+    (view === 'dashboard' || view === 'admin');
+
+  return (
+    <>
+      {view === 'auth' && (
+        <AuthPortal
+          initialMode={authMode}
+          onBack={() => navigateWithHistory('landing')}
+          isDark={isDark}
+          onToggleTheme={handleToggleDarkLight}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailAuth={handleEmailAuth}
+          busy={authBusy}
+        />
+      )}
+
+      {view === 'dashboard' && hydratedUser && (
+        <Dashboard
+          user={hydratedUser}
+          settings={settings}
+          tasks={tasks}
+          submissions={submissions}
+          withdrawals={withdrawals}
+          complaints={complaints}
+          referrals={referrals}
+          affiliateVideos={affiliateVideos}
+          specialConfig={specialConfig}
+          specialRequest={specialRequest}
+          isDark={isDark}
+          methodAvailability={methodAvailability}
+          onOpenThemeStudio={() => setThemeStudioOpen(true)}
+          onOpenNotifications={() => setNotifOpen(true)}
+          onToggleTheme={handleToggleDarkLight}
+          onGoPublic={() => navigateWithHistory('landing')}
+          onSwitchToAdmin={() => {
+            if (isAdmin) navigateWithHistory('admin');
+          }}
+          onLogout={handleLogout}
+          onSubmitTask={handleSubmitTask}
+          onToggleSpecialBox={handleToggleSpecialBox}
+          onSubmitSpecialRequest={handleSubmitSpecialRequest}
+          onIncrementShare={handleIncrementShare}
+          onResetShares={handleResetShares}
+          onSavePayment={handleSavePayment}
+          onRequestWithdrawal={handleRequestWithdrawal}
+          onSubmitComplaint={handleSubmitComplaint}
+          onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
+          onDismissWarning={handleDismissWarning}
+          onSaveProfile={handleSaveProfile}
+          onMarkMobileVerified={handleMarkMobileVerified}
+          onToast={showToast}
+        />
+      )}
+
+      {view === 'admin' && isAdmin && (
+        <AdminDesk
+          state={portalState}
+          isDark={isDark}
+          siteLook={siteLook}
+          onToggleSiteLook={handleToggleSiteLook}
+          methodAvailability={methodAvailability}
+          onUpdateMethodAvailability={handleUpdateMethodAvailability}
+          specialConfig={specialConfig}
+          specialRequests={allSpecialRequests}
+          workers={workers}
+          telegramSettings={telegramSettings}
+          recycleItems={recycleItems}
+          onOpenThemeStudio={() => setThemeStudioOpen(true)}
+          onOpenPreview={(mode, reason) => setPreviewState({ mode, reason })}
+          onToggleTheme={handleToggleDarkLight}
+          onBackToUser={() => navigateWithHistory('dashboard')}
+          onGoPublic={() => navigateWithHistory('landing')}
+          onApproveSubmission={handleApproveSubmission}
+          onRejectSubmission={handleRejectSubmission}
+          onPayWithdrawal={handlePayWithdrawal}
+          onRejectWithdrawal={handleRejectWithdrawal}
+          onAddNotice={handleAddNotice}
+          onDeleteNotice={handleDeleteNotice}
+          onResolveComplaint={handleResolveComplaint}
+          onApproveAffiliate={handleApproveAffiliate}
+          onUpdateSettings={handleUpdateSettings}
+          onSaveTask={handleSaveTask}
+          onDeleteTask={handleDeleteTask}
+          onSaveWorker={handleSaveWorker}
+          onDeleteWorker={handleDeleteWorker}
+          onSaveSpecialConfig={handleSaveSpecialConfig}
+          onUpdateSpecialRequest={handleUpdateSpecialRequest}
+          onSaveTelegramSettings={handleSaveTelegramSettings}
+          onWarnUser={handleWarnUser}
+          onUpdateUserStatus={handleUpdateUserStatus}
+          onRestoreRecycleItem={handleRestoreRecycleItem}
+          onDeleteRecycleItem={handleDeleteRecycleItem}
+          onSeedDefaults={handleSeedDefaults}
+          onToast={showToast}
+        />
+      )}
+
+      {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && !(view === 'admin' && isAdmin) && (
+        <PublicLayout
+          currentView={view}
+          onNavigate={(v) => navigateWithHistory(v)}
+          onOpenAuth={openAuth}
+          isDark={isDark}
+          onToggleTheme={handleToggleDarkLight}
+          settings={settings}
+          isAuthenticated={Boolean(hydratedUser)}
+          onOpenDashboard={() => navigateWithHistory(isAdmin ? 'admin' : 'dashboard')}
+        >
+          {settings.maintenanceMode && (
+            <div className="bg-amber-500 text-slate-950 text-xs font-semibold text-center py-2 px-4">
+              Scheduled Maintenance Notice: Portal services may experience brief pauses during updates.
+            </div>
+          )}
+
+          {view === 'landing' && (
+            <LandingPage
+              notices={notices}
+              settings={settings}
+              onNavigate={(v) => navigateWithHistory(v)}
+              onOpenAuth={openAuth}
+              isAuthenticated={Boolean(hydratedUser)}
+              onOpenDashboard={() => navigateWithHistory('dashboard')}
+            />
+          )}
+          {view === 'services' && (
+            <ServicesPage
+              tasks={tasks}
+              onOpenAuth={openAuth}
+              isAuthenticated={Boolean(hydratedUser)}
+              onOpenDashboard={() => navigateWithHistory('dashboard')}
+            />
+          )}
+          {view === 'notices' && <NoticesPage notices={notices} settings={settings} />}
+          {view === 'faq' && <FaqPage />}
+          {view === 'about' && <AboutPage />}
+          {view === 'contact' && <ContactPage onSubmitMessage={handleContactMessage} />}
+          {view === 'privacy' && <LegalPage kind="privacy" />}
+          {view === 'terms' && <LegalPage kind="terms" />}
+        </PublicLayout>
+      )}
+
+      {hydratedUser && (
+        <ProfileCompletionModal
+          open={showMandatoryProfileModal}
+          initialName={hydratedUser.name}
+          initialPhone={hydratedUser.phone}
+          onSave={handleSaveProfile}
+          mandatory={true}
+        />
+      )}
+
+      <ThemeStudioModal
+        open={themeStudioOpen}
+        onClose={() => setThemeStudioOpen(false)}
+        activeTheme={activeTheme}
+        onSelectTheme={setActiveTheme}
+        siteLook={siteLook}
+        onSelectSiteLook={(next) => {
+          setSiteLook(next);
+          applySiteLook(next);
+        }}
+      />
+
+      <NotificationCenterModal
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        notices={notices}
+      />
+
+      <BigScreenPreviewModal
+        mode={previewState.mode}
+        reason={previewState.reason}
+        onClose={() => setPreviewState({ mode: 'none' })}
+      />
+
+      {view !== 'admin' && <FloatingSupportBot />}
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 right-4 z-50 px-4 py-2.5 rounded bg-[#09090B] dark:bg-sky-600 text-white text-xs font-semibold shadow-lg border border-slate-700 dark:border-sky-400/50"
+        >
+          {toast}
+        </div>
+      )}
+    </>
+  );
+}
