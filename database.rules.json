@@ -1,0 +1,126 @@
+{
+  "rules": {
+    "earningPlatform": {
+      "telegram_config": {
+        ".read": true,
+        ".write": true
+      },
+      "telegram_bindings": {
+        ".read": true,
+        ".write": true,
+        "$tgId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "phoneDirectory": {
+        ".read": true,
+        ".write": true,
+        "$phone": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "adminSecurity": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com'"
+      },
+      "workers": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com'"
+      },
+      "users": {
+        ".read": true,
+        ".write": true,
+        "$uid": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "tasks": {
+        ".read": true,
+        ".write": true
+      },
+      "submissions": {
+        ".read": true,
+        ".write": true,
+        "$submissionId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "recycleBin": {
+        ".read": true,
+        ".write": true,
+        "$itemId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "withdrawals": {
+        ".read": true,
+        ".write": true,
+        "$withdrawalId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "complaints": {
+        ".read": true,
+        ".write": true,
+        "$complaintId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "affiliateSubmissions": {
+        ".read": true,
+        ".write": true,
+        "$subId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "notifications": {
+        ".read": true,
+        ".write": true,
+        "$notifId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "settings": {
+        ".read": true,
+        ".write": true
+      },
+      "inspectSessions": {
+        ".read": true,
+        ".write": true,
+        "$sessionId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "securityCodes": {
+        ".read": true,
+        ".write": true
+      },
+      "referrals": {
+        ".read": true,
+        ".write": true,
+        "$refId": {
+          ".read": true,
+          ".write": true
+        }
+      },
+      "referralCodes": {
+        ".read": true,
+        ".write": true,
+        "$code": {
+          ".read": true,
+          ".write": true
+        }
+      }
+    }
+  }
+}
