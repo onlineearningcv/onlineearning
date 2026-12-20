@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "134455924253",
+    "firebase_url": "https://gmailpay-earndesk-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "gmailpay-earndesk",
+    "storage_bucket": "gmailpay-earndesk.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:134455924253:android:3cedb27706cfb4035218f4",
+        "android_client_info": {
+          "package_name": "com.payearndesk.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "134455924253-qfb4im871cehkbmo218t070hugl2hdea.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBoybYgLCm2yaTHYp_BCBnPtlSB1nRuYQw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "134455924253-qfb4im871cehkbmo218t070hugl2hdea.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
