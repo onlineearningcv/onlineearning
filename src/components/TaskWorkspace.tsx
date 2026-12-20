@@ -1,0 +1,797 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  ExternalLink,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Upload,
+} from 'lucide-react';
+import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
+import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
+
+const SMART_GMAIL_STORAGE_KEY = 'oe_active_smart_gmail_v1';
+
+interface TaskWorkspaceProps {
+  user: UserAccount;
+  tasks: TaskDefinition[];
+  submissions: TaskSubmission[];
+  initialSelectedTask?: TaskDefinition['code'];
+  onSubmitTask: (payload: {
+    taskCode: TaskDefinition['code'];
+    taskTitle: string;
+    proofSummary: string;
+    amount: number;
+  }) => void;
+  onToggleSpecialBox: (boxNum: number) => void;
+  onIncrementShare: (step?: number) => void;
+  onResetShares: () => void;
+  onToast: (msg: string) => void;
+}
+
+function loadSavedIdentity(): GeneratedIdentity {
+  try {
+    const raw = localStorage.getItem(SMART_GMAIL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as GeneratedIdentity;
+      if (parsed.fullName && parsed.suggestedEmail && parsed.password) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const fresh = generateIndianIdentity();
+  try {
+    localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
+  } catch {
+    // ignore
+  }
+  return fresh;
+}
+
+export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
+  user,
+  tasks,
+  submissions,
+  initialSelectedTask = 'smart_gmail',
+  onSubmitTask,
+  onToggleSpecialBox,
+  onIncrementShare,
+  onResetShares,
+  onToast,
+}) => {
+  const [subView, setSubView] = useState<'available' | 'tutorial' | 'history'>('available');
+  const [activeTask, setActiveTask] = useState<TaskDefinition['code']>(initialSelectedTask);
+  const [lang, setLang] = useState<'hi' | 'en'>('hi');
+
+  // Smart Gmail state with strict copy-gate
+  const [identity, setIdentity] = useState<GeneratedIdentity>(loadSavedIdentity);
+  const [copiedSteps, setCopiedSteps] = useState<Record<string, boolean>>({});
+  const [gmailProof, setGmailProof] = useState('');
+
+  // WhatsApp Share state + 6-second cooldown for +5 batch
+  const [waScreenshotName, setWaScreenshotName] = useState('');
+  const [waScreenshotPreview, setWaScreenshotPreview] = useState<string | null>(null);
+  const [waCooldown, setWaCooldown] = useState(0);
+
+  // Extra task proof state
+  const [genericProof, setGenericProof] = useState('');
+  const [genericScreenshot, setGenericScreenshot] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (waCooldown <= 0) return;
+    const t = window.setTimeout(() => setWaCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [waCooldown]);
+
+  const existingEmails = useMemo(() => {
+    const s = new Set<string>();
+    submissions.forEach((sub) => {
+      if (sub.taskCode === 'smart_gmail' && sub.status !== 'Rejected') {
+        s.add(sub.proofSummary.trim().toLowerCase());
+      }
+    });
+    return s;
+  }, [submissions]);
+
+  const requiredKeys = ['name', 'dob', 'email', 'password'] as const;
+  const allCopied = requiredKeys.every((k) => copiedSteps[k]);
+  const copiedCount = requiredKeys.filter((k) => copiedSteps[k]).length;
+
+  const handleCopy = async (key: string, value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+    setCopiedSteps((prev) => ({ ...prev, [key]: true }));
+    onToast(`${label} copied`);
+  };
+
+  const handleRegenerateIdentity = () => {
+    const fresh = generateIndianIdentity();
+    setIdentity(fresh);
+    try {
+      localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
+    } catch {
+      // ignore
+    }
+    setCopiedSteps({});
+    setGmailProof('');
+    onToast('Fresh Gmail details generated');
+  };
+
+  const handleSubmitGmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allCopied) {
+      onToast(`Copy all 4 fields first (${copiedCount}/4 copied).`);
+      return;
+    }
+    const proof = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
+    const gmailRegex = /^[a-z0-9.]{6,30}@gmail\.com$/;
+    if (!gmailRegex.test(proof)) {
+      onToast('Enter a valid @gmail.com address (6–30 chars before @gmail.com).');
+      return;
+    }
+    if (existingEmails.has(proof)) {
+      onToast('Duplicate Gmail detected: this address is already submitted.');
+      return;
+    }
+    onSubmitTask({
+      taskCode: 'smart_gmail',
+      taskTitle: 'Fresh Gmail Account Creation',
+      proofSummary: proof,
+      amount: PORTAL_CONFIG.smartTaskMinReward,
+    });
+    const fresh = generateIndianIdentity();
+    setIdentity(fresh);
+    try {
+      localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
+    } catch {
+      // ignore
+    }
+    setGmailProof('');
+    setCopiedSteps({});
+  };
+
+  const handleWhatsAppShareClick = (step = 1) => {
+    if (step > 1 && waCooldown > 0) {
+      onToast(`Anti-spam cooldown active. Wait ${waCooldown}s before next +5 batch.`);
+      return;
+    }
+    onIncrementShare(step);
+    const nextCount = Math.min(100, user.whatsappShares + step);
+    if (step > 1) {
+      setWaCooldown(6);
+    }
+    onToast(`Share count updated: ${nextCount} / 100`);
+  };
+
+  const handleImagePick = (
+    file: File | undefined,
+    onName: (name: string) => void,
+    onPreview: (url: string | null) => void
+  ) => {
+    if (!file) {
+      onName('');
+      onPreview(null);
+      return;
+    }
+    onName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      onPreview(typeof reader.result === 'string' ? reader.result : null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleWhatsAppClaim = (e: React.FormEvent) => {
+    e.preventDefault();
+    const reward =
+      user.whatsappShares >= 100
+        ? 100
+        : user.whatsappShares >= 50
+        ? 50
+        : user.whatsappShares >= 25
+        ? 25
+        : 0;
+    if (reward === 0) {
+      onToast('Complete at least 25 shares to claim your milestone reward.');
+      return;
+    }
+    onSubmitTask({
+      taskCode: 'whatsapp_share',
+      taskTitle: 'WhatsApp & Social Share',
+      proofSummary: `${user.whatsappShares} Shares Milestone${waScreenshotName ? ` · ${waScreenshotName}` : ''}`,
+      amount: reward,
+    });
+    setWaScreenshotName('');
+    setWaScreenshotPreview(null);
+  };
+
+  const handleGenericSubmit = (task: TaskDefinition) => (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!genericProof.trim()) {
+      onToast('Please enter your proof handle or confirmation code.');
+      return;
+    }
+    onSubmitTask({
+      taskCode: task.code,
+      taskTitle: task.title,
+      proofSummary: genericProof.trim(),
+      amount: task.minReward,
+    });
+    setGenericProof('');
+    setGenericScreenshot(null);
+  };
+
+  const mySubmissions = submissions.filter((s) => s.userId === user.id);
+  const selectedDef = tasks.find((t) => t.code === activeTask) || tasks[0];
+
+  const boxCount = user.specialLoginBoxes.length;
+  const sharePct = Math.min(100, user.whatsappShares);
+  const candidateEmail = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
+  const isCandidateDuplicate = Boolean(candidateEmail && existingEmails.has(candidateEmail));
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="inline-flex p-1 rounded-md bg-slate-100 dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/20">
+          {[
+            { key: 'available', label: 'Available Tasks' },
+            { key: 'tutorial', label: 'Tutorial & Guide' },
+            { key: 'history', label: `My Submissions (${mySubmissions.length})` },
+          ].map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setSubView(t.key as typeof subView)}
+              className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                subView === t.key
+                  ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white shadow-sm'
+                  : 'text-[#475569] dark:text-slate-300'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <a
+          href={PORTAL_CONFIG.tutorialUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-white dark:bg-[#06192E] text-xs font-semibold text-[#0F172A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-[#092646]"
+        >
+          <ExternalLink className="w-3.5 h-3.5" /> Video Tutorial
+        </a>
+      </div>
+
+      {subView === 'available' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Task Picker List */}
+          <div className="xl:col-span-4 space-y-2.5">
+            {tasks.map((task) => {
+              const selected = task.code === activeTask;
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => setActiveTask(task.code)}
+                  className={`w-full text-left p-4 rounded-lg border transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[#0F172A] dark:bg-sky-900/50 border-[#0F172A] dark:border-sky-400 text-white'
+                      : 'oe-theme-card bg-white dark:bg-[#06192E] border-[#CBD5E1] dark:border-sky-400/20 text-[#0F172A] dark:text-slate-100 hover:border-[#0D9488] dark:hover:border-teal-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs opacity-80">
+                    <span>{task.category}</span>
+                    <span className="font-mono-nums font-bold">{task.rewardLabel}</span>
+                  </div>
+                  <p className="font-display font-bold text-sm mt-1">{task.title}</p>
+                  <p className={`text-xs mt-1 line-clamp-2 ${selected ? 'text-slate-200' : 'text-[#475569] dark:text-slate-400'}`}>
+                    {task.shortDesc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Task Workspace */}
+          <div className="xl:col-span-8 oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5 sm:p-6">
+            {activeTask === 'smart_gmail' && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#2563EB] dark:text-sky-400">
+                      Auto-Guided Details · Copy-Gate Enabled ({copiedCount}/4 Copied)
+                    </p>
+                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                      Fresh Gmail Account Creation
+                    </h2>
+                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                      Copy all 4 fields into Google sign-up to unlock the submit button. Active details stay saved on reload.
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-[#64748B] dark:text-slate-400">Reward Tier</p>
+                    <p className="font-mono-nums text-lg font-bold text-[#059669] dark:text-emerald-400">
+                      ₹{PORTAL_CONFIG.smartTaskMinReward} – ₹{PORTAL_CONFIG.smartTaskMaxReward}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                    Step 1: Copy Credentials Step-by-Step
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateIdentity}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#334155] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#092646] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> New Details
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    { key: 'name', label: 'Indian Name', value: identity.fullName },
+                    { key: 'dob', label: 'DOB (Fixed 2000)', value: identity.dob },
+                    { key: 'email', label: 'Suggested Gmail', value: identity.suggestedEmail },
+                    { key: 'password', label: 'Strong Password', value: identity.password },
+                  ].map((field) => {
+                    const done = !!copiedSteps[field.key];
+                    return (
+                      <div
+                        key={field.key}
+                        className={`p-3.5 rounded-md border flex items-center justify-between gap-3 transition-colors ${
+                          done
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-500/40'
+                            : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 flex items-center gap-1.5">
+                            <span>{field.label}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className={done ? 'text-[#059669] dark:text-emerald-400 font-semibold' : ''}>
+                              {done ? 'Copied' : 'Pending'}
+                            </span>
+                          </p>
+                          <p className="font-mono-nums text-sm font-semibold text-[#0F172A] dark:text-white truncate mt-0.5">
+                            {field.value}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(field.key, field.value, field.label)}
+                          className={`shrink-0 h-8 px-2.5 rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            done
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-[#0F172A] dark:bg-sky-600 text-white hover:opacity-90'
+                          }`}
+                        >
+                          {done ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {done ? 'Done' : 'Copy'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {isCandidateDuplicate && (
+                  <div className="flex items-center gap-2 p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/40 text-xs text-rose-800 dark:text-rose-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>This Gmail address is already present in portal submissions. Generate new details or enter a fresh address.</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmitGmail} className="pt-4 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-3">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                      Step 2: Confirm Created Gmail Address
+                    </span>
+                    <input
+                      type="email"
+                      value={gmailProof}
+                      onChange={(e) => setGmailProof(e.target.value)}
+                      placeholder={identity.suggestedEmail}
+                      className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!allCopied || isCandidateDuplicate}
+                    className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    {allCopied ? 'Submit Gmail for Verification' : `Copy All 4 Fields to Unlock (${copiedCount}/4)`}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {activeTask === 'special_login' && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#D97706] dark:text-amber-400">
+                      100-Box Daily Number Desk
+                    </p>
+                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                      Special Login Task
+                    </h2>
+                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                      Tap any number box below to mark your daily check-in slot completed (₹2.00 value per verified box).
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-[#64748B] dark:text-slate-400">Daily Progress</p>
+                    <p className="font-mono-nums text-lg font-bold text-[#D97706] dark:text-amber-400">
+                      {boxCount} / 100
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[#475569] dark:text-slate-300 mb-1.5">
+                    <span>Estimated Value: ₹{(boxCount * 2).toFixed(2)}</span>
+                    <span className="font-mono-nums">{boxCount}% complete</span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+                    <div
+                      className="h-full bg-[#D97706] dark:bg-amber-400 transition-all"
+                      style={{ width: `${boxCount}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                  {Array.from({ length: 100 }, (_, i) => i + 1).map((num) => {
+                    const active = user.specialLoginBoxes.includes(num);
+                    return (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => onToggleSpecialBox(num)}
+                        className={`h-9 rounded text-xs font-mono-nums font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#0D9488] border-[#0D9488] text-white'
+                            : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20 text-[#334155] dark:text-slate-300 hover:border-[#0D9488]'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {activeTask === 'whatsapp_share' && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#059669] dark:text-emerald-400">
+                      100 Friends / Groups · +5 Batch with 6s Anti-Spam Cooldown
+                    </p>
+                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                      WhatsApp Viral Share &amp; Earn
+                    </h2>
+                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                      Share 1-by-1 or use the +5 Friends Batch button. Attach screenshot proof after hitting a milestone.
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-[#64748B] dark:text-slate-400">Max Reward</p>
+                    <p className="font-mono-nums text-lg font-bold text-[#059669] dark:text-emerald-400">
+                      ₹100.00
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span className="text-[#0F172A] dark:text-white font-mono-nums">
+                      Progress: {user.whatsappShares} / 100
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onResetShares}
+                      className="inline-flex items-center gap-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Reset
+                    </button>
+                  </div>
+                  <div className="h-3 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+                    <div
+                      className="h-full bg-[#059669] dark:bg-emerald-500 transition-all"
+                      style={{ width: `${sharePct}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5 pt-1">
+                    {[
+                      { target: 25, label: '25 Shares', reward: '₹25 Reward' },
+                      { target: 50, label: '50 Shares', reward: '₹50 Reward' },
+                      { target: 100, label: '100 Shares', reward: '₹100 Reward' },
+                    ].map((ms) => {
+                      const reached = user.whatsappShares >= ms.target;
+                      return (
+                        <div
+                          key={ms.target}
+                          className={`p-3 rounded-md border text-center ${
+                            reached
+                              ? 'bg-emerald-50 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-600/60'
+                              : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#0F172A] dark:text-white">{ms.label}</p>
+                          <p className="font-mono-nums text-xs text-[#059669] dark:text-emerald-400 mt-0.5">
+                            {reached ? 'Unlocked' : ms.reward}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleWhatsAppShareClick(1)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#059669] hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" /> Log Share (+1)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={waCooldown > 0 || user.whatsappShares >= 100}
+                    onClick={() => handleWhatsAppShareClick(5)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#0F172A] hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    {waCooldown > 0 ? `Cooldown (${waCooldown}s)` : 'Share Batch (+5 Friends)'}
+                  </button>
+                </div>
+
+                <form onSubmit={handleWhatsAppClaim} className="pt-4 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-3">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                      Attach Screenshot Proof
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#334155] dark:text-slate-200 cursor-pointer hover:bg-slate-100 dark:hover:bg-[#092646]">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Choose Image</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) =>
+                            handleImagePick(
+                              e.target.files?.[0],
+                              setWaScreenshotName,
+                              setWaScreenshotPreview
+                            )
+                          }
+                        />
+                      </label>
+                      <span className="text-xs text-[#64748B] dark:text-slate-400 truncate">
+                        {waScreenshotName || 'No screenshot selected yet'}
+                      </span>
+                    </div>
+                  </label>
+                  {waScreenshotPreview && (
+                    <img
+                      src={waScreenshotPreview}
+                      alt="Screenshot preview"
+                      className="max-h-36 rounded-md border border-[#CBD5E1] dark:border-sky-400/25 object-contain"
+                    />
+                  )}
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-md bg-[#0F172A] hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Claim Milestone Reward
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {(activeTask === 'telegram_join' || activeTask === 'survey_link') && (
+              <form onSubmit={handleGenericSubmit(selectedDef)} className="space-y-5">
+                <div className="border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                  <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
+                    {selectedDef.category} · {selectedDef.rewardLabel}
+                  </p>
+                  <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                    {selectedDef.title}
+                  </h2>
+                  <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                    {selectedDef.shortDesc}
+                  </p>
+                </div>
+
+                {activeTask === 'telegram_join' && (
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={PORTAL_CONFIG.tgChannel}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Join Official Channel
+                    </a>
+                    <a
+                      href={PORTAL_CONFIG.tgSupport}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#0F172A] dark:text-white"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Open Support Group
+                    </a>
+                  </div>
+                )}
+
+                <ol className="space-y-2 text-sm text-[#334155] dark:text-slate-200 list-decimal list-inside">
+                  {selectedDef.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                    {activeTask === 'telegram_join' ? 'Your Telegram Username' : 'Registered Number / Completion Code'}
+                  </span>
+                  <input
+                    required
+                    type="text"
+                    value={genericProof}
+                    onChange={(e) => setGenericProof(e.target.value)}
+                    placeholder={activeTask === 'telegram_join' ? '@yourusername' : 'e.g. 9876543210 / CONF-94821'}
+                    className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </label>
+
+                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#334155] dark:text-slate-200 cursor-pointer hover:bg-slate-100 dark:hover:bg-[#092646]">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Optional Screenshot Preview</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) =>
+                      handleImagePick(e.target.files?.[0], () => {}, setGenericScreenshot)
+                    }
+                  />
+                </label>
+                {genericScreenshot && (
+                  <img
+                    src={genericScreenshot}
+                    alt="Task screenshot preview"
+                    className="max-h-36 rounded-md border border-[#CBD5E1] dark:border-sky-400/25 object-contain"
+                  />
+                )}
+
+                <div>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Submit Proof for Review
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subView === 'tutorial' && (
+        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-5 max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+            <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white">
+              {lang === 'hi' ? 'टास्क कैसे पूरा करें (7 आसान चरण)' : 'How to Complete Tasks (7 Easy Steps)'}
+            </h2>
+            <div className="inline-flex p-1 rounded-md bg-slate-100 dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/20">
+              <button
+                type="button"
+                onClick={() => setLang('hi')}
+                className={`px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
+                  lang === 'hi' ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white' : 'text-[#475569] dark:text-slate-300'
+                }`}
+              >
+                हिंदी
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
+                  lang === 'en' ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white' : 'text-[#475569] dark:text-slate-300'
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
+
+          <ol className="space-y-3 text-sm text-[#334155] dark:text-slate-200 leading-relaxed list-decimal list-inside">
+            {lang === 'hi' ? (
+              <>
+                <li><strong>Fresh Gmail Task kholen:</strong> Available Tasks me se Smart Gmail Creator select karein.</li>
+                <li><strong>Chrome Incognito me banayein:</strong> Ek fresh Gmail banane ke liye Incognito tab use karein taaki duplicate error na aaye.</li>
+                <li><strong>4 Fields Copy karein:</strong> Indian Name, DOB (Fixed 2000), Suggested Gmail aur Password charo Copy buttons dabaye bina submit unlock nahi hoga.</li>
+                <li><strong>2-Step Verification off rakhein:</strong> Verification ke liye account par 2FA ya apna personal recovery phone attach na karein.</li>
+                <li><strong>Gmail ID submit karein:</strong> Exact banaya hua `@gmail.com` address paste karke Submit karein.</li>
+                <li><strong>WhatsApp +5 Batch:</strong> Har 6 second cooldown ke baad +5 Friends batch log karein; 25/50/100 milestones par screenshot attach karke claim karein.</li>
+                <li><strong>Wallet Withdrawal:</strong> Verified balance ₹{PORTAL_CONFIG.minWithdrawal}+ (Bank ₹112 box, Voucher ₹100 box) hone par Wallet se payout request daalein.</li>
+              </>
+            ) : (
+              <>
+                <li><strong>Open Fresh Gmail Task:</strong> Select Smart Gmail Creator from Available Tasks.</li>
+                <li><strong>Use Chrome Incognito:</strong> Create each fresh account in a clean incognito window to avoid duplicates.</li>
+                <li><strong>Copy all 4 fields:</strong> Name, DOB (Fixed 2000), Suggested Gmail, and Strong Password must all be copied to unlock submission.</li>
+                <li><strong>Keep 2-Step Verification off:</strong> Do not attach personal 2FA or phone recovery before review completes.</li>
+                <li><strong>Submit exact Gmail:</strong> Paste the freshly created `@gmail.com` address and submit for admin verification.</li>
+                <li><strong>WhatsApp +5 Batch:</strong> Use the batch share button (6-second cooldown) and attach screenshot proof at 25, 50, or 100 shares.</li>
+                <li><strong>Withdraw to Wallet:</strong> Once verified balance hits the enabled method preset (Bank ₹112, Voucher ₹100), submit a payout request.</li>
+              </>
+            )}
+          </ol>
+        </div>
+      )}
+
+      {subView === 'history' && (
+        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-sky-400/20">
+                <tr>
+                  <th className="px-4 py-3">ID</th>
+                  <th className="px-4 py-3">Task</th>
+                  <th className="px-4 py-3">Proof</th>
+                  <th className="px-4 py-3 text-right">Amount</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
+                {mySubmissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#64748B] dark:text-slate-400">
+                      No task submissions yet. Pick a task from Available Tasks to submit your first proof.
+                    </td>
+                  </tr>
+                ) : (
+                  mySubmissions.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-[#092646]/40">
+                      <td className="px-4 py-3 font-mono-nums text-xs text-[#64748B] dark:text-slate-400 whitespace-nowrap">{s.id}</td>
+                      <td className="px-4 py-3 font-medium text-[#0F172A] dark:text-white whitespace-nowrap">{s.taskTitle}</td>
+                      <td className="px-4 py-3 font-mono-nums text-xs text-[#334155] dark:text-slate-300 max-w-[220px] truncate">{s.proofSummary}</td>
+                      <td className="px-4 py-3 text-right font-mono-nums font-semibold text-[#0F172A] dark:text-white">₹{s.amount.toFixed(2)}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`text-xs font-semibold ${
+                            s.status === 'Approved'
+                              ? 'text-[#059669] dark:text-emerald-400'
+                              : s.status === 'Rejected'
+                              ? 'text-[#DC2626] dark:text-rose-400'
+                              : 'text-[#D97706] dark:text-amber-400'
+                          }`}
+                        >
+                          {s.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-mono-nums text-[#64748B] dark:text-slate-400 whitespace-nowrap">{s.submittedAt}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
