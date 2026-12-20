@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        request.auth.token.email == 'sunnyroy121521@gmail.com';
+    }
+
+    // ── 1. TELEGRAM CONFIG SETTINGS ──
+    match /settings/telegram_config {
+      // Authenticated users can read config to get botUsername, channelUrl, groupUrl
+      allow read: if isAuthenticated();
+      // Only Super Admin can update the telegram credentials
+      allow write: if isAdmin();
+    }
+
+    // ── 2. USERS COLLECTION ──
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Create profile: initial creation allowed for own uid, but cannot self-verify telegram
+      allow create: if isOwner(userId) && 
+        (!request.resource.data.keys().hasAny(['isTelegramBound', 'telegramId']) ||
+         (request.resource.data.isTelegramBound == false && request.resource.data.telegramId == null));
+
+      // Update: User can update bindCode, tgNotificationsEnabled, or unbind (isTelegramBound: false, telegramId: null)
+      // Client CANNOT set isTelegramBound: true or set a non-null telegramId (only Admin / Service Account can)
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isTelegramBound', 'telegramId']) ||
+         (request.resource.data.isTelegramBound == false && request.resource.data.telegramId == null))
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── 3. NOTIFICATIONS COLLECTION ──
+    match /notifications/{notifId} {
+      // Users can read their own notifications, Admin can read all
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Platform or Admin can create notifications
+      allow create: if isAuthenticated();
+
+      // Users can mark notifications as read
+      allow update: if isAdmin() || (
+        isAuthenticated() && 
+        resource.data.userId == request.auth.uid && 
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── 4. BACKUP COLLECTIONS (PERMANENT STORAGE — NO DATA EVER DELETED) ──
+    match /recycle_bin_backup/{itemId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated();
+      allow delete: if false; // Strict: Backup me se koi data delete nahi ho sakta!
+    }
+
+    match /submissions_backup/{subId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated();
+      allow delete: if false; // Strict: Backup me se koi data delete nahi ho sakta!
+    }
+
+    match /users_backup/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create, update: if isOwner(userId) || isAdmin();
+      allow delete: if false; // Strict: User backup is never deleted!
+    }
+
+    match /tasks_backup/{taskId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin();
+      allow delete: if false; // Strict: Task backup is never deleted!
+    }
+  }
+}
