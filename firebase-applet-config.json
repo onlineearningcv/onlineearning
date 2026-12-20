@@ -1,0 +1,11 @@
+{
+  "projectId": "onlineearning-cv",
+  "appId": "1:261086044613:web:a04b593fdd7b7e1b9eabac",
+  "apiKey": "AIzaSyCjqkvKOn4_xMc56wy4OI25Se9iDq4E25g",
+  "authDomain": "onlineearning-cv.firebaseapp.com",
+  "databaseURL": "https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "onlineearning-cv.firebasestorage.app",
+  "messagingSenderId": "261086044613",
+  "measurementId": "G-MNX5V3YEJJ"
+}
