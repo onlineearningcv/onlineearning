@@ -1365,8 +1365,9 @@
   button[onclick*="openAiSupportChat"] {
     display: none !important;
   }
-  #view-auth.hidden, #view-public-landing.hidden {
+  #view-auth.hidden, #view-public-landing.hidden, #view-dashboard.hidden, #view-admin.hidden {
     display: none !important;
+    content-visibility: hidden;
   }
 
   /* ── GLOBAL SITE LOOK: GOVT (MONOCHROME) vs AI (DARK GLASSMORPHISM) ── */
@@ -7525,7 +7526,7 @@
     document.addEventListener("click", triggerButtonTapLift, { passive: true });
   })();
 </script>
-<script type="module" src="app.js?v=11.1.2"></script>
+<script type="module" src="app.js?v=11.1.3"></script>
 
 
   
