@@ -1,9 +1,5 @@
 {
-  "framework": "vite",
-  "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!about|services|notices|faq|contact|privacy-policy|terms|sitemap|sitemap-pages|sitemap-tasks|robots|app\\.js|favicon).*)", "destination": "/index.html" }
   ]
 }
