@@ -17154,15 +17154,24 @@ window.toggleGlobalSiteLook = async function () {
   });
 })();
 
-// RULE: Auto-sync latest deployed app.js?v=X.Y.Z version to all Home page version badges
+// RULE: Sync latest deployed version from Realtime Database (earningPlatform/settings/appVersion) to all Home page badges
 (function syncLiveVersionToHomepage() {
-  try {
-    const s = document.querySelector('script[src*="app.js?v="]');
-    const m = s && s.getAttribute("src").match(/v=([^&]+)/);
-    const ver = m ? `v${m[1]}` : "v11.0.7";
-    const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const DEFAULT_VER = "v11.1.4";
+  const applyVer = (verText) => {
     document.querySelectorAll(".gpe-live-version").forEach((el) => {
-      el.textContent = `NEW • ${ver} (${today})`;
+      el.textContent = `NEW • ${verText}`;
+    });
+  };
+  applyVer(`${DEFAULT_VER} (21 Dec 2026)`);
+  try {
+    onValue(ref(db, "earningPlatform/settings/appVersion"), (snap) => {
+      const val = snap.val();
+      if (val) {
+        applyVer(String(val));
+      } else {
+        const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+        update(ref(db, "earningPlatform/settings"), { appVersion: `${DEFAULT_VER} (${today})` }).catch(() => {});
+      }
     });
   } catch (_) {}
 })();
