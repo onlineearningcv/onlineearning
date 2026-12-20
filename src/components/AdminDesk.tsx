@@ -800,7 +800,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             className="px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-cyan-400/40 text-xs font-bold bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             title="Switch between Govt Monochrome Portal and AI Modern Dark Glassmorphism"
           >
-            {siteLook === 'govt' ? 'Look: Govt' : 'Look: AI Modern'}
+            {siteLook === 'govt' ? 'Simple View' : 'AI Modern'}
           </button>
 
           <button
