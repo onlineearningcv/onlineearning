@@ -1,0 +1,8 @@
+{
+  "name": "Remix OnlineEarning",
+  "description": "Verified micro-task earning portal with Gmail tasks, Special Login 100-Box desk, WhatsApp viral share tasks, creator affiliate program, and UPI, Bank, Voucher, and Recharge payouts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
