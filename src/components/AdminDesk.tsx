@@ -907,16 +907,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* 1-Click Global Design System Toggle */}
-          <button
-            type="button"
-            onClick={onToggleSiteLook}
-            className="px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-cyan-400/40 text-xs font-bold bg-[#030a17] dark:bg-slate-900 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-            title="Switch between Govt Monochrome Portal and AI Modern Dark Glassmorphism"
-          >
-            {siteLook === 'govt' ? 'Simple View' : 'AI Modern'}
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -936,24 +926,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             title="Admin Reports & PDF Export"
           >
             <Printer className="w-3.5 h-3.5" /> PDF
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenThemeStudio}
-            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
-            title="Theme Studio"
-          >
-            <Palette className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
-            title="Toggle Day/Night"
-          >
-            {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
           </button>
 
           <button
