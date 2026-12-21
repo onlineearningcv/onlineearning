@@ -2391,40 +2391,92 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             Inspect Linked ({userIds.length})
                           </button>
                         </div>
-                        <div className="ml-2 pl-4 border-l-2 border-sky-500/40 space-y-2">
+                        <div className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded px-2.5 py-1.5">
+                          <span className="font-bold">Reason Flagged:</span> Same Gmail ID (<span className="font-mono text-sky-300">{email}</span>) was submitted by {userIds.length} different accounts (duplicate task payout risk).
+                        </div>
+                        <div className="ml-2 pl-4 border-l-2 border-sky-500/40 space-y-2.5">
                           {userIds.map((uid) => {
                             const u = users.find((x) => x.id === uid);
                             const st = u?.status || 'active';
+                            const matchingSubs = state.submissions.filter(
+                              (s) => s.userId === uid && (s.submittedEmail || '').trim().toLowerCase() === email
+                            );
                             return (
                               <div key={uid} className="relative">
                                 <span className="absolute -left-4 top-4 w-4 h-0.5 bg-sky-500/40" />
-                                <div className="p-2.5 rounded border border-slate-800 bg-[#060d1b] flex flex-wrap items-center justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-white truncate">{u ? u.name : 'Unknown Member'}</div>
-                                    <div className="text-[11px] text-sky-300 truncate">{u?.email || 'No Gmail'}</div>
-                                    <div className="text-[10px] text-emerald-300 font-mono">
-                                      {u?.phone || 'No Phone'} • Dev: {u?.deviceId || '—'} • IP: {u?.ipAddress || '—'}
+                                <div className="p-3 rounded border border-slate-800 bg-[#060d1b] space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-white truncate">{u ? u.name : 'Unknown Member'}</div>
+                                      <div className="text-xs text-sky-300 truncate">{u?.email || 'No Gmail'}</div>
+                                      <div className="text-xs text-emerald-300 font-mono">
+                                        {u?.phone || 'No Phone'} • Dev: {u?.deviceId || '—'} • IP: {u?.ipAddress || '—'}
+                                      </div>
                                     </div>
+                                    {u && (
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="font-bold text-white tabular-nums">{formatINR(u.balance)}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setInspectUid(u.id)}
+                                          className="px-2.5 py-1 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
+                                        >
+                                          Full Inspect
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                                          className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                            st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                                          }`}
+                                        >
+                                          {st === 'suspended' ? 'Activate' : 'Suspend'}
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
-                                  {u && (
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <span className="font-bold text-white tabular-nums">{formatINR(u.balance)}</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => setInspectUid(u.id)}
-                                        className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
-                                      >
-                                        Full Inspect
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
-                                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                                          st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                                        }`}
-                                      >
-                                        {st === 'suspended' ? 'Activate' : 'Suspend'}
-                                      </button>
+                                  {/* Flagged Tasks for this account */}
+                                  {matchingSubs.length > 0 && (
+                                    <div className="pl-3 border-l-2 border-sky-400/30 space-y-1.5 pt-1">
+                                      <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                                        Flagged Tasks ({matchingSubs.length}):
+                                      </div>
+                                      {matchingSubs.map((sub) => (
+                                        <div
+                                          key={sub.id}
+                                          className="p-2 rounded bg-[#030a17] border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="font-semibold text-white truncate">
+                                              {sub.taskTitle || sub.taskCode}
+                                            </div>
+                                            <div className="text-[11px] text-slate-300 font-mono truncate">
+                                              Submitted: {sub.submittedEmail} • {sub.submittedAt || '—'}
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center gap-2 shrink-0">
+                                            <span className="font-bold text-emerald-300 tabular-nums">
+                                              {formatINR(sub.creditedAmount ?? sub.amount)}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                              sub.status === 'Approved'
+                                                ? 'bg-emerald-500/20 text-emerald-300'
+                                                : sub.status === 'Rejected'
+                                                ? 'bg-rose-500/20 text-rose-300'
+                                                : 'bg-amber-500/20 text-amber-300'
+                                            }`}>
+                                              {sub.status}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => openSubDrawer(sub)}
+                                              className="px-2 py-0.5 rounded bg-[#0284C7] hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                                            >
+                                              Review Task
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
                                     </div>
                                   )}
                                 </div>
