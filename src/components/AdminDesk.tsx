@@ -168,6 +168,30 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   } = props;
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [oldLookActive, setOldLookActive] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('oe_old_look') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [lookLoading, setLookLoading] = useState(false);
+  const handleToggleOldLook = () => {
+    setLookLoading(true);
+    window.setTimeout(() => {
+      setOldLookActive((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('oe_old_look', next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      setTab('overview');
+      setLookLoading(false);
+    }, 650);
+  };
   const [openTree, setOpenTree] = useState<AccordionKey>('submissions');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -904,6 +928,22 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               Command Center • {state.settings.appVersion}
             </div>
           </div>
+        </div>
+
+        {/* Center: Old Website Look Switch Button */}
+        <div className="hidden md:flex items-center justify-center flex-1 px-2">
+          <button
+            type="button"
+            onClick={handleToggleOldLook}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shadow-sm ${
+              oldLookActive
+                ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/50 text-white'
+                : 'bg-[#030a17] border-sky-400/35 text-sky-300 hover:bg-sky-950/60'
+            }`}
+            title="Switch between Old Website Look (Platform Statistics) and Current Admin"
+          >
+            {oldLookActive ? 'Old Website Look: ON' : 'Old Website Look'}
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -3509,6 +3549,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         initialEmail={emailTesterSeed}
         submissions={state.submissions}
       />
+
+      {/* Smooth Transition Loading Overlay for Old Website Look */}
+      {lookLoading && (
+        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#030a17]/95 backdrop-blur-sm text-center p-4">
+          <div className="w-12 h-12 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin mb-4" />
+          <div className="text-base font-bold text-white">
+            {oldLookActive ? 'Loading Current Admin Portal...' : 'Loading Old Website Look Portal...'}
+          </div>
+          <div className="text-xs text-sky-300 mt-1">
+            Connected to live onlineearning-cv Firebase database
+          </div>
+        </div>
+      )}
     </div>
   );
 };
