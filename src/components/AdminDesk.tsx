@@ -283,6 +283,46 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     return Boolean(em && dupEmailUserSets[em] && dupEmailUserSets[em].size > 1);
   };
 
+  // Dedicated Flag & Anti-Fraud Detector
+  const flagSummary = useMemo(() => {
+    const deviceMap: Record<string, UserAccount[]> = {};
+    const ipMap: Record<string, UserAccount[]> = {};
+    for (const u of state.users) {
+      if (u.deviceId) {
+        const key = u.deviceId.trim().toUpperCase();
+        if (!deviceMap[key]) deviceMap[key] = [];
+        deviceMap[key].push(u);
+      }
+      if (u.ipAddress) {
+        const key = u.ipAddress.trim();
+        if (!ipMap[key]) ipMap[key] = [];
+        ipMap[key].push(u);
+      }
+    }
+    const dupDevices = Object.entries(deviceMap)
+      .filter(([, users]) => users.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length);
+    const dupIps = Object.entries(ipMap)
+      .filter(([, users]) => users.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length);
+    const dupEmails = Object.entries(dupEmailUserSets)
+      .filter(([, set]) => set.size > 1)
+      .map(([email, set]) => ({
+        email,
+        userIds: Array.from(set),
+        users: state.users.filter((u) => set.has(u.id)),
+      }))
+      .sort((a, b) => b.userIds.length - a.userIds.length);
+    const unusualUsers = state.users.filter(
+      (u) =>
+        Boolean(u.adminWarning) ||
+        u.status === 'pending_review' ||
+        u.status === 'suspended'
+    );
+    const totalFlags = dupDevices.length + dupIps.length + dupEmails.length + unusualUsers.length;
+    return { dupDevices, dupIps, dupEmails, unusualUsers, totalFlags };
+  }, [state.users, dupEmailUserSets]);
+
   const filteredSubs = useMemo(() => {
     return state.submissions.filter((s) => {
       if (subStatusFilter !== 'all' && s.status !== subStatusFilter) return false;
@@ -778,6 +818,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         }`}
       >
         <Settings className="w-4 h-4 shrink-0" /> Settings
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('flags')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'flags'
+            ? 'bg-[#0284C7] text-white'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" /> Flags &amp; Alerts
+        </span>
+        {flagSummary.totalFlags > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold">
+            {flagSummary.totalFlags}
+          </span>
+        )}
       </button>
 
       <button
@@ -2118,6 +2177,252 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 14B. FLAGS & ALERTS (DUPLICATE MAC/DEVICE, IP, GMAIL, UNUSUAL ACTIVITY) */}
+          {tab === 'flags' && (
+            <div className="space-y-5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-bold flex items-center gap-2 text-white">
+                    <ShieldAlert className="w-5 h-5 text-rose-400" /> Flags &amp; Anti-Fraud Alerts ({flagSummary.totalFlags})
+                  </h1>
+                  <p className="text-slate-400">
+                    Auto-detects 2+ accounts from the same Device ID (MAC), same IP address, duplicate submitted Gmails, and unusual/warned accounts.
+                  </p>
+                </div>
+              </div>
+
+              {/* 4 Summary Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded border border-rose-500/30 bg-[#060d1b]">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Duplicate Device / MAC</div>
+                  <div className="text-2xl font-extrabold text-rose-400 tabular-nums mt-1">{flagSummary.dupDevices.length}</div>
+                </div>
+                <div className="p-3.5 rounded border border-amber-500/30 bg-[#060d1b]">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Same IP Address</div>
+                  <div className="text-2xl font-extrabold text-amber-400 tabular-nums mt-1">{flagSummary.dupIps.length}</div>
+                </div>
+                <div className="p-3.5 rounded border border-sky-500/30 bg-[#060d1b]">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Duplicate Gmails</div>
+                  <div className="text-2xl font-extrabold text-sky-400 tabular-nums mt-1">{flagSummary.dupEmails.length}</div>
+                </div>
+                <div className="p-3.5 rounded border border-purple-500/30 bg-[#060d1b]">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Unusual / Warned / Suspended</div>
+                  <div className="text-2xl font-extrabold text-purple-300 tabular-nums mt-1">{flagSummary.unusualUsers.length}</div>
+                </div>
+              </div>
+
+              {/* Duplicate Device ID / MAC Section */}
+              <div className="rounded border border-rose-500/30 bg-[#060d1b] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-rose-300">
+                    Same Device ID / MAC Address ({flagSummary.dupDevices.length})
+                  </h2>
+                  <span className="text-[10px] text-slate-400">2+ accounts flagged • 3+ CRITICAL</span>
+                </div>
+                {flagSummary.dupDevices.length === 0 ? (
+                  <p className="text-slate-400">No duplicate Device ID / MAC addresses detected yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {flagSummary.dupDevices.map(([deviceId, users]) => (
+                      <div key={deviceId} className="p-3 rounded border border-rose-500/30 bg-[#030a17] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-mono font-bold text-rose-300">
+                            {deviceId}{' '}
+                            <span className={`ml-2 px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              users.length > 2 ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950'
+                            }`}>
+                              {users.length} Accounts {users.length > 2 ? '• CRITICAL' : '• WARNING'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUserIds(users.map((u) => u.id));
+                              setMultiInspectOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                          >
+                            Inspect All ({users.length})
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {users.map((u) => {
+                            const st = u.status || 'active';
+                            return (
+                              <div key={u.id} className="p-2.5 rounded border border-slate-800 bg-[#060d1b] space-y-1">
+                                <div className="font-bold text-white truncate">{u.name}</div>
+                                <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                                <div className="text-[10px] text-emerald-300 font-mono">{u.phone || 'No Phone'} • IP: {u.ipAddress || '—'}</div>
+                                <div className="flex items-center justify-between pt-1">
+                                  <span className="font-bold text-white">{formatINR(u.balance)}</span>
+                                  <div className="flex gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectUid(u.id)}
+                                      className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Inspect
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                        st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                                      }`}
+                                    >
+                                      {st === 'suspended' ? 'Activate' : 'Suspend'}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Same IP Address Section */}
+              <div className="rounded border border-amber-500/30 bg-[#060d1b] p-4 space-y-3">
+                <h2 className="text-sm font-bold text-amber-300">
+                  Same IP Address ({flagSummary.dupIps.length})
+                </h2>
+                {flagSummary.dupIps.length === 0 ? (
+                  <p className="text-slate-400">No duplicate IP addresses detected yet.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {flagSummary.dupIps.map(([ip, users]) => (
+                      <div key={ip} className="p-3 rounded border border-amber-500/30 bg-[#030a17] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-mono font-bold text-amber-300">
+                            IP: {ip} <span className="ml-2 text-[10px] text-slate-300">({users.length} accounts)</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUserIds(users.map((u) => u.id));
+                              setMultiInspectOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                          >
+                            Inspect All ({users.length})
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {users.map((u) => (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => setInspectUid(u.id)}
+                              className="px-2.5 py-1 rounded border border-slate-700 bg-[#060d1b] hover:border-sky-400 text-slate-200 cursor-pointer"
+                            >
+                              {u.name} <span className="text-sky-300">({u.email || 'No Gmail'})</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Duplicate Submitted Gmails */}
+              <div className="rounded border border-sky-500/30 bg-[#060d1b] p-4 space-y-3">
+                <h2 className="text-sm font-bold text-sky-300">
+                  Duplicate Submitted Gmails Across Accounts ({flagSummary.dupEmails.length})
+                </h2>
+                {flagSummary.dupEmails.length === 0 ? (
+                  <p className="text-slate-400">No duplicate submitted Gmails found.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {flagSummary.dupEmails.map(({ email, users, userIds }) => (
+                      <div key={email} className="p-3 rounded border border-sky-500/25 bg-[#030a17] flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono font-bold text-sky-300">{email}</div>
+                          <div className="text-[11px] text-slate-400">
+                            Submitted by {userIds.length} accounts:{' '}
+                            {users.map((u) => u.name).join(', ') || userIds.join(', ')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUserIds(userIds);
+                            setMultiInspectOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                        >
+                          Inspect Linked ({userIds.length})
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Unusual Activity / Warned / Pending Review / Suspended Users */}
+              <div className="rounded border border-purple-500/30 bg-[#060d1b] p-4 space-y-3">
+                <h2 className="text-sm font-bold text-purple-300">
+                  Unusual Activity / Warned / Suspended Users ({flagSummary.unusualUsers.length})
+                </h2>
+                {flagSummary.unusualUsers.length === 0 ? (
+                  <p className="text-slate-400">No users flagged for unusual activity.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {flagSummary.unusualUsers.map((u) => {
+                      const st = u.status || 'active';
+                      return (
+                        <div key={u.id} className="p-3 rounded border border-purple-500/25 bg-[#030a17] space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">{u.name}</div>
+                              <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                              <div className="text-[10px] text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                              st === 'suspended'
+                                ? 'bg-rose-500/20 text-rose-300'
+                                : st === 'pending_review'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-purple-500/20 text-purple-300'
+                            }`}>
+                              {st}
+                            </span>
+                          </div>
+                          {u.adminWarning && (
+                            <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
+                              {u.adminWarning}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setInspectUid(u.id)}
+                              className="px-2 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                            >
+                              Full Inspect
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                              className={`px-2 py-1 rounded font-bold cursor-pointer ${
+                                st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                              }`}
+                            >
+                              {st === 'suspended' ? 'Activate' : 'Suspend'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
