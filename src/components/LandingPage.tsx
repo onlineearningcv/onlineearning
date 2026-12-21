@@ -483,6 +483,62 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Comprehensive SEO Guide & Q&A Section (OnlineEarning) */}
+      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-14 space-y-6">
+        <div className="bg-[#06192E] border border-sky-400/25 rounded p-6 sm:p-8 space-y-6">
+          <div className="space-y-2 border-b border-sky-400/20 pb-4">
+            <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">
+              OnlineEarning Knowledge Base · Zero Investment Guide
+            </p>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+              How to Earn Money Online Without Investment on OnlineEarning
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              OnlineEarning (onlineearning.cv) is a verified digital micro-task and work-from-home earning portal designed for students, part-time earners, freelancers, and mobile users across India. You can start earning real money online with zero investment, no registration fees, and transparent fixed payout boxes starting at ₹100 via UPI, Bank Transfer, Gift Vouchers, and Mobile Recharge.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-5 text-sm text-slate-300 leading-relaxed">
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">1. What is OnlineEarning and how does it work?</h3>
+              <p>
+                OnlineEarning connects everyday users with simple, verified digital micro-tasks such as fresh Gmail account creation, WhatsApp share campaigns, Instagram engagement tasks, Special Login 100-Box daily tasks, and Creator Affiliate video promotions. Every task clearly displays its reward range, step-by-step instructions, and verification rules before you begin. Once you submit proof, our review team verifies it and credits the approved amount directly to your OnlineEarning wallet.
+              </p>
+            </div>
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">2. How to earn money without investment on OnlineEarning?</h3>
+              <p>
+                Creating an account on OnlineEarning is 100% free. You never have to pay any joining fee, security deposit, or upgrade charge. Simply register with Google, Email, or Mobile OTP, complete your profile, and open the Micro-Tasks section in your dashboard. By completing daily tasks consistently, referring friends, and unlocking the Special Login 100-Box Desk (₹200/day), you can build steady zero-investment income from your phone or laptop.
+              </p>
+            </div>
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">3. How much can students and beginners earn daily?</h3>
+              <p>
+                Beginners on OnlineEarning typically earn ₹10 to ₹45 per verified Gmail task, ₹5 to ₹15 per WhatsApp or Instagram task, and up to ₹200 daily on the Special Login 100-Box Desk. Active users who combine micro-tasks with the Refer &amp; Earn program (₹5 per verified referral) and Creator Affiliate Reels/Shorts (₹10 per 1,000 verified views) can comfortably reach ₹100 to ₹500+ per day without any prior technical skills.
+              </p>
+            </div>
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">4. How do withdrawals work on OnlineEarning?</h3>
+              <p>
+                OnlineEarning uses anti-double-withdrawal ledger protection and fixed payout boxes to keep every transaction safe. You can withdraw starting at ₹100 via UPI (Paytm, PhonePe, Google Pay), Gift Vouchers, or Mobile Recharge, and starting at ₹112 via direct Bank Transfer (IMPS/NEFT). Approved withdrawal requests are processed within 24–48 hours, and you can track live status inside Dashboard → History.
+              </p>
+            </div>
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">5. Is OnlineEarning safe, genuine, and mobile-friendly?</h3>
+              <p>
+                Yes. OnlineEarning operates with 100% SSL encryption, Firebase Authentication, Mobile OTP verification, and transparent admin-reviewed task queues. Whether you use an Android smartphone, iPhone, or desktop browser, the OnlineEarning portal works smoothly without requiring any heavy downloads. All official notices, rate updates, and support tickets are visible in real time.
+              </p>
+            </div>
+            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+              <h3 className="font-display font-bold text-white">6. How to avoid task rejection on OnlineEarning?</h3>
+              <p>
+                Always follow the exact task instructions, copy all generated credentials properly, and never submit duplicate Gmail IDs or fake screenshots. If a submission is rejected, OnlineEarning shows the exact admin remark in your History tab so you can fix the mistake on your next submission.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };
