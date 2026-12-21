@@ -163,14 +163,6 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               <BrandMark className="h-10 w-auto" />
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Toggle Day or Night Mode"
-            className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/30 text-[#334155] dark:text-slate-200 cursor-pointer"
-          >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
         </div>
       </header>
 
