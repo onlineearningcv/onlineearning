@@ -430,7 +430,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('overview')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'overview'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -640,7 +640,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('complaints')}
         className={`w-full flex items-center justify-between px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'complaints'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -659,7 +659,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('affiliate')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'affiliate'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -711,7 +711,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('telegram')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'telegram'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -723,7 +723,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('special_login')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'special_login'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
         }`}
       >
@@ -735,7 +735,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('settings')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'settings'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -747,7 +747,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('recycle')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'recycle'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -759,7 +759,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         onClick={() => navigate('reports')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'reports'
-            ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
+            ? 'bg-[#0284C7] text-white'
             : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
@@ -853,7 +853,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onGoPublic}
-            className="hidden md:inline-flex items-center px-2.5 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+            className="hidden md:inline-flex items-center px-2.5 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
           >
             Site
           </button>
@@ -1060,7 +1060,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <div className="pt-2 flex gap-2">
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer"
+                    className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
                   >
                     Save Task
                   </button>
@@ -1083,7 +1083,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     setStepsText(EMPTY_TASK.steps.join('\n'));
                     setTab('tasks_create');
                   }}
-                  className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
                 >
                   + Create Task
                 </button>
@@ -1481,7 +1481,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     required
                   />
-                  <button type="submit" className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                  <button type="submit" className="px-3 py-1.5 rounded bg-[#0284C7] text-white font-bold cursor-pointer">
                     Publish Notice
                   </button>
                 </form>
@@ -1588,7 +1588,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   />
                   Allow Registered Users directory access
                 </label>
-                <button type="submit" className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                <button type="submit" className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer">
                   Save Staff Record
                 </button>
               </form>
@@ -1603,7 +1603,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <button
                   type="button"
                   onClick={() => setTab('workers_create')}
-                  className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
                 >
                   + Add Staff
                 </button>
@@ -1709,7 +1709,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   Require channel join verification
                 </label>
                 <div>
-                  <button type="submit" className="px-4 py-2 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
+                  <button type="submit" className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer">
                     Save Telegram Settings
                   </button>
                 </div>
@@ -1952,7 +1952,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" /> Print / Save PDF
                   </button>
