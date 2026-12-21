@@ -203,6 +203,7 @@ export interface AppSettings {
   minWithdrawal: number;
   referralBonus: number;
   siteLook?: 'govt' | 'ai';
+  loginStyle?: 'new' | 'old';
 }
 
 export interface WorkerRecord {
