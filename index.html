@@ -20,9 +20,9 @@
     <script>
       (function () {
         try {
-          var look = localStorage.getItem('gp_site_look');
-          if (look !== 'ai' && look !== 'govt') look = 'ai';
+          var look = 'govt';
           document.documentElement.dataset.siteLook = look;
+          localStorage.setItem('gp_site_look', 'govt');
           var theme = 'dark-midnight';
           document.documentElement.setAttribute('data-theme', theme);
           var isDark = true;
