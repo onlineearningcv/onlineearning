@@ -99,6 +99,7 @@ import {
   subscribeWorkersAdmin,
   updateSpecialBoxesDoc,
   updateWhatsappSharesDoc,
+  captureUserDeviceOnce,
 } from './services/firestoreSync';
 import { createInitialState, nowLabel } from './store/portalStore';
 import type {
@@ -397,6 +398,7 @@ export default function App() {
         const { profile, isAdmin: adminFlag } = await ensureUserProfile(fbUser, pendingRef);
         setIsAdmin(adminFlag);
         setCurrentUser(profile);
+        captureUserDeviceOnce(profile.id, { ipAddress: profile.ipAddress, deviceId: profile.deviceId });
         setProfileChecked(true);
         setAuthReady(true);
       } catch (err) {
