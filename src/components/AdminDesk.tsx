@@ -1558,6 +1558,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               {u.phone || 'No Phone'}
                               {u.joinedAt ? <span className="text-slate-400"> • Joined {u.joinedAt}</span> : null}
                             </div>
+                            {st === 'suspended' && u.suspendedAt && (
+                              <div className="text-[10px] text-rose-300 font-mono">
+                                Suspended: {u.suspendedAt}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3">
                             <select
@@ -2517,6 +2522,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               <div className="font-bold text-white truncate">{u.name}</div>
                               <div className="text-xs text-sky-300 truncate">{u.email || 'No Gmail'}</div>
                               <div className="text-xs text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
+                              {st === 'suspended' && u.suspendedAt && (
+                                <div className="text-xs text-rose-300 font-mono mt-0.5">
+                                  Suspended: {u.suspendedAt}
+                                </div>
+                              )}
                             </div>
                             <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase shrink-0 ${
                               st === 'suspended' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'
@@ -2956,11 +2966,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       {uStatus}
                     </span>
                   </div>
-                  {inspectedUser.joinedAt && (
-                    <div className="text-slate-400 text-[11px]">
-                      Joined: <span className="text-slate-200 font-semibold">{inspectedUser.joinedAt}</span>
-                    </div>
-                  )}
+                  <div className="text-slate-300 text-xs flex flex-wrap gap-3">
+                    {inspectedUser.joinedAt && (
+                      <span>
+                        Joined: <span className="text-white font-semibold">{inspectedUser.joinedAt}</span>
+                      </span>
+                    )}
+                    {uStatus === 'suspended' && inspectedUser.suspendedAt && (
+                      <span className="text-rose-300 font-semibold">
+                        Suspended On: {inspectedUser.suspendedAt}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
                     <span className="text-slate-300">
                       Gmail:{' '}
@@ -3138,8 +3155,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           <div className="text-[11px] text-slate-400 truncate">Proof: {s.proofSummary}</div>
                         )}
                         {s.adminRemark && (
-                          <div className="text-[10px] text-amber-300/90 truncate">Remark: {s.adminRemark}</div>
+                          <div className="text-xs text-amber-300/90 truncate">Remark: {s.adminRemark}</div>
                         )}
+                        <div className="text-xs text-slate-300 font-mono flex flex-wrap gap-x-3 gap-y-0.5 pt-0.5">
+                          {s.submittedAt && <span>Submitted: {s.submittedAt}</span>}
+                          {s.reviewedAt && (
+                            <span className={s.status === 'Rejected' ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>
+                              {s.status === 'Rejected' ? 'Rejected' : 'Reviewed'}: {s.reviewedAt}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
                           <span className="font-bold tabular-nums text-emerald-300">
                             {formatINR(s.creditedAmount ?? s.amount)}
