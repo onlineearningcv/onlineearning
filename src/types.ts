@@ -183,6 +183,7 @@ export interface UserAccount {
   location?: string;
   deviceId?: string;
   userAgent?: string;
+  suspendedAt?: string;
 }
 
 export interface ContactMessage {
