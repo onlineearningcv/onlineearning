@@ -195,7 +195,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
   const SidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-5 border-b border-[#E2E8F0] dark:border-sky-400/20 flex items-center justify-between">
+      <div className="h-16 px-5 border-b border-sky-400/20 dark:border-sky-400/20 flex items-center justify-between">
         <button
           type="button"
           onClick={props.onGoPublic}
@@ -230,7 +230,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? 'bg-[#09090B] text-white dark:bg-sky-600'
-                  : 'text-[#334155] dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  : 'text-slate-200 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800/70'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -240,7 +240,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
         })}
       </nav>
 
-      <div className="p-3 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-1.5">
+      <div className="p-3 border-t border-sky-400/20 dark:border-sky-400/20 space-y-1.5">
         {user.role === 'admin' && (
           <button
             type="button"
@@ -266,10 +266,10 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   return (
     <div
       id="view-dashboard"
-      className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#060d1b] text-[#09090B] dark:text-slate-100"
+      className="min-h-screen flex bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100"
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 bg-white dark:bg-[#0c1322] border-r border-[#CBD5E1] dark:border-sky-400/20 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-64 shrink-0 bg-[#06192E] dark:bg-[#0c1322] border-r border-sky-400/25 dark:border-sky-400/20 sticky top-0 h-screen">
         {SidebarContent}
       </aside>
 
@@ -277,7 +277,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       {drawerOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div className="fixed inset-0 bg-slate-950/60" onClick={() => setDrawerOpen(false)} />
-          <aside className="relative z-10 w-64 max-w-[80vw] bg-white dark:bg-[#0c1322] h-full shadow-xl">
+          <aside className="relative z-10 w-64 max-w-[80vw] bg-[#06192E] dark:bg-[#0c1322] h-full shadow-xl">
             {SidebarContent}
           </aside>
         </div>
@@ -285,17 +285,17 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#061121]/95 backdrop-blur border-b border-[#CBD5E1] dark:border-sky-400/20 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-[#06192E]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded border border-[#CBD5E1] dark:border-sky-400/25 cursor-pointer"
+              className="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded border border-sky-400/25 dark:border-sky-400/25 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h1 className="font-display text-lg font-bold text-[#09090B] dark:text-white truncate">
+            <h1 className="font-display text-lg font-bold text-white dark:text-white truncate">
               {tabTitle}
             </h1>
           </div>
@@ -304,7 +304,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             <button
               type="button"
               onClick={() => setTab('wallet')}
-              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded bg-[#F8FAFC] dark:bg-slate-900 border border-[#CBD5E1] dark:border-sky-400/25 text-xs font-mono-nums font-bold text-[#0D9488] dark:text-teal-400 cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded bg-[#001A2E] dark:bg-slate-900 border border-sky-400/25 dark:border-sky-400/25 text-xs font-mono-nums font-bold text-[#0D9488] dark:text-teal-400 cursor-pointer whitespace-nowrap"
             >
               {formatINR(ledger.available)}
             </button>
@@ -312,7 +312,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               type="button"
               onClick={props.onOpenNotifications}
               aria-label="Open notifications"
-              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
+              className="h-9 px-2.5 rounded border border-sky-400/25 dark:border-sky-400/25 text-slate-200 dark:text-slate-200 cursor-pointer"
             >
               <Bell className="w-4 h-4" />
             </button>
@@ -320,7 +320,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               type="button"
               onClick={props.onOpenThemeStudio}
               aria-label="Open Theme Studio"
-              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
+              className="h-9 px-2.5 rounded border border-sky-400/25 dark:border-sky-400/25 text-slate-200 dark:text-slate-200 cursor-pointer"
             >
               <Palette className="w-4 h-4" />
             </button>
@@ -386,7 +386,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     <button
                       type="button"
                       onClick={() => setTab('tasks')}
-                      className="h-10 px-4 rounded border border-sky-300/40 bg-white/5 hover:bg-white/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      className="h-10 px-4 rounded border border-sky-300/40 bg-[#06192E]/5 hover:bg-[#06192E]/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
                     >
                       Browse Tasks
                     </button>
@@ -438,14 +438,14 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     Unlock the 100-Box Table (#1 – #100) with shared credentials and copy buttons.
                   </p>
                 </div>
-                <span className="px-4 py-2 rounded bg-amber-500 text-[#09090B] text-xs font-bold whitespace-nowrap">
+                <span className="px-4 py-2 rounded bg-amber-500 text-white text-xs font-bold whitespace-nowrap">
                   Open 100-Box Desk →
                 </span>
               </button>
 
               {/* Quick Task Launchers */}
               <div className="space-y-3">
-                <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white">
+                <h2 className="font-display text-lg font-bold text-white dark:text-white">
                   Available Earning Tasks
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -454,20 +454,20 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       key={t.id}
                       type="button"
                       onClick={() => openTask(t.code)}
-                      className="oe-theme-card text-left bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
+                      className="oe-theme-card text-left bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
                     >
                       <div>
                         <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
                           {t.category}
                         </p>
-                        <h3 className="font-display text-base font-bold text-[#09090B] dark:text-white mt-1">
+                        <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
                           {t.title}
                         </h3>
-                        <p className="text-xs text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+                        <p className="text-xs text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
                           {t.shortDesc}
                         </p>
                       </div>
-                      <p className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-4 pt-3 border-t border-[#E2E8F0] dark:border-slate-700">
+                      <p className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-4 pt-3 border-t border-sky-400/20 dark:border-slate-700">
                         {t.rewardLabel} →
                       </p>
                     </button>
@@ -516,9 +516,9 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           )}
 
           {tab === 'verify_mobile' && (
-            <div className="oe-theme-card max-w-lg bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 space-y-4">
+            <div className="oe-theme-card max-w-lg bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white flex items-center gap-2">
+                <h2 className="font-display text-lg font-bold text-white dark:text-white flex items-center gap-2">
                   <Smartphone className="w-5 h-5 text-[#0D9488]" />
                   Verify Mobile Number (OTP)
                 </h2>
@@ -528,7 +528,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-[#475569] dark:text-slate-400">
+              <p className="text-xs text-slate-300 dark:text-slate-400">
                 Prefixes like +91 or leading 0 are automatically stripped to keep a clean 10-digit mobile number linked to your account.
               </p>
 
@@ -539,7 +539,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   value={otpPhone}
                   onChange={(e) => setOtpPhone(stripIndianPrefix(e.target.value))}
                   placeholder="9876543210"
-                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums"
                 />
               </label>
 
@@ -568,7 +568,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums tracking-widest"
+                      className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums tracking-widest"
                     />
                   </label>
                   <button
@@ -610,9 +610,9 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   onToast('Account settings saved.');
                 }
               }}
-              className="oe-theme-card max-w-xl bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 space-y-4"
+              className="oe-theme-card max-w-xl bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4"
             >
-              <h2 className="font-display text-lg font-bold text-[#09090B] dark:text-white">
+              <h2 className="font-display text-lg font-bold text-white dark:text-white">
                 Account Settings
               </h2>
               <label className="block space-y-1">
@@ -622,7 +622,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   type="text"
                   value={setName}
                   onChange={(e) => setSetName(e.target.value)}
-                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm"
                 />
               </label>
               <label className="block space-y-1">
@@ -632,7 +632,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   type="tel"
                   value={setPhone}
                   onChange={(e) => setSetPhone(stripIndianPrefix(e.target.value))}
-                  className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums"
                 />
               </label>
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
@@ -651,7 +651,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     type="password"
                     value={newPwd}
                     onChange={(e) => setNewPwd(e.target.value)}
-                    className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                    className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm"
                   />
                 </label>
               )}
@@ -676,7 +676,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     className={`px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer ${
                       historyFilter === st
                         ? 'bg-[#09090B] text-white dark:bg-sky-600'
-                        : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border border-[#CBD5E1] dark:border-sky-400/25'
+                        : 'bg-[#06192E] dark:bg-slate-900 text-slate-300 dark:text-slate-300 border border-sky-400/25 dark:border-sky-400/25'
                     }`}
                   >
                     {st === 'all' ? 'All Submissions' : st}
@@ -684,15 +684,15 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 ))}
               </div>
 
-              <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-700">
-                  <h2 className="font-display text-sm font-bold text-[#09090B] dark:text-white">
+              <div className="oe-theme-card bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-slate-700">
+                  <h2 className="font-display text-sm font-bold text-white dark:text-white">
                     Task Submissions
                   </h2>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
-                    <thead className="bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-slate-700">
+                    <thead className="bg-[#001A2E] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
                       <tr>
                         <th className="px-4 py-3">ID</th>
                         <th className="px-4 py-3">Task</th>
@@ -732,15 +732,15 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-700">
-                  <h2 className="font-display text-sm font-bold text-[#09090B] dark:text-white">
+              <div className="oe-theme-card bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-slate-700">
+                  <h2 className="font-display text-sm font-bold text-white dark:text-white">
                     Withdrawal History
                   </h2>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
-                    <thead className="bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-slate-700">
+                    <thead className="bg-[#001A2E] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
                       <tr>
                         <th className="px-4 py-3">ID</th>
                         <th className="px-4 py-3">Method</th>
