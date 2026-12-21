@@ -40,7 +40,8 @@ export type AdminTab =
   | 'settings'
   | 'recycle'
   | 'reports'
-  | 'special_login';
+  | 'special_login'
+  | 'flags';
 
 export type NoticeCategory = 'whats_new' | 'notification' | 'app_update';
 
