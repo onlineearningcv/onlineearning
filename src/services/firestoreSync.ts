@@ -287,7 +287,65 @@ export function mapUserDoc(
       voucherEmail: String(privData.voucherEmail || privData.email || data.email || ''),
     },
     joinedAt: joinedStr,
+    ipAddress: data.ipAddress ? String(data.ipAddress) : data.ip ? String(data.ip) : undefined,
+    location: data.location ? String(data.location) : data.city ? String(`${data.city}${data.region ? ', ' + data.region : ''}${data.country ? ', ' + data.country : ''}`) : undefined,
+    deviceId: data.deviceId ? String(data.deviceId) : data.macAddress ? String(data.macAddress) : undefined,
+    userAgent: data.userAgent ? String(data.userAgent) : undefined,
   };
+}
+
+export async function captureUserDeviceOnce(uid: string, existing?: { ipAddress?: string; deviceId?: string }) {
+  if (!uid || (existing?.ipAddress && existing?.deviceId)) return;
+  try {
+    const raw = [
+      navigator.userAgent || '',
+      navigator.language || '',
+      `${screen.width}x${screen.height}`,
+      Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      navigator.platform || '',
+    ].join('|');
+    let hash = 0;
+    for (let i = 0; i < raw.length; i++) {
+      hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+    }
+    const hex = Math.abs(hash).toString(16).padStart(8, '0').toUpperCase();
+    const deviceId = existing?.deviceId || `DEV-${hex.slice(0, 2)}:${hex.slice(2, 4)}:${hex.slice(4, 6)}:${hex.slice(6, 8)}`;
+
+    let ipAddress = existing?.ipAddress || '';
+    let location = '';
+    if (!ipAddress) {
+      try {
+        const res = await fetch('https://ipapi.co/json/');
+        if (res.ok) {
+          const info = await res.json();
+          ipAddress = String(info.ip || '');
+          location = [info.city, info.region, info.country_name].filter(Boolean).join(', ');
+        }
+      } catch {
+        // fallback IP only
+        try {
+          const r2 = await fetch('https://api.ipify.org?format=json');
+          if (r2.ok) {
+            const d2 = await r2.json();
+            ipAddress = String(d2.ip || '');
+          }
+        } catch {
+          // ignore network block
+        }
+      }
+    }
+
+    const patch: Record<string, unknown> = {
+      deviceId,
+      userAgent: (navigator.userAgent || '').slice(0, 220),
+    };
+    if (ipAddress) patch.ipAddress = ipAddress;
+    if (location) patch.location = location;
+
+    await updateDoc(doc(db, 'users', uid), patch);
+  } catch {
+    // non-fatal
+  }
 }
 
 export async function fetchPublicPortalData(): Promise<{
