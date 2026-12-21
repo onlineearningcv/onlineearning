@@ -178,6 +178,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [wdFilter, setWdFilter] = useState<'all' | WithdrawalStatus>('all');
   const [userFilter, setUserFilter] = useState<'all' | UserAccountStatus>('all');
   const [userSearch, setUserSearch] = useState('');
+  const [userSort, setUserSort] = useState<
+    'newest' | 'oldest' | 'az' | 'za' | 'earned' | 'balance' | 'withdrawn' | 'tasks'
+  >('newest');
 
   // Verifications Detail Drawer
   const [activeSub, setActiveSub] = useState<TaskSubmission | null>(null);
@@ -301,10 +304,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   }, [state.withdrawals, wdFilter]);
 
   const filteredUsers = useMemo(() => {
-    return state.users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    const list = state.users.filter((u) => {
       const st = u.status || 'active';
       if (userFilter !== 'all' && st !== userFilter) return false;
-      const q = userSearch.trim().toLowerCase();
       if (!q) return true;
       return (
         u.name.toLowerCase().includes(q) ||
@@ -314,7 +317,40 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         u.id.toLowerCase().includes(q)
       );
     });
-  }, [state.users, userFilter, userSearch]);
+    const parseDate = (s: string) => {
+      const t = Date.parse(s);
+      return Number.isFinite(t) ? t : 0;
+    };
+    const wdMap: Record<string, number> = {};
+    for (const w of state.withdrawals) {
+      if (w.status === 'Paid') wdMap[w.userId] = (wdMap[w.userId] || 0) + w.amount;
+    }
+    const taskMap: Record<string, number> = {};
+    for (const s of state.submissions) {
+      taskMap[s.userId] = (taskMap[s.userId] || 0) + 1;
+    }
+    return [...list].sort((a, b) => {
+      switch (userSort) {
+        case 'az':
+          return a.name.localeCompare(b.name);
+        case 'za':
+          return b.name.localeCompare(a.name);
+        case 'earned':
+          return (b.totalEarned || 0) - (a.totalEarned || 0);
+        case 'balance':
+          return (b.balance || 0) - (a.balance || 0);
+        case 'withdrawn':
+          return (wdMap[b.id] || 0) - (wdMap[a.id] || 0);
+        case 'tasks':
+          return (taskMap[b.id] || 0) - (taskMap[a.id] || 0);
+        case 'oldest':
+          return parseDate(a.joinedAt) - parseDate(b.joinedAt);
+        case 'newest':
+        default:
+          return parseDate(b.joinedAt) - parseDate(a.joinedAt);
+      }
+    });
+  }, [state.users, state.withdrawals, state.submissions, userFilter, userSearch, userSort]);
 
   const inspectedUser: UserAccount | null = useMemo(() => {
     if (!inspectUid) return null;
@@ -1331,6 +1367,21 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     placeholder="Search name, Gmail, phone, App ID..."
                     className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                   />
+                  <select
+                    value={userSort}
+                    onChange={(e) => setUserSort(e.target.value as typeof userSort)}
+                    title="Sort users"
+                    className="px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 font-semibold text-sky-300"
+                  >
+                    <option value="newest">Sort: Newest First</option>
+                    <option value="oldest">Sort: Oldest First</option>
+                    <option value="az">Sort: A to Z</option>
+                    <option value="za">Sort: Z to A</option>
+                    <option value="earned">Sort: Highest Earner</option>
+                    <option value="balance">Sort: Highest Balance</option>
+                    <option value="withdrawn">Sort: Highest Withdrawn</option>
+                    <option value="tasks">Sort: Most Tasks</option>
+                  </select>
                   <select
                     value={suspendReason}
                     onChange={(e) => setSuspendReason(e.target.value)}
