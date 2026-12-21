@@ -5,7 +5,13 @@ import type { NoticeItem } from '../types';
 
 function botAnswer(raw: string): string {
   const q = raw.toLowerCase();
-  if (/withdraw|upi|bank|voucher|recharge|payout|min/.test(q)) {
+  if (/creat|register|signup|sign up|account|acount|kaise bana|new id/.test(q)) {
+    return 'To create an OnlineEarning account: click "Register" at the top right, sign in with Google or enter your Name, Email, Mobile Number & Password, then complete your profile to unlock tasks & wallet.';
+  }
+  if (/login|sign in|signin|password|forgot|reset/.test(q)) {
+    return 'Click "Login" at the top right and sign in with Google, Email/Password, or Mobile OTP. If you forgot your password, use "Forgot Password?" on the Login screen.';
+  }
+  if (/withdraw|upi|bank|voucher|recharge|payout|min|nikal|paise/.test(q)) {
     return 'Fixed payout boxes start at ₹100 (UPI / Voucher / Recharge) and ₹112 (Bank Transfer). Approved payouts settle within 24–48 hours with anti-double-withdrawal ledger protection.';
   }
   if (/special|100|box|200/.test(q)) {
@@ -14,16 +20,22 @@ function botAnswer(raw: string): string {
   if (/gmail|dup|duplicate|copy/.test(q)) {
     return 'In Fresh Gmail Account Creation, copy all 4 generated fields to unlock Submit. Duplicate Gmail IDs across accounts are flagged and rejected.';
   }
+  if (/task|earn|kaam|whatsapp|instagram|work/.test(q)) {
+    return 'Go to Dashboard → Micro-Tasks to see available tasks (Gmail Creation, WhatsApp Share, Instagram, Special Login). Follow the steps, submit proof, and once Admin approves, the reward is credited to your wallet.';
+  }
+  if (/pending|approve|reject|status|time|kab/.test(q)) {
+    return 'Task submissions and withdrawals are reviewed by Admin within 24–48 hours. You can track live status (Pending / Approved / Rejected) in Dashboard → History.';
+  }
   if (/otp|mobile|phone|verify/.test(q)) {
     return 'Open "Verify Mobile No (OTP)" inside your dashboard sidebar. Enter your 10-digit number (+91/0 is auto-stripped) and complete verification.';
   }
   if (/refer|affiliate|video|reel|short/.test(q)) {
     return 'Refer friends to earn ₹5 per verified referral (2 tasks). Creator Affiliate unlocks at 6 verified Gmails + 2 active referrals, paying ₹10 per 1,000 views.';
   }
-  if (/telegram|support|help|contact/.test(q)) {
+  if (/telegram|support|help|contact|email/.test(q)) {
     return `You can raise a ticket inside Support Desk, email onlineearning.cv@gmail.com, or join Telegram: ${PORTAL_CONFIG.tgSupport}`;
   }
-  return 'I can help with withdrawals, Gmail tasks, Special Login 100-Box Desk, OTP verification, referrals, and Creator Affiliate. Ask a quick question below!';
+  return 'I can help with: Account Register/Login, Micro-Tasks, Withdrawals (min ₹100/₹112), Special Login 100-Box Desk, Mobile OTP, Referrals & Creator Affiliate. Try asking e.g. "How to create account" or "Minimum withdrawal".';
 }
 
 export const FloatingSupportBot: React.FC = () => {
