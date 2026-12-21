@@ -43,8 +43,31 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const [method, setMethod] = useState<'google' | 'email' | 'phone'>('google');
   const [referralCode, setReferralCode] = useState('');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('oe_remember_checked') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [email, setEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem('oe_remember_checked') === '1'
+        ? localStorage.getItem('oe_remember_email') || ''
+        : '';
+    } catch {
+      return '';
+    }
+  });
+  const [password, setPassword] = useState<string>(() => {
+    try {
+      return localStorage.getItem('oe_remember_checked') === '1'
+        ? localStorage.getItem('oe_remember_pass') || ''
+        : '';
+    } catch {
+      return '';
+    }
+  });
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpConfirm, setOtpConfirm] = useState<ConfirmationResult | null>(null);
@@ -330,6 +353,31 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   placeholder="Enter password"
                   className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                 />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRememberMe(checked);
+                    try {
+                      if (checked) {
+                        localStorage.setItem('oe_remember_checked', '1');
+                        localStorage.setItem('oe_remember_email', email);
+                        localStorage.setItem('oe_remember_pass', password);
+                      } else {
+                        localStorage.removeItem('oe_remember_checked');
+                        localStorage.removeItem('oe_remember_email');
+                        localStorage.removeItem('oe_remember_pass');
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="w-4 h-4 rounded border-sky-400/40 accent-[#0284C7] cursor-pointer"
+                />
+                <span>Remember me (save details for 1-click login)</span>
               </label>
               <button
                 type="submit"
