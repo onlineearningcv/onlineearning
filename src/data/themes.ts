@@ -6,8 +6,7 @@ export type PlatformThemeId =
   | 'royal-gold'
   | 'ocean-aurora'
   | 'crimson-pro'
-  | 'indigo-cosmos'
-  | 'light-clean';
+  | 'indigo-cosmos';
 
 export type SiteLookMode = 'govt' | 'ai';
 
@@ -85,14 +84,6 @@ export const PLATFORM_THEMES: PlatformTheme[] = [
     colors: ['#070b1d', '#18214a', '#4f46e5', '#a78bfa'],
     isDark: true,
   },
-  {
-    id: 'light-clean',
-    name: 'Clean Crisp Daylight',
-    tag: 'Light Mode',
-    desc: 'Bright white corporate daylight theme with sharp dark typography.',
-    colors: ['#eef4fb', '#ffffff', '#0284c7', '#0f172a'],
-    isDark: false,
-  },
 ];
 
 export const THEME_STORAGE_KEY = 'gp_theme';
@@ -105,7 +96,7 @@ export function getStoredTheme(): PlatformThemeId {
   } catch {
     // ignore
   }
-  return 'light-clean';
+  return 'default';
 }
 
 export function applyPlatformTheme(themeId: PlatformThemeId): void {
