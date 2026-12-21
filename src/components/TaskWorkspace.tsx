@@ -238,7 +238,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     <div className="space-y-6">
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex p-1 rounded-md bg-slate-100 dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/20">
+        <div className="inline-flex p-1 rounded-md bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/20">
           {[
             { key: 'available', label: 'Available Tasks' },
             { key: 'tutorial', label: 'Tutorial & Guide' },
@@ -250,8 +250,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
               onClick={() => setSubView(t.key as typeof subView)}
               className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 subView === t.key
-                  ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white shadow-sm'
-                  : 'text-[#475569] dark:text-slate-300'
+                  ? 'bg-[#060d1b] dark:bg-sky-600 text-white dark:text-white shadow-sm'
+                  : 'text-slate-300 dark:text-slate-300'
               }`}
             >
               {t.label}
@@ -263,7 +263,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
           href={PORTAL_CONFIG.tutorialUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-white dark:bg-[#06192E] text-xs font-semibold text-[#0F172A] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-[#092646]"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#060d1b] dark:bg-[#060d1b] text-xs font-semibold text-white dark:text-sky-300 hover:bg-[#030a17] dark:hover:bg-[#092646]"
         >
           <ExternalLink className="w-3.5 h-3.5" /> Video Tutorial
         </a>
@@ -283,7 +283,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   className={`w-full text-left p-4 rounded-lg border transition-colors cursor-pointer ${
                     selected
                       ? 'bg-[#0F172A] dark:bg-sky-900/50 border-[#0F172A] dark:border-sky-400 text-white'
-                      : 'oe-theme-card bg-white dark:bg-[#06192E] border-[#CBD5E1] dark:border-sky-400/20 text-[#0F172A] dark:text-slate-100 hover:border-[#0D9488] dark:hover:border-teal-400'
+                      : 'oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border-sky-400/25 dark:border-sky-400/20 text-white dark:text-slate-100 hover:border-[#0D9488] dark:hover:border-teal-400'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs opacity-80">
@@ -291,7 +291,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                     <span className="font-mono-nums font-bold">{task.rewardLabel}</span>
                   </div>
                   <p className="font-display font-bold text-sm mt-1">{task.title}</p>
-                  <p className={`text-xs mt-1 line-clamp-2 ${selected ? 'text-slate-200' : 'text-[#475569] dark:text-slate-400'}`}>
+                  <p className={`text-xs mt-1 line-clamp-2 ${selected ? 'text-slate-200' : 'text-slate-300 dark:text-slate-400'}`}>
                     {task.shortDesc}
                   </p>
                 </button>
@@ -300,23 +300,23 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
           </div>
 
           {/* Active Task Workspace */}
-          <div className="xl:col-span-8 oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5 sm:p-6">
+          <div className="xl:col-span-8 oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5 sm:p-6">
             {activeTask === 'smart_gmail' && (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
                   <div>
                     <p className="text-xs font-semibold text-[#2563EB] dark:text-sky-400">
                       Auto-Guided Details · Copy-Gate Enabled ({copiedCount}/4 Copied)
                     </p>
-                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                    <h2 className="font-display text-xl font-bold text-white dark:text-white mt-0.5">
                       Fresh Gmail Account Creation
                     </h2>
-                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                    <p className="text-xs text-slate-300 dark:text-slate-300 mt-1">
                       Copy all 4 fields into Google sign-up to unlock the submit button. Active details stay saved on reload.
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs text-[#64748B] dark:text-slate-400">Reward Tier</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-400">Reward Tier</p>
                     <p className="font-mono-nums text-lg font-bold text-[#059669] dark:text-emerald-400">
                       ₹{PORTAL_CONFIG.smartTaskMinReward} – ₹{PORTAL_CONFIG.smartTaskMaxReward}
                     </p>
@@ -324,13 +324,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  <h3 className="font-display text-sm font-bold text-white dark:text-white">
                     Step 1: Copy Credentials Step-by-Step
                   </h3>
                   <button
                     type="button"
                     onClick={handleRegenerateIdentity}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#334155] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#092646] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-slate-200 dark:text-slate-200 hover:bg-[#030a17] dark:hover:bg-[#092646] cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> New Details
                   </button>
@@ -349,19 +349,19 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                         key={field.key}
                         className={`p-3.5 rounded-md border flex items-center justify-between gap-3 transition-colors ${
                           done
-                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-500/40'
-                            : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20'
+                            ? 'bg-emerald-950/40/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-500/40'
+                            : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/20 dark:border-sky-400/20'
                         }`}
                       >
                         <div className="min-w-0">
-                          <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 flex items-center gap-1.5">
+                          <p className="text-[11px] font-medium text-slate-400 dark:text-slate-400 flex items-center gap-1.5">
                             <span>{field.label}</span>
                             <span aria-hidden="true">·</span>
                             <span className={done ? 'text-[#059669] dark:text-emerald-400 font-semibold' : ''}>
                               {done ? 'Copied' : 'Pending'}
                             </span>
                           </p>
-                          <p className="font-mono-nums text-sm font-semibold text-[#0F172A] dark:text-white truncate mt-0.5">
+                          <p className="font-mono-nums text-sm font-semibold text-white dark:text-white truncate mt-0.5">
                             {field.value}
                           </p>
                         </div>
@@ -383,15 +383,15 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </div>
 
                 {isCandidateDuplicate && (
-                  <div className="flex items-center gap-2 p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/40 text-xs text-rose-800 dark:text-rose-200">
+                  <div className="flex items-center gap-2 p-3 rounded-md bg-rose-950/40 dark:bg-rose-950/40 border border-rose-500/40 dark:border-rose-500/40 text-xs text-rose-200 dark:text-rose-200">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>This Gmail address is already present in portal submissions. Generate new details or enter a fresh address.</span>
                   </div>
                 )}
 
-                <form onSubmit={handleSubmitGmail} className="pt-4 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-3">
+                <form onSubmit={handleSubmitGmail} className="pt-4 border-t border-sky-400/20 dark:border-sky-400/20 space-y-3">
                   <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                    <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                       Step 2: Confirm Created Gmail Address
                     </span>
                     <input
@@ -399,7 +399,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                       value={gmailProof}
                       onChange={(e) => setGmailProof(e.target.value)}
                       placeholder={identity.suggestedEmail}
-                      className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                      className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                     />
                   </label>
                   <button
@@ -415,20 +415,20 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 
             {activeTask === 'special_login' && (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
                   <div>
                     <p className="text-xs font-semibold text-[#D97706] dark:text-amber-400">
                       100-Box Daily Number Desk
                     </p>
-                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                    <h2 className="font-display text-xl font-bold text-white dark:text-white mt-0.5">
                       Special Login Task
                     </h2>
-                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                    <p className="text-xs text-slate-300 dark:text-slate-300 mt-1">
                       Tap any number box below to mark your daily check-in slot completed (₹2.00 value per verified box).
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs text-[#64748B] dark:text-slate-400">Daily Progress</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-400">Daily Progress</p>
                     <p className="font-mono-nums text-lg font-bold text-[#D97706] dark:text-amber-400">
                       {boxCount} / 100
                     </p>
@@ -436,11 +436,11 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between text-xs text-[#475569] dark:text-slate-300 mb-1.5">
+                  <div className="flex items-center justify-between text-xs text-slate-300 dark:text-slate-300 mb-1.5">
                     <span>Estimated Value: ₹{(boxCount * 2).toFixed(2)}</span>
                     <span className="font-mono-nums">{boxCount}% complete</span>
                   </div>
-                  <div className="h-2.5 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+                  <div className="h-2.5 rounded-full bg-slate-800 dark:bg-[#030a17] overflow-hidden">
                     <div
                       className="h-full bg-[#D97706] dark:bg-amber-400 transition-all"
                       style={{ width: `${boxCount}%` }}
@@ -459,7 +459,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                         className={`h-9 rounded text-xs font-mono-nums font-semibold border transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#0D9488] border-[#0D9488] text-white'
-                            : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20 text-[#334155] dark:text-slate-300 hover:border-[#0D9488]'
+                            : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/20 dark:border-sky-400/20 text-slate-200 dark:text-slate-300 hover:border-[#0D9488]'
                         }`}
                       >
                         {num}
@@ -472,20 +472,20 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 
             {activeTask === 'whatsapp_share' && (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
                   <div>
                     <p className="text-xs font-semibold text-[#059669] dark:text-emerald-400">
                       100 Friends / Groups · +5 Batch with 6s Anti-Spam Cooldown
                     </p>
-                    <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                    <h2 className="font-display text-xl font-bold text-white dark:text-white mt-0.5">
                       WhatsApp Viral Share &amp; Earn
                     </h2>
-                    <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                    <p className="text-xs text-slate-300 dark:text-slate-300 mt-1">
                       Share 1-by-1 or use the +5 Friends Batch button. Attach screenshot proof after hitting a milestone.
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs text-[#64748B] dark:text-slate-400">Max Reward</p>
+                    <p className="text-xs text-slate-400 dark:text-slate-400">Max Reward</p>
                     <p className="font-mono-nums text-lg font-bold text-[#059669] dark:text-emerald-400">
                       ₹100.00
                     </p>
@@ -494,18 +494,18 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-[#0F172A] dark:text-white font-mono-nums">
+                    <span className="text-white dark:text-white font-mono-nums">
                       Progress: {user.whatsappShares} / 100
                     </span>
                     <button
                       type="button"
                       onClick={onResetShares}
-                      className="inline-flex items-center gap-1 text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 text-slate-400 hover:text-white dark:text-slate-400 dark:hover:text-white cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" /> Reset
                     </button>
                   </div>
-                  <div className="h-3 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+                  <div className="h-3 rounded-full bg-slate-800 dark:bg-[#030a17] overflow-hidden">
                     <div
                       className="h-full bg-[#059669] dark:bg-emerald-500 transition-all"
                       style={{ width: `${sharePct}%` }}
@@ -523,11 +523,11 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                           key={ms.target}
                           className={`p-3 rounded-md border text-center ${
                             reached
-                              ? 'bg-emerald-50 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-600/60'
-                              : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#E2E8F0] dark:border-sky-400/20'
+                              ? 'bg-emerald-950/40 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-600/60'
+                              : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/20 dark:border-sky-400/20'
                           }`}
                         >
-                          <p className="text-xs font-bold text-[#0F172A] dark:text-white">{ms.label}</p>
+                          <p className="text-xs font-bold text-white dark:text-white">{ms.label}</p>
                           <p className="font-mono-nums text-xs text-[#059669] dark:text-emerald-400 mt-0.5">
                             {reached ? 'Unlocked' : ms.reward}
                           </p>
@@ -556,13 +556,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </button>
                 </div>
 
-                <form onSubmit={handleWhatsAppClaim} className="pt-4 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-3">
+                <form onSubmit={handleWhatsAppClaim} className="pt-4 border-t border-sky-400/20 dark:border-sky-400/20 space-y-3">
                   <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                    <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                       Attach Screenshot Proof
                     </span>
                     <div className="flex flex-wrap items-center gap-3">
-                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#334155] dark:text-slate-200 cursor-pointer hover:bg-slate-100 dark:hover:bg-[#092646]">
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-200 dark:text-slate-200 cursor-pointer hover:bg-[#030a17] dark:hover:bg-[#092646]">
                         <Upload className="w-3.5 h-3.5" />
                         <span>Choose Image</span>
                         <input
@@ -578,7 +578,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                           }
                         />
                       </label>
-                      <span className="text-xs text-[#64748B] dark:text-slate-400 truncate">
+                      <span className="text-xs text-slate-400 dark:text-slate-400 truncate">
                         {waScreenshotName || 'No screenshot selected yet'}
                       </span>
                     </div>
@@ -587,7 +587,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                     <img
                       src={waScreenshotPreview}
                       alt="Screenshot preview"
-                      className="max-h-36 rounded-md border border-[#CBD5E1] dark:border-sky-400/25 object-contain"
+                      className="max-h-36 rounded-md border border-sky-400/25 dark:border-sky-400/25 object-contain"
                     />
                   )}
                   <button
@@ -602,14 +602,14 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 
             {(activeTask === 'telegram_join' || activeTask === 'survey_link') && (
               <form onSubmit={handleGenericSubmit(selectedDef)} className="space-y-5">
-                <div className="border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
+                <div className="border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
                   <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
                     {selectedDef.category} · {selectedDef.rewardLabel}
                   </p>
-                  <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+                  <h2 className="font-display text-xl font-bold text-white dark:text-white mt-0.5">
                     {selectedDef.title}
                   </h2>
-                  <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">
+                  <p className="text-xs text-slate-300 dark:text-slate-300 mt-1">
                     {selectedDef.shortDesc}
                   </p>
                 </div>
@@ -628,20 +628,20 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                       href={PORTAL_CONFIG.tgSupport}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#0F172A] dark:text-white"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white"
                     >
                       <ExternalLink className="w-3.5 h-3.5" /> Open Support Group
                     </a>
                   </div>
                 )}
 
-                <ol className="space-y-2 text-sm text-[#334155] dark:text-slate-200 list-decimal list-inside">
+                <ol className="space-y-2 text-sm text-slate-200 dark:text-slate-200 list-decimal list-inside">
                   {selectedDef.steps.map((s) => (
                     <li key={s}>{s}</li>
                   ))}
                 </ol>
                 <label className="block space-y-1.5">
-                  <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                  <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                     {activeTask === 'telegram_join' ? 'Your Telegram Username' : 'Registered Number / Completion Code'}
                   </span>
                   <input
@@ -650,11 +650,11 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                     value={genericProof}
                     onChange={(e) => setGenericProof(e.target.value)}
                     placeholder={activeTask === 'telegram_join' ? '@yourusername' : 'e.g. 9876543210 / CONF-94821'}
-                    className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                   />
                 </label>
 
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#334155] dark:text-slate-200 cursor-pointer hover:bg-slate-100 dark:hover:bg-[#092646]">
+                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-200 dark:text-slate-200 cursor-pointer hover:bg-[#030a17] dark:hover:bg-[#092646]">
                   <Upload className="w-3.5 h-3.5" />
                   <span>Optional Screenshot Preview</span>
                   <input
@@ -670,7 +670,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   <img
                     src={genericScreenshot}
                     alt="Task screenshot preview"
-                    className="max-h-36 rounded-md border border-[#CBD5E1] dark:border-sky-400/25 object-contain"
+                    className="max-h-36 rounded-md border border-sky-400/25 dark:border-sky-400/25 object-contain"
                   />
                 )}
 
@@ -689,17 +689,17 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       )}
 
       {subView === 'tutorial' && (
-        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-5 max-w-3xl">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-4">
-            <h2 className="font-display text-xl font-bold text-[#0F172A] dark:text-white">
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-5 max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
+            <h2 className="font-display text-xl font-bold text-white dark:text-white">
               {lang === 'hi' ? 'टास्क कैसे पूरा करें (7 आसान चरण)' : 'How to Complete Tasks (7 Easy Steps)'}
             </h2>
-            <div className="inline-flex p-1 rounded-md bg-slate-100 dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/20">
+            <div className="inline-flex p-1 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/20">
               <button
                 type="button"
                 onClick={() => setLang('hi')}
                 className={`px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
-                  lang === 'hi' ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white' : 'text-[#475569] dark:text-slate-300'
+                  lang === 'hi' ? 'bg-[#060d1b] dark:bg-sky-600 text-white dark:text-white' : 'text-slate-300 dark:text-slate-300'
                 }`}
               >
                 हिंदी
@@ -708,7 +708,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 type="button"
                 onClick={() => setLang('en')}
                 className={`px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
-                  lang === 'en' ? 'bg-white dark:bg-sky-600 text-[#0F172A] dark:text-white' : 'text-[#475569] dark:text-slate-300'
+                  lang === 'en' ? 'bg-[#060d1b] dark:bg-sky-600 text-white dark:text-white' : 'text-slate-300 dark:text-slate-300'
                 }`}
               >
                 English
@@ -716,7 +716,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
             </div>
           </div>
 
-          <ol className="space-y-3 text-sm text-[#334155] dark:text-slate-200 leading-relaxed list-decimal list-inside">
+          <ol className="space-y-3 text-sm text-slate-200 dark:text-slate-200 leading-relaxed list-decimal list-inside">
             {lang === 'hi' ? (
               <>
                 <li><strong>Fresh Gmail Task kholen:</strong> Available Tasks me se Smart Gmail Creator select karein.</li>
@@ -743,10 +743,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       )}
 
       {subView === 'history' && (
-        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-sky-400/20">
+              <thead className="bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-sky-400/20">
                 <tr>
                   <th className="px-4 py-3">ID</th>
                   <th className="px-4 py-3">Task</th>
@@ -759,17 +759,17 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
               <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
                 {mySubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#64748B] dark:text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-400 dark:text-slate-400">
                       No task submissions yet. Pick a task from Available Tasks to submit your first proof.
                     </td>
                   </tr>
                 ) : (
                   mySubmissions.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-[#092646]/40">
-                      <td className="px-4 py-3 font-mono-nums text-xs text-[#64748B] dark:text-slate-400 whitespace-nowrap">{s.id}</td>
-                      <td className="px-4 py-3 font-medium text-[#0F172A] dark:text-white whitespace-nowrap">{s.taskTitle}</td>
-                      <td className="px-4 py-3 font-mono-nums text-xs text-[#334155] dark:text-slate-300 max-w-[220px] truncate">{s.proofSummary}</td>
-                      <td className="px-4 py-3 text-right font-mono-nums font-semibold text-[#0F172A] dark:text-white">₹{s.amount.toFixed(2)}</td>
+                    <tr key={s.id} className="hover:bg-[#030a17] dark:hover:bg-[#092646]/40">
+                      <td className="px-4 py-3 font-mono-nums text-xs text-slate-400 dark:text-slate-400 whitespace-nowrap">{s.id}</td>
+                      <td className="px-4 py-3 font-medium text-white dark:text-white whitespace-nowrap">{s.taskTitle}</td>
+                      <td className="px-4 py-3 font-mono-nums text-xs text-slate-200 dark:text-slate-300 max-w-[220px] truncate">{s.proofSummary}</td>
+                      <td className="px-4 py-3 text-right font-mono-nums font-semibold text-white dark:text-white">₹{s.amount.toFixed(2)}</td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span
                           className={`text-xs font-semibold ${
@@ -783,7 +783,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                           {s.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-xs font-mono-nums text-[#64748B] dark:text-slate-400 whitespace-nowrap">{s.submittedAt}</td>
+                      <td className="px-4 py-3 text-xs font-mono-nums text-slate-400 dark:text-slate-400 whitespace-nowrap">{s.submittedAt}</td>
                     </tr>
                   ))
                 )}
