@@ -188,6 +188,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   // Registered Users Multi-Inspect & Warning modal
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [inspectUid, setInspectUid] = useState<string | null>(null);
+  const [multiInspectOpen, setMultiInspectOpen] = useState(false);
   const [warnTarget, setWarnTarget] = useState<{ uid: string; name: string } | null>(null);
   const [warnText, setWarnText] = useState('');
 
@@ -308,6 +309,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       return (
         u.name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        (u.phone || '').toLowerCase().includes(q) ||
         u.appId.toLowerCase().includes(q) ||
         u.id.toLowerCase().includes(q)
       );
@@ -431,7 +433,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'overview'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -443,7 +445,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('tasks')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Layers className="w-4 h-4 shrink-0" /> Task Manager
@@ -458,7 +460,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'tasks_create'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
               }`}
             >
               Create / Edit Task
@@ -469,7 +471,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'tasks_list'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
               }`}
             >
               Active &amp; Inactive Tasks ({state.tasks.length})
@@ -483,7 +485,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('submissions')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <ClipboardCheck className="w-4 h-4 shrink-0" /> Verifications
@@ -509,7 +511,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
                   tab === 'submissions' && subStatusFilter === st
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
                 }`}
               >
                 {st === 'all' ? 'All Statuses' : st}
@@ -536,7 +538,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
                   tab === 'submissions' && subCatFilter === catKey
                     ? 'bg-[#0D9488]/15 text-[#0D9488] dark:text-teal-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
                 }`}
               >
                 {label}
@@ -551,7 +553,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('withdrawals')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Wallet className="w-4 h-4 shrink-0" /> Withdrawals
@@ -583,7 +585,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                   tab === 'withdrawals' && wdFilter === k
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
                 }`}
               >
                 {lbl}
@@ -598,7 +600,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('users')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Users className="w-4 h-4 shrink-0" /> Registered Users
@@ -625,7 +627,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                   tab === 'users' && userFilter === k
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
                 }`}
               >
                 {lbl}
@@ -641,7 +643,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center justify-between px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'complaints'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <span className="flex items-center gap-2.5">
@@ -660,7 +662,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'affiliate'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <Video className="w-4 h-4 shrink-0" /> Affiliate
@@ -671,7 +673,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('workers')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <UserCheck className="w-4 h-4 shrink-0" /> Staff / Workers
@@ -686,7 +688,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'workers_create'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
               }`}
             >
               Create Staff
@@ -697,7 +699,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'workers_roster'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800'
               }`}
             >
               Staff Roster ({workers.length})
@@ -712,7 +714,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'telegram'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <Bot className="w-4 h-4 shrink-0" /> Telegram Hub
@@ -724,7 +726,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'special_login'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
         }`}
       >
         <Star className="w-4 h-4 shrink-0" /> Special Login Task
@@ -736,7 +738,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'settings'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <Settings className="w-4 h-4 shrink-0" /> Settings
@@ -748,7 +750,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'recycle'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <Trash2 className="w-4 h-4 shrink-0" /> Recycle ({recycleItems.length})
@@ -760,7 +762,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'reports'
             ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
         }`}
       >
         <FileText className="w-4 h-4 shrink-0" /> Admin Reports
@@ -769,9 +771,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   );
 
   return (
-    <div className="min-h-screen bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#030a17] dark:bg-[#060d1b] text-white dark:text-slate-100 flex flex-col">
       {/* Sticky Command Center Header */}
-      <header className="sticky top-0 z-30 h-14 bg-[#06192E] dark:bg-slate-950/95 border-b border-sky-400/25 dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-14 bg-[#060d1b] dark:bg-slate-950/95 border-b border-sky-400/25 dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -797,7 +799,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onToggleSiteLook}
-            className="px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-cyan-400/40 text-xs font-bold bg-[#001A2E] dark:bg-slate-900 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            className="px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-cyan-400/40 text-xs font-bold bg-[#030a17] dark:bg-slate-900 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             title="Switch between Govt Monochrome Portal and AI Modern Dark Glassmorphism"
           >
             {siteLook === 'govt' ? 'Simple View' : 'AI Modern'}
@@ -809,7 +811,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               setEmailTesterSeed('');
               setEmailTesterOpen(true);
             }}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             title="Email Format Tester"
           >
             <MailSearch className="w-3.5 h-3.5" /> Tester
@@ -818,7 +820,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={() => navigate('reports')}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             title="Admin Reports & PDF Export"
           >
             <Printer className="w-3.5 h-3.5" /> PDF
@@ -827,7 +829,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onOpenThemeStudio}
-            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             title="Theme Studio"
           >
             <Palette className="w-4 h-4" />
@@ -836,7 +838,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onToggleTheme}
-            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             title="Toggle Day/Night"
           >
             {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
@@ -845,7 +847,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onBackToUser}
-            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> User Desk
           </button>
@@ -862,7 +864,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
       <div className="flex-1 flex min-h-0">
         {/* Desktop Accordion Sidebar */}
-        <aside className="hidden lg:block w-60 shrink-0 bg-[#06192E] dark:bg-slate-950/70 border-r border-sky-400/25 dark:border-sky-400/15 overflow-y-auto">
+        <aside className="hidden lg:block w-60 shrink-0 bg-[#060d1b] dark:bg-slate-950/70 border-r border-sky-400/25 dark:border-sky-400/15 overflow-y-auto">
           {SidebarContent}
         </aside>
 
@@ -870,7 +872,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-40 lg:hidden flex">
             <div className="fixed inset-0 bg-slate-950/60" onClick={() => setMobileMenuOpen(false)} />
-            <aside className="relative w-64 max-w-[85vw] bg-[#06192E] dark:bg-slate-950 h-full overflow-y-auto border-r border-sky-400/25 dark:border-slate-800">
+            <aside className="relative w-64 max-w-[85vw] bg-[#060d1b] dark:bg-slate-950 h-full overflow-y-auto border-r border-sky-400/25 dark:border-slate-800">
               <div className="p-3 border-b border-sky-400/25 dark:border-slate-800 flex items-center justify-between">
                 <span className="font-bold text-sm">Admin Menu</span>
                 <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1 cursor-pointer">
@@ -897,7 +899,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <button
                   type="button"
                   onClick={onSeedDefaults}
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Seed Default Tasks &amp; Notices
                 </button>
@@ -910,7 +912,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   ['Pending Withdrawals', String(pendingWds.length), 'text-rose-600 dark:text-rose-400'],
                   ['Open Support Tickets', String(openTickets.length), 'text-[#0D9488] dark:text-teal-400'],
                 ].map(([label, val, cls]) => (
-                  <div key={label} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4">
+                  <div key={label} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4">
                     <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
                       {label}
                     </div>
@@ -930,7 +932,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     ['Other Tasks', formatINR(hisab.otherPaid)],
                     ['Pending Liability', formatINR(hisab.pendingTotal)],
                   ].map(([lbl, val]) => (
-                    <div key={lbl} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-3.5">
+                    <div key={lbl} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-3.5">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{lbl}</div>
                       <div className="text-lg font-bold tabular-nums mt-1">{val}</div>
                     </div>
@@ -942,7 +944,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 2. TASK MANAGER: CREATE / EDIT */}
           {tab === 'tasks_create' && (
-            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4">
+            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h1 className="text-lg font-bold">{taskDraft.id ? 'Edit Task' : 'Create New Task'}</h1>
                 {taskDraft.id && (
@@ -977,7 +979,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       onChange={(e) =>
                         setTaskDraft((p) => ({ ...p, code: e.target.value as TaskDefinition['code'] }))
                       }
-                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                     >
                       <option value="smart_gmail">Gmail (smart_gmail)</option>
                       <option value="special_login">Special Login (special_login)</option>
@@ -1092,7 +1094,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 {state.tasks.map((t) => (
                   <div
                     key={t.id}
-                    className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
+                    className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
@@ -1159,7 +1161,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   value={subSearch}
                   onChange={(e) => setSubSearch(e.target.value)}
                   placeholder="Search email, user, ID..."
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-xs w-60"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 text-xs w-60"
                 />
               </div>
 
@@ -1185,7 +1187,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         className={`text-left oe-theme-card rounded border p-3 transition cursor-pointer hover:border-[#2563EB] dark:hover:border-cyan-400 ${
                           isDup
                             ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20'
-                            : 'border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70'
+                            : 'border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
@@ -1231,7 +1233,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   {(['UPI', 'Bank', 'Voucher', 'Recharge'] as const).map((m) => (
                     <label
                       key={m}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 cursor-pointer font-semibold"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 cursor-pointer font-semibold"
                     >
                       <input
                         type="checkbox"
@@ -1244,9 +1246,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-[#001A2E] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px] tracking-wider">
+                  <thead className="bg-[#030a17] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px] tracking-wider">
                     <tr>
                       <th className="p-3">ID / Date</th>
                       <th className="p-3">Member</th>
@@ -1306,22 +1308,33 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
-          {/* 6. REGISTERED USERS — MULTI-ID CHECKBOXES + WARN USER */}
+          {/* 6. REGISTERED USERS — MULTI-ID CHECKBOXES + GMAIL/PHONE + SUSPEND + WARN USER */}
           {tab === 'users' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-lg font-bold">Registered Users ({filteredUsers.length})</h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-lg font-bold">Registered Users ({filteredUsers.length})</h1>
+                  {selectedUserIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMultiInspectOpen(true)}
+                      className="px-3 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Inspect Selected ({selectedUserIds.length})
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <input
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Search name, App ID, email..."
-                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                    placeholder="Search name, Gmail, phone, App ID..."
+                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                   />
                   <select
                     value={suspendReason}
                     onChange={(e) => setSuspendReason(e.target.value)}
-                    className="px-2 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                    className="px-2 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                   >
                     {SUSPEND_REASON_PRESETS.map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -1330,23 +1343,48 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-[#001A2E] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px]">
+                  <thead className="bg-[#030a17] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px]">
                     <tr>
-                      <th className="p-3 w-8">Sel</th>
-                      <th className="p-3">Member / App ID</th>
+                      <th className="p-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredUsers.length > 0 &&
+                            filteredUsers.every((u) => selectedUserIds.includes(u.id))
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedUserIds(filteredUsers.map((u) => u.id));
+                            } else {
+                              setSelectedUserIds([]);
+                            }
+                          }}
+                          title="Select all visible users"
+                        />
+                      </th>
+                      <th className="p-3">Member / Gmail / Phone</th>
                       <th className="p-3">Status</th>
                       <th className="p-3">Balance</th>
                       <th className="p-3">Earned</th>
+                      <th className="p-3">Withdrawn</th>
+                      <th className="p-3">Tasks (A/P/R)</th>
                       <th className="p-3">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="divide-y divide-slate-800/80">
                     {filteredUsers.map((u) => {
                       const st = u.status || 'active';
+                      const userSubs = state.submissions.filter((s) => s.userId === u.id);
+                      const appCount = userSubs.filter((s) => s.status === 'Approved').length;
+                      const penCount = userSubs.filter((s) => s.status === 'Pending').length;
+                      const rejCount = userSubs.filter((s) => s.status === 'Rejected').length;
+                      const wdTotal = state.withdrawals
+                        .filter((w) => w.userId === u.id && w.status === 'Paid')
+                        .reduce((acc, w) => acc + w.amount, 0);
                       return (
-                        <tr key={u.id}>
+                        <tr key={u.id} className="hover:bg-sky-950/20">
                           <td className="p-3">
                             <input
                               type="checkbox"
@@ -1355,30 +1393,63 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             />
                           </td>
                           <td className="p-3">
-                            <div className="font-bold">{u.name}</div>
-                            <div className="text-[10px] text-slate-500 font-mono">{u.appId} • {u.id.slice(0, 10)}</div>
+                            <div className="font-bold text-white">{u.name}</div>
+                            <div className="text-[11px] text-sky-300 truncate max-w-[220px]">
+                              {u.email || 'No Gmail'}
+                            </div>
+                            <div className="text-[10px] text-emerald-300 font-mono">
+                              {u.phone || 'No Phone'} • <span className="text-slate-400">{u.appId}</span>
+                            </div>
                           </td>
                           <td className="p-3">
                             <select
                               value={st}
                               onChange={(e) => onUpdateUserStatus(u.id, e.target.value as UserAccountStatus)}
-                              className="px-2 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-[11px]"
+                              className={`px-2 py-1 rounded border text-[11px] font-semibold bg-[#030a17] ${
+                                st === 'suspended'
+                                  ? 'border-rose-500/60 text-rose-400'
+                                  : st === 'pending_review'
+                                  ? 'border-amber-500/60 text-amber-400'
+                                  : 'border-emerald-500/40 text-emerald-300'
+                              }`}
                             >
                               <option value="active">Active</option>
                               <option value="pending_review">Pending Review</option>
                               <option value="suspended">Suspended</option>
                             </select>
                           </td>
-                          <td className="p-3 font-bold tabular-nums">{formatINR(u.balance)}</td>
-                          <td className="p-3 tabular-nums">{formatINR(u.totalEarned)}</td>
+                          <td className="p-3 font-bold tabular-nums text-white">{formatINR(u.balance)}</td>
+                          <td className="p-3 tabular-nums text-emerald-300">{formatINR(u.totalEarned)}</td>
+                          <td className="p-3 tabular-nums text-amber-300">{formatINR(wdTotal)}</td>
+                          <td className="p-3 font-mono text-[11px] whitespace-nowrap">
+                            <span className="text-emerald-400">{appCount}</span>
+                            <span className="text-slate-500"> / </span>
+                            <span className="text-amber-400">{penCount}</span>
+                            <span className="text-slate-500"> / </span>
+                            <span className="text-rose-400">{rejCount}</span>
+                          </td>
                           <td className="p-3">
                             <div className="flex flex-wrap gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setInspectUid(u.id)}
-                                className="px-2 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
+                                className="px-2 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white font-semibold cursor-pointer"
                               >
                                 Inspect
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next: UserAccountStatus = st === 'suspended' ? 'active' : 'suspended';
+                                  onUpdateUserStatus(u.id, next);
+                                }}
+                                className={`px-2 py-1 rounded font-bold cursor-pointer ${
+                                  st === 'suspended'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-rose-600/90 text-white'
+                                }`}
+                              >
+                                {st === 'suspended' ? 'Activate' : 'Suspend'}
                               </button>
                               <button
                                 type="button"
@@ -1388,7 +1459,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
                               >
-                                <AlertTriangle className="w-3 h-3" /> Warn User
+                                <AlertTriangle className="w-3 h-3" /> Warn
                               </button>
                             </div>
                           </td>
@@ -1407,7 +1478,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="space-y-3">
                 <h1 className="text-lg font-bold">Support Complaints ({state.complaints.length})</h1>
                 {state.complaints.map((c) => (
-                  <div key={c.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2 text-xs">
+                  <div key={c.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold">{c.subject}</span>
                       <span className="font-bold uppercase text-[10px]">{c.status}</span>
@@ -1456,12 +1527,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     setNoticeTitle('');
                     setNoticeMessage('');
                   }}
-                  className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2.5 text-xs"
+                  className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 space-y-2.5 text-xs"
                 >
                   <select
                     value={noticeCategory}
                     onChange={(e) => setNoticeCategory(e.target.value as NoticeCategory)}
-                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                   >
                     <option value="whats_new">What&apos;s New (Blue)</option>
                     <option value="notification">Notifications (Teal)</option>
@@ -1488,7 +1559,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
                 <div className="space-y-2 max-h-96 overflow-y-auto">
                   {state.notices.map((n) => (
-                    <div key={n.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#06192E] dark:bg-slate-900/70 p-3 flex items-start justify-between gap-2 text-xs">
+                    <div key={n.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#060d1b] dark:bg-slate-900/70 p-3 flex items-start justify-between gap-2 text-xs">
                       <div>
                         <div className="font-bold">{n.title || n.category} <span className="font-normal text-slate-500">• {n.date}</span></div>
                         <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
@@ -1509,7 +1580,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <h1 className="text-lg font-bold">Creator Affiliate Videos ({state.affiliateVideos.length})</h1>
               <div className="grid md:grid-cols-2 gap-3">
                 {state.affiliateVideos.map((v) => (
-                  <div key={v.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 text-xs space-y-2">
+                  <div key={v.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 text-xs space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold">{v.userName} • {v.platform}</span>
                       <span className="font-bold uppercase">{v.status}</span>
@@ -1537,7 +1608,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 9. STAFF / WORKERS CREATE */}
           {tab === 'workers_create' && (
-            <div className="max-w-lg oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-lg oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Create Staff / Worker Account</h1>
               <form onSubmit={handleSaveWorkerForm} className="space-y-3">
                 <label className="block space-y-1">
@@ -1564,7 +1635,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <select
                     value={workerDraft.role}
                     onChange={(e) => setWorkerDraft((p) => ({ ...p, role: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                   >
                     <option value="Junior Verifier">Junior Verifier</option>
                     <option value="Senior Verifier">Senior Verifier</option>
@@ -1610,7 +1681,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
               <div className="grid md:grid-cols-2 gap-3 text-xs">
                 {workers.map((w) => (
-                  <div key={w.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2">
+                  <div key={w.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-sm">{w.name}</span>
                       <span className="uppercase text-[10px] font-bold">{w.status}</span>
@@ -1649,7 +1720,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 11. TELEGRAM HUB */}
           {tab === 'telegram' && (
-            <div className="max-w-xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold flex items-center gap-2">
                 <Bot className="w-5 h-5" /> Telegram Hub Settings
               </h1>
@@ -1720,7 +1791,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {/* 12. SPECIAL LOGIN TASK STANDALONE PANEL */}
           {tab === 'special_login' && (
             <div className="space-y-5 text-xs">
-              <div className="oe-theme-card rounded border border-amber-300 dark:border-amber-500/40 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-3">
+              <div className="oe-theme-card rounded border border-amber-300 dark:border-amber-500/40 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-3">
                 <h1 className="text-lg font-bold flex items-center gap-2">
                   <Star className="w-5 h-5 text-amber-500" /> Special Login Task Config (Daily ₹200)
                 </h1>
@@ -1758,7 +1829,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <h2 className="text-sm font-bold">Member Special Login Requests ({specialRequests.length})</h2>
                 <div className="grid md:grid-cols-2 gap-3">
                   {specialRequests.map((req) => (
-                    <div key={req.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2.5">
+                    <div key={req.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="font-bold text-sm">{req.name}</div>
@@ -1826,7 +1897,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 13. SETTINGS */}
           {tab === 'settings' && (
-            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
@@ -1905,7 +1976,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               ) : (
                 <div className="space-y-2">
                   {recycleItems.map((item) => (
-                    <div key={item.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#06192E] dark:bg-slate-900/70 p-3 flex items-center justify-between gap-2">
+                    <div key={item.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#060d1b] dark:bg-slate-900/70 p-3 flex items-center justify-between gap-2">
                       <div>
                         <div className="font-bold">{item.label}</div>
                         <div className="text-[10px] text-slate-500 uppercase">{item.kind} • {item.deletedAt}</div>
@@ -1945,7 +2016,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <button
                     type="button"
                     onClick={handleDownloadReportCsv}
-                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 font-bold cursor-pointer"
                   >
                     Download CSV
                   </button>
@@ -1963,7 +2034,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportKind}
                   onChange={(e) => setReportKind(e.target.value as 'submissions' | 'withdrawals' | 'users')}
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                 >
                   <option value="submissions">Task Submissions Report</option>
                   <option value="withdrawals">Withdrawals Report</option>
@@ -1972,7 +2043,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportStatus}
                   onChange={(e) => setReportStatus(e.target.value as typeof reportStatus)}
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                 >
                   <option value="all">All Statuses</option>
                   <option value="Pending">Pending</option>
@@ -1983,7 +2054,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportMember}
                   onChange={(e) => setReportMember(e.target.value)}
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                 >
                   <option value="all">All Members</option>
                   {state.users.map((u) => (
@@ -1992,7 +2063,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </select>
               </div>
 
-              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 overflow-x-auto">
                 <div className="text-sm font-bold mb-2">
                   OnlineEarning Official {reportKind.toUpperCase()} Report — {new Date().toLocaleDateString('en-IN')}
                 </div>
@@ -2072,9 +2143,17 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           })}
           <button
             type="button"
+            onClick={() => setMultiInspectOpen(true)}
+            className="px-2.5 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white font-bold cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            Compare All ({selectedUserIds.length})
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setSelectedUserIds([]);
               setInspectUid(null);
+              setMultiInspectOpen(false);
             }}
             className="px-2 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer shrink-0"
           >
@@ -2087,7 +2166,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       {activeSub && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-slate-950/60" onClick={() => setActiveSub(null)} />
-          <div className="relative w-full max-w-md bg-[#06192E] dark:bg-slate-950 h-full overflow-y-auto border-l border-sky-400/25 dark:border-sky-400/20 p-5 space-y-4 text-xs shadow-2xl">
+          <div className="relative w-full max-w-md bg-[#060d1b] dark:bg-slate-950 h-full overflow-y-auto border-l border-sky-400/25 dark:border-sky-400/20 p-5 space-y-4 text-xs shadow-2xl">
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-sky-400/25 dark:border-slate-800">
               <div>
                 <div className="font-bold text-sm">{activeSub.taskTitle}</div>
@@ -2104,7 +2183,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
             )}
 
-            <div className="space-y-2 p-3 rounded border border-sky-400/25 dark:border-slate-800 bg-[#001A2E] dark:bg-slate-900/60">
+            <div className="space-y-2 p-3 rounded border border-sky-400/25 dark:border-slate-800 bg-[#030a17] dark:bg-slate-900/60">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Member:</span>
                 <span className="font-bold">{activeSub.userName}</span>
@@ -2204,7 +2283,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <select
                       value={drawerRejectReason}
                       onChange={(e) => setDrawerRejectReason(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
+                      className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900"
                     >
                       {REJECTION_REASONS.map((r) => (
                         <option key={r} value={r}>{r}</option>
@@ -2229,62 +2308,372 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       )}
 
       {/* Full Inspect User Modal */}
-      {inspectedUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto oe-theme-card rounded border border-sky-400/25 dark:border-cyan-400/30 bg-[#06192E] dark:bg-slate-950 p-5 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-start justify-between border-b border-sky-400/25 dark:border-slate-800 pb-3">
-              <div>
-                <h2 className="text-base font-bold">Full Inspect: {inspectedUser.name}</h2>
-                <div className="text-slate-400 font-mono">{inspectedUser.appId} • {inspectedUser.id}</div>
-                <div className="text-slate-200 text-xs mt-1">
-                  Gmail: <span className="font-semibold text-sky-300">{inspectedUser.email || 'N/A'}</span> • Mobile: <span className="font-semibold text-emerald-300">{inspectedUser.phone || 'N/A'}</span>
+      {inspectedUser && (() => {
+        const uSubs = state.submissions.filter((s) => s.userId === inspectedUser.id);
+        const uWds = state.withdrawals.filter((w) => w.userId === inspectedUser.id);
+        const uPaidWd = uWds.filter((w) => w.status === 'Paid').reduce((acc, w) => acc + w.amount, 0);
+        const uPendWd = uWds.filter((w) => w.status === 'Pending').reduce((acc, w) => acc + w.amount, 0);
+        const uAppCount = uSubs.filter((s) => s.status === 'Approved').length;
+        const uPenCount = uSubs.filter((s) => s.status === 'Pending').length;
+        const uRejCount = uSubs.filter((s) => s.status === 'Rejected').length;
+        const uStatus = inspectedUser.status || 'active';
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-4">
+            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto oe-theme-card rounded-lg border border-sky-400/30 bg-[#060d1b] p-5 space-y-4 text-xs shadow-2xl">
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-sky-400/20 pb-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-bold text-white">Full Inspect: {inspectedUser.name}</h2>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      uStatus === 'suspended'
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                        : uStatus === 'pending_review'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    }`}>
+                      {uStatus}
+                    </span>
+                  </div>
+                  <div className="text-slate-400 font-mono text-[11px]">
+                    {inspectedUser.appId} • UID: {inspectedUser.id} {inspectedUser.joinedAt ? `• Joined: ${inspectedUser.joinedAt}` : ''}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                    <span className="text-slate-300">
+                      Gmail:{' '}
+                      <span className="font-semibold text-sky-300">{inspectedUser.email || 'N/A'}</span>
+                      {inspectedUser.email && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(inspectedUser.email, 'User Gmail')}
+                          className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                        >
+                          Copy
+                        </button>
+                      )}
+                    </span>
+                    <span className="text-slate-300">
+                      Mobile:{' '}
+                      <span className="font-semibold text-emerald-300">{inspectedUser.phone || 'N/A'}</span>
+                      {inspectedUser.phone && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(inspectedUser.phone, 'User Mobile')}
+                          className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                        >
+                          Copy
+                        </button>
+                      )}
+                    </span>
+                    <span className="text-slate-300">
+                      Ref: <span className="font-mono text-amber-300">{inspectedUser.referralCode || 'N/A'}</span>
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={uStatus}
+                    onChange={(e) => onUpdateUserStatus(inspectedUser.id, e.target.value as UserAccountStatus)}
+                    className="px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-xs font-semibold text-white"
+                  >
+                    <option value="active">Active</option>
+                    <option value="pending_review">Pending Review</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setInspectUid(null)}
+                    className="p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <button type="button" onClick={() => setInspectUid(null)} className="p-1 cursor-pointer">
+
+              {/* Financial & Task Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Balance</div>
+                  <div className="font-bold text-sm tabular-nums text-white">{formatINR(inspectedUser.balance)}</div>
+                </div>
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Total Earned</div>
+                  <div className="font-bold text-sm tabular-nums text-emerald-400">{formatINR(inspectedUser.totalEarned)}</div>
+                </div>
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Total Withdrawn</div>
+                  <div className="font-bold text-sm tabular-nums text-amber-400">{formatINR(uPaidWd)}</div>
+                </div>
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Pending WD</div>
+                  <div className="font-bold text-sm tabular-nums text-sky-400">{formatINR(uPendWd)}</div>
+                </div>
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Tasks (A/P/R)</div>
+                  <div className="font-bold text-sm font-mono">
+                    <span className="text-emerald-400">{uAppCount}</span>/
+                    <span className="text-amber-400">{uPenCount}</span>/
+                    <span className="text-rose-400">{uRejCount}</span>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
+                  <div className="text-[10px] text-slate-400">Gmails</div>
+                  <div className="font-bold text-sm tabular-nums text-white">{inspectedUser.verifiedGmails}</div>
+                </div>
+              </div>
+
+              {/* Saved Payment Details */}
+              {(inspectedUser.savedPayment.upiId || inspectedUser.savedPayment.bankAccount) && (
+                <div className="p-3 rounded border border-sky-400/20 bg-[#030a17] flex flex-wrap gap-4 text-[11px]">
+                  {inspectedUser.savedPayment.upiId && (
+                    <div><span className="text-slate-400">UPI:</span> <span className="font-mono text-sky-300">{inspectedUser.savedPayment.upiId}</span></div>
+                  )}
+                  {inspectedUser.savedPayment.bankAccount && (
+                    <div>
+                      <span className="text-slate-400">Bank:</span>{' '}
+                      <span className="font-mono text-emerald-300">
+                        {inspectedUser.savedPayment.bankHolder} • {inspectedUser.savedPayment.bankAccount} ({inspectedUser.savedPayment.bankIfsc})
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* User Submitted Tasks — Old Portal Box/Card Style */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-sm text-white">Submitted Tasks ({uSubs.length})</div>
+                  <span className="text-[11px] text-slate-400">Old Portal Card View • Click Review to Approve/Reject</span>
+                </div>
+                {uSubs.length === 0 ? (
+                  <div className="p-4 rounded border border-slate-800 bg-[#030a17] text-slate-400 text-center">
+                    No tasks submitted by this user yet.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                    {uSubs.map((s) => (
+                      <div
+                        key={s.id}
+                        className="p-3 rounded border border-sky-400/20 bg-[#030a17] space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-mono text-slate-400">#{s.id.slice(-6)}</div>
+                            <div className="font-bold text-white truncate">{s.taskTitle || s.taskCode}</div>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                            s.status === 'Approved'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : s.status === 'Rejected'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {s.status}
+                          </span>
+                        </div>
+                        {s.submittedEmail && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-sky-300">
+                            <span className="truncate">{s.submittedEmail}</span>
+                            <button
+                              type="button"
+                              onClick={() => copyText(s.submittedEmail || '', 'Submitted Gmail')}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 cursor-pointer shrink-0"
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        )}
+                        {s.submittedPassword && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 font-mono">
+                            <span className="truncate">Pass: {s.submittedPassword}</span>
+                            <button
+                              type="button"
+                              onClick={() => copyText(s.submittedPassword || '', 'Password')}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 cursor-pointer shrink-0"
+                            >
+                              Copy
+                            </button>
+                          </div>
+                        )}
+                        {s.proofSummary && (
+                          <div className="text-[11px] text-slate-400 truncate">Proof: {s.proofSummary}</div>
+                        )}
+                        {s.adminRemark && (
+                          <div className="text-[10px] text-amber-300/90 truncate">Remark: {s.adminRemark}</div>
+                        )}
+                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
+                          <span className="font-bold tabular-nums text-emerald-300">
+                            {formatINR(s.creditedAmount ?? s.amount)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openSubDrawer(s)}
+                            className="px-2.5 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Review
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Withdrawals History */}
+              <div className="space-y-1.5">
+                <div className="font-bold text-sm text-white">Withdrawals History ({uWds.length})</div>
+                {uWds.length === 0 ? (
+                  <div className="p-3 rounded border border-slate-800 bg-[#030a17] text-slate-400">
+                    No withdrawal requests found for this user.
+                  </div>
+                ) : (
+                  <div className="space-y-1 max-h-40 overflow-y-auto">
+                    {uWds.map((w) => (
+                      <div key={w.id} className="p-2 rounded border border-slate-800 bg-[#030a17] flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-bold text-white">{w.method}</span>
+                          <span className="text-slate-400 ml-2 font-mono">{w.destination || '—'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold tabular-nums text-amber-300">{formatINR(w.amount)}</span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            w.status === 'Paid'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : w.status === 'Rejected'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {w.status}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer Actions */}
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-sky-400/20">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWarnTarget({ uid: inspectedUser.id, name: inspectedUser.name });
+                      setWarnText(suspendReason);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" /> Warn User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateUserStatus(inspectedUser.id, uStatus === 'suspended' ? 'active' : 'suspended')}
+                    className={`px-3 py-1.5 rounded font-bold cursor-pointer ${
+                      uStatus === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                    }`}
+                  >
+                    {uStatus === 'suspended' ? 'Activate User' : 'Suspend User'}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectUid(null)}
+                  className="px-3 py-1.5 rounded border border-slate-700 hover:bg-slate-800 text-white cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Multi-User Side-by-Side Inspect Modal */}
+      {multiInspectOpen && selectedUserIds.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-4">
+          <div className="w-full max-w-6xl max-h-[90vh] overflow-y-auto rounded-lg border border-sky-400/30 bg-[#060d1b] p-5 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-sky-400/20 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Multiple User Inspect ({selectedUserIds.length} Selected)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Side-by-side comparison of Gmail, Phone, Balances, Withdrawals, Submitted Tasks &amp; Suspension Status.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMultiInspectOpen(false)}
+                className="p-1.5 rounded border border-slate-700 hover:bg-slate-800 text-white cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-400">Balance</div>
-                <div className="font-bold tabular-nums">{formatINR(inspectedUser.balance)}</div>
-              </div>
-              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-400">Total Earned</div>
-                <div className="font-bold tabular-nums">{formatINR(inspectedUser.totalEarned)}</div>
-              </div>
-              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-400">Total Withdrawn</div>
-                <div className="font-bold tabular-nums text-amber-400">
-                  {formatINR(
-                    state.withdrawals
-                      .filter((w) => w.userId === inspectedUser.id && w.status === 'Paid')
-                      .reduce((acc, w) => acc + w.amount, 0)
-                  )}
-                </div>
-              </div>
-              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-400">Gmails</div>
-                <div className="font-bold tabular-nums">{inspectedUser.verifiedGmails}</div>
-              </div>
-              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-400">Status</div>
-                <div className="font-bold uppercase">{inspectedUser.status || 'active'}</div>
-              </div>
-            </div>
-            <div>
-              <div className="font-bold mb-1.5">Recent Submissions</div>
-              <div className="space-y-1 max-h-48 overflow-y-auto">
-                {state.submissions
-                  .filter((s) => s.userId === inspectedUser.id)
-                  .slice(0, 15)
-                  .map((s) => (
-                    <div key={s.id} className="p-2 rounded border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                      <span className="truncate">{s.submittedEmail || s.taskTitle}</span>
-                      <span className="font-bold tabular-nums ml-2">{formatINR(s.creditedAmount ?? s.amount)} • {s.status}</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {selectedUserIds.map((id) => {
+                const u = state.users.find((x) => x.id === id);
+                if (!u) return null;
+                const uSubs = state.submissions.filter((s) => s.userId === u.id);
+                const uWds = state.withdrawals.filter((w) => w.userId === u.id && w.status === 'Paid');
+                const wdSum = uWds.reduce((acc, w) => acc + w.amount, 0);
+                const st = u.status || 'active';
+                return (
+                  <div key={u.id} className="p-3.5 rounded border border-sky-400/25 bg-[#030a17] space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-white truncate">{u.name}</div>
+                        <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                        <div className="text-[11px] text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                        st === 'suspended' ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'
+                      }`}>
+                        {st}
+                      </span>
                     </div>
-                  ))}
-              </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="p-1.5 rounded bg-[#060d1b] border border-slate-800">
+                        <div className="text-[9px] text-slate-400">Balance</div>
+                        <div className="font-bold text-white tabular-nums">{formatINR(u.balance)}</div>
+                      </div>
+                      <div className="p-1.5 rounded bg-[#060d1b] border border-slate-800">
+                        <div className="text-[9px] text-slate-400">Earned</div>
+                        <div className="font-bold text-emerald-300 tabular-nums">{formatINR(u.totalEarned)}</div>
+                      </div>
+                      <div className="p-1.5 rounded bg-[#060d1b] border border-slate-800">
+                        <div className="text-[9px] text-slate-400">Withdrawn</div>
+                        <div className="font-bold text-amber-300 tabular-nums">{formatINR(wdSum)}</div>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-slate-400 flex justify-between font-mono">
+                      <span>A: <b className="text-emerald-400">{uSubs.filter((s) => s.status === 'Approved').length}</b></span>
+                      <span>P: <b className="text-amber-400">{uSubs.filter((s) => s.status === 'Pending').length}</b></span>
+                      <span>R: <b className="text-rose-400">{uSubs.filter((s) => s.status === 'Rejected').length}</b></span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMultiInspectOpen(false);
+                          setInspectUid(u.id);
+                        }}
+                        className="flex-1 px-2 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                      >
+                        Full Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                        className={`px-2 py-1 rounded font-bold cursor-pointer ${
+                          st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {st === 'suspended' ? 'Activate' : 'Suspend'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -2293,7 +2682,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       {/* Official Warning Modal */}
       {warnTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-md oe-theme-card rounded border border-amber-400 bg-[#06192E] dark:bg-slate-950 p-5 space-y-3 text-xs shadow-2xl">
+          <div className="w-full max-w-md oe-theme-card rounded border border-amber-400 bg-[#060d1b] dark:bg-slate-950 p-5 space-y-3 text-xs shadow-2xl">
             <h2 className="text-sm font-bold flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-amber-500" /> Issue Official Warning to {warnTarget.name}
             </h2>
