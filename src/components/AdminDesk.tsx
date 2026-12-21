@@ -973,54 +973,175 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {/* 1. OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-5">
+              {/* Old Website Look: Platform Statistics Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-xl font-bold">Executive Overview</h1>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Real-time OnlineEarning operations, category-wise hisab &amp; verification queues.
+                  <h1 className="text-xl sm:text-2xl font-extrabold text-white">
+                    Platform Statistics
+                  </h1>
+                  <p className="text-xs text-slate-300">
+                    Realtime system overview, financial accounting &amp; member activity.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={onSeedDefaults}
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  Seed Default Tasks &amp; Notices
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onSeedDefaults}
+                    className="px-3 py-2 rounded-lg border border-sky-400/30 bg-[#060d1b] text-xs font-semibold hover:bg-sky-950/40 cursor-pointer"
+                  >
+                    Seed Defaults
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('submissions')}
+                    className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-sky-500 text-white text-xs font-bold cursor-pointer shadow-md"
+                  >
+                    Review Task Submissions →
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {[
-                  ['Registered Users', String(state.users.length), 'text-[#2563EB] dark:text-sky-400'],
-                  ['Pending Verifications', String(pendingSubs.length), 'text-amber-600 dark:text-amber-400'],
-                  ['Pending Withdrawals', String(pendingWds.length), 'text-rose-600 dark:text-rose-400'],
-                  ['Open Support Tickets', String(openTickets.length), 'text-[#0D9488] dark:text-teal-400'],
-                ].map(([label, val, cls]) => (
-                  <div key={label} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4">
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                      {label}
+              {/* 5-Card Category-wise Payment & Task Hisab (Old Website Look) */}
+              <section className="rounded-xl border border-sky-400/25 bg-[#060d1b] p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Category-Wise Payment &amp; Task Hisab
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
+                    Live Synchronized
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  {[
+                    {
+                      lbl: 'TOTAL PAID OUT',
+                      val: formatINR(hisab.totalPaidOut),
+                      sub: `${state.withdrawals.filter((w) => w.status === 'Paid').length} payouts settled`,
+                      dot: 'bg-emerald-400',
+                      border: 'border-t-emerald-400',
+                    },
+                    {
+                      lbl: 'GMAIL PAID',
+                      val: formatINR(hisab.gmailPaid),
+                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'smart_gmail').length} tasks`,
+                      dot: 'bg-sky-400',
+                      border: 'border-t-sky-400',
+                    },
+                    {
+                      lbl: 'WHATSAPP PAID',
+                      val: formatINR(hisab.waPaid),
+                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'whatsapp_share').length} tasks`,
+                      dot: 'bg-teal-400',
+                      border: 'border-t-teal-400',
+                    },
+                    {
+                      lbl: 'OTHER / VIDEO PAID',
+                      val: formatINR(hisab.otherPaid),
+                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode !== 'smart_gmail' && s.taskCode !== 'whatsapp_share').length} tasks`,
+                      dot: 'bg-purple-400',
+                      border: 'border-t-purple-400',
+                    },
+                    {
+                      lbl: 'PENDING QUEUE',
+                      val: formatINR(hisab.pendingTotal),
+                      sub: `${pendingSubs.length} tasks to review`,
+                      dot: 'bg-amber-400',
+                      border: 'border-t-amber-400',
+                    },
+                  ].map((card) => (
+                    <div
+                      key={card.lbl}
+                      className={`rounded-lg border border-sky-400/20 border-t-2 ${card.border} bg-[#030a17] p-3.5 space-y-1.5`}
+                    >
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                        <span className={`w-2 h-2 rounded-full ${card.dot}`} />
+                        <span>{card.lbl}</span>
+                      </div>
+                      <div className="text-xl font-extrabold text-white tabular-nums">{card.val}</div>
+                      <div className="text-[11px] text-slate-300">{card.sub}</div>
                     </div>
-                    <div className={`text-2xl font-bold tabular-nums mt-1 ${cls}`}>{val}</div>
+                  ))}
+                </div>
+              </section>
+
+              {/* 4 Centered KPI Stat Cards (Old Website Look) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {[
+                  { label: 'Registered Users', val: String(state.users.length), cls: 'text-sky-400' },
+                  { label: 'Pending Submissions', val: String(pendingSubs.length), cls: 'text-amber-400' },
+                  { label: 'Pending Withdrawals', val: String(pendingWds.length), cls: 'text-rose-400' },
+                  { label: 'Total Paid Out', val: formatINR(hisab.totalPaidOut), cls: 'text-emerald-400' },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="rounded-xl border border-sky-400/25 border-t-2 border-t-amber-400/80 bg-[#060d1b] p-5 text-center space-y-1"
+                  >
+                    <div className={`text-3xl font-extrabold tabular-nums ${kpi.cls}`}>{kpi.val}</div>
+                    <div className="text-xs font-semibold text-slate-300">{kpi.label}</div>
                   </div>
                 ))}
               </div>
 
-              {/* 5-Card Category-wise Financial Hisab */}
-              <section>
-                <h2 className="text-sm font-bold mb-2.5">Category-Wise Financial Hisab</h2>
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                  {[
-                    ['Total Paid Out', formatINR(hisab.totalPaidOut)],
-                    ['Gmail Verified', formatINR(hisab.gmailPaid)],
-                    ['WhatsApp Share', formatINR(hisab.waPaid)],
-                    ['Other Tasks', formatINR(hisab.otherPaid)],
-                    ['Pending Liability', formatINR(hisab.pendingTotal)],
-                  ].map(([lbl, val]) => (
-                    <div key={lbl} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-3.5">
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{lbl}</div>
-                      <div className="text-lg font-bold tabular-nums mt-1">{val}</div>
-                    </div>
-                  ))}
+              {/* Quick Navigation Control Panel (Old Website Look) */}
+              <section className="rounded-xl border border-sky-400/25 bg-[#060d1b] p-4 sm:p-5 space-y-3">
+                <h2 className="text-sm font-bold text-white">Quick Navigation</h2>
+                <div className="flex flex-wrap gap-2.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => navigate('tasks_create')}
+                    className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-sky-500 text-white cursor-pointer"
+                  >
+                    + Create / Edit Tasks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('telegram')}
+                    className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white cursor-pointer"
+                  >
+                    Telegram Bot &amp; Community
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('flags')}
+                    className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                  >
+                    Flags &amp; Alerts ({flagSummary.totalFlags})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('warnings')}
+                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                  >
+                    Warnings ({flagSummary.warnedUsers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('submissions')}
+                    className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] hover:bg-sky-950/50 text-white cursor-pointer"
+                  >
+                    Review Task Submissions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('withdrawals')}
+                    className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] hover:bg-sky-950/50 text-white cursor-pointer"
+                  >
+                    Process UPI Withdrawals
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('complaints')}
+                    className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] hover:bg-sky-950/50 text-white cursor-pointer"
+                  >
+                    Review User Complaints ({openTickets.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('users')}
+                    className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] hover:bg-sky-950/50 text-white cursor-pointer"
+                  >
+                    Inspect All Users ({state.users.length})
+                  </button>
                 </div>
               </section>
             </div>
