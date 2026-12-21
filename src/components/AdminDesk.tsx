@@ -2214,24 +2214,26 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              {/* Duplicate Device ID / MAC Section */}
+              {/* Duplicate Device ID / MAC Section (Tree View) */}
               <div className="rounded border border-rose-500/30 bg-[#060d1b] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-rose-300">
-                    Same Device ID / MAC Address ({flagSummary.dupDevices.length})
+                    Same Device ID / MAC Address — Tree View ({flagSummary.dupDevices.length})
                   </h2>
                   <span className="text-[10px] text-slate-400">2+ accounts flagged • 3+ CRITICAL</span>
                 </div>
                 {flagSummary.dupDevices.length === 0 ? (
                   <p className="text-slate-400">No duplicate Device ID / MAC addresses detected yet.</p>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     {flagSummary.dupDevices.map(([deviceId, users]) => (
                       <div key={deviceId} className="p-3 rounded border border-rose-500/30 bg-[#030a17] space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="font-mono font-bold text-rose-300">
-                            {deviceId}{' '}
-                            <span className={`ml-2 px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        {/* Root Node */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                          <div className="font-mono font-bold text-rose-300 flex items-center gap-2 flex-wrap">
+                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
+                            <span>{deviceId}</span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                               users.length > 2 ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950'
                             }`}>
                               {users.length} Accounts {users.length > 2 ? '• CRITICAL' : '• WARNING'}
@@ -2248,23 +2250,32 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             Inspect All ({users.length})
                           </button>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {/* Tree Branches */}
+                        <div className="ml-2 pl-4 border-l-2 border-rose-500/40 space-y-2">
                           {users.map((u) => {
                             const st = u.status || 'active';
                             return (
-                              <div key={u.id} className="p-2.5 rounded border border-slate-800 bg-[#060d1b] space-y-1">
-                                <div className="font-bold text-white truncate">{u.name}</div>
-                                <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
-                                <div className="text-[10px] text-emerald-300 font-mono">{u.phone || 'No Phone'} • IP: {u.ipAddress || '—'}</div>
-                                <div className="flex items-center justify-between pt-1">
-                                  <span className="font-bold text-white">{formatINR(u.balance)}</span>
-                                  <div className="flex gap-1">
+                              <div key={u.id} className="relative">
+                                <span className="absolute -left-4 top-4 w-4 h-0.5 bg-rose-500/40" />
+                                <div className="p-2.5 rounded border border-slate-800 bg-[#060d1b] flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-white truncate">{u.name}</div>
+                                    <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                                    <div className="text-[10px] text-emerald-300 font-mono">
+                                      {u.phone || 'No Phone'} • IP: {u.ipAddress || '—'} • Loc: {u.location || '—'}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-bold text-white tabular-nums">{formatINR(u.balance)}</span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                      st === 'suspended' ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'
+                                    }`}>{st}</span>
                                     <button
                                       type="button"
                                       onClick={() => setInspectUid(u.id)}
                                       className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
                                     >
-                                      Inspect
+                                      Full Inspect
                                     </button>
                                     <button
                                       type="button"
@@ -2287,20 +2298,24 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 )}
               </div>
 
-              {/* Same IP Address Section */}
+              {/* Same IP Address Section (Tree View) */}
               <div className="rounded border border-amber-500/30 bg-[#060d1b] p-4 space-y-3">
                 <h2 className="text-sm font-bold text-amber-300">
-                  Same IP Address ({flagSummary.dupIps.length})
+                  Same IP Address — Tree View ({flagSummary.dupIps.length})
                 </h2>
                 {flagSummary.dupIps.length === 0 ? (
                   <p className="text-slate-400">No duplicate IP addresses detected yet.</p>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-4">
                     {flagSummary.dupIps.map(([ip, users]) => (
                       <div key={ip} className="p-3 rounded border border-amber-500/30 bg-[#030a17] space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="font-mono font-bold text-amber-300">
-                            IP: {ip} <span className="ml-2 text-[10px] text-slate-300">({users.length} accounts)</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                          <div className="font-mono font-bold text-amber-300 flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+                            <span>IP: {ip}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
+                              {users.length} Accounts
+                            </span>
                           </div>
                           <button
                             type="button"
@@ -2313,17 +2328,43 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             Inspect All ({users.length})
                           </button>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          {users.map((u) => (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => setInspectUid(u.id)}
-                              className="px-2.5 py-1 rounded border border-slate-700 bg-[#060d1b] hover:border-sky-400 text-slate-200 cursor-pointer"
-                            >
-                              {u.name} <span className="text-sky-300">({u.email || 'No Gmail'})</span>
-                            </button>
-                          ))}
+                        <div className="ml-2 pl-4 border-l-2 border-amber-500/40 space-y-2">
+                          {users.map((u) => {
+                            const st = u.status || 'active';
+                            return (
+                              <div key={u.id} className="relative">
+                                <span className="absolute -left-4 top-4 w-4 h-0.5 bg-amber-500/40" />
+                                <div className="p-2.5 rounded border border-slate-800 bg-[#060d1b] flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-white truncate">{u.name}</div>
+                                    <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                                    <div className="text-[10px] text-amber-300 font-mono">
+                                      {u.phone || 'No Phone'} • Dev: {u.deviceId || '—'}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-bold text-white tabular-nums">{formatINR(u.balance)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectUid(u.id)}
+                                      className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Full Inspect
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                        st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                                      }`}
+                                    >
+                                      {st === 'suspended' ? 'Activate' : 'Suspend'}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     ))}
@@ -2331,34 +2372,77 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 )}
               </div>
 
-              {/* Duplicate Submitted Gmails */}
+              {/* Duplicate Submitted Gmails (Tree View) */}
               <div className="rounded border border-sky-500/30 bg-[#060d1b] p-4 space-y-3">
                 <h2 className="text-sm font-bold text-sky-300">
-                  Duplicate Submitted Gmails Across Accounts ({flagSummary.dupEmails.length})
+                  Duplicate Submitted Gmails — Tree View ({flagSummary.dupEmails.length})
                 </h2>
                 {flagSummary.dupEmails.length === 0 ? (
                   <p className="text-slate-400">No duplicate submitted Gmails found.</p>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-4">
                     {flagSummary.dupEmails.map(({ email, users, userIds }) => (
-                      <div key={email} className="p-3 rounded border border-sky-500/25 bg-[#030a17] flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-mono font-bold text-sky-300">{email}</div>
-                          <div className="text-[11px] text-slate-400">
-                            Submitted by {userIds.length} accounts:{' '}
-                            {users.map((u) => u.name).join(', ') || userIds.join(', ')}
+                      <div key={email} className="p-3 rounded border border-sky-500/30 bg-[#030a17] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                          <div className="font-mono font-bold text-sky-300 flex items-center gap-2 flex-wrap">
+                            <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
+                            <span>{email}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">
+                              {userIds.length} Accounts Linked
+                            </span>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUserIds(userIds);
+                              setMultiInspectOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                          >
+                            Inspect Linked ({userIds.length})
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedUserIds(userIds);
-                            setMultiInspectOpen(true);
-                          }}
-                          className="px-2.5 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
-                        >
-                          Inspect Linked ({userIds.length})
-                        </button>
+                        <div className="ml-2 pl-4 border-l-2 border-sky-500/40 space-y-2">
+                          {userIds.map((uid) => {
+                            const u = users.find((x) => x.id === uid);
+                            const st = u?.status || 'active';
+                            return (
+                              <div key={uid} className="relative">
+                                <span className="absolute -left-4 top-4 w-4 h-0.5 bg-sky-500/40" />
+                                <div className="p-2.5 rounded border border-slate-800 bg-[#060d1b] flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-white truncate">{u ? u.name : 'Unknown Member'}</div>
+                                    <div className="text-[11px] text-sky-300 truncate">{u?.email || 'No Gmail'}</div>
+                                    <div className="text-[10px] text-emerald-300 font-mono">
+                                      {u?.phone || 'No Phone'} • Dev: {u?.deviceId || '—'} • IP: {u?.ipAddress || '—'}
+                                    </div>
+                                  </div>
+                                  {u && (
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-bold text-white tabular-nums">{formatINR(u.balance)}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setInspectUid(u.id)}
+                                        className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
+                                      >
+                                        Full Inspect
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                          st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                                        }`}
+                                      >
+                                        {st === 'suspended' ? 'Activate' : 'Suspend'}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     ))}
                   </div>
