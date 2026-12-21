@@ -243,22 +243,27 @@ export function mapUserDoc(
   privData: Record<string, unknown> = {},
   forceAdmin = false
 ): UserAccount {
-  const statusRaw = String(data.status || 'active');
+  const statusRaw = String(data.status || 'active').toLowerCase();
   const status: UserAccountStatus =
     statusRaw === 'suspended' || statusRaw === 'pending_review' ? statusRaw : 'active';
+  const rawCreated = data.joinedAt || data.createdAt || '';
+  const joinedStr =
+    typeof rawCreated === 'number'
+      ? new Date(rawCreated).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      : String(rawCreated || '');
   return {
     id: uid,
     appId: String(data.appId || 'OE-000000'),
     name: String(data.name || 'Member'),
-    email: String(privData.email || data.email || ''),
-    phone: String(privData.phone || data.phone || ''),
+    email: String(privData.email || data.email || data.userEmail || ''),
+    phone: String(privData.phone || privData.mobile || data.phone || data.mobile || ''),
     mobileVerified: Boolean(data.mobileVerified),
     status,
     password: '',
     role: forceAdmin ? 'admin' : 'user',
-    balance: Number(data.balance || 0),
-    pendingHold: 0,
-    totalEarned: Number(data.totalEarned || 0),
+    balance: Number(data.balance ?? data.walletBalance ?? data.earnings ?? 0),
+    pendingHold: Number(data.pendingHold ?? 0),
+    totalEarned: Number(data.totalEarned ?? data.earnings ?? 0),
     referralCode: String(data.referralCode || 'OEUSER'),
     referredBy: data.referredBy ? String(data.referredBy) : undefined,
     verifiedGmails: Number(data.verifiedGmails || 0),
@@ -271,17 +276,17 @@ export function mapUserDoc(
     adminWarningDismissed: Boolean(data.adminWarningDismissed ?? true),
     isTelegramVerified: Boolean(data.isTelegramVerified),
     savedPayment: {
-      upiId: String(privData.upiId || ''),
-      bankHolder: String(privData.bankHolder || data.name || ''),
-      bankAccount: String(privData.bankAccount || ''),
-      bankIfsc: String(privData.bankIfsc || ''),
+      upiId: String(privData.upiId || data.upiId || ''),
+      bankHolder: String(privData.bankHolder || data.bankHolder || data.name || ''),
+      bankAccount: String(privData.bankAccount || data.bankAccount || ''),
+      bankIfsc: String(privData.bankIfsc || data.bankIfsc || ''),
       voucherType:
-        privData.voucherType === 'Google Play Redeem Code'
+        (privData.voucherType || data.voucherType) === 'Google Play Redeem Code'
           ? 'Google Play Redeem Code'
           : 'Amazon Voucher',
-      voucherEmail: String(privData.voucherEmail || privData.email || ''),
+      voucherEmail: String(privData.voucherEmail || privData.email || data.email || ''),
     },
-    joinedAt: String(data.joinedAt || ''),
+    joinedAt: joinedStr,
   };
 }
 
@@ -626,15 +631,28 @@ export function subscribeWithdrawals(
     (snap) => {
       const items = snap.docs.map((d) => {
         const x = d.data();
+        const rawStatus = String(x.status || 'Pending').toLowerCase();
+        const normStatus = (
+          rawStatus === 'paid' || rawStatus === 'approved' || rawStatus === 'completed'
+            ? 'Paid'
+            : rawStatus === 'rejected' || rawStatus === 'failed'
+            ? 'Rejected'
+            : 'Pending'
+        ) as WithdrawalRecord['status'];
+        const rawReq = x.requestedAt || x.createdAt || '';
+        const reqStr =
+          typeof rawReq === 'number'
+            ? new Date(rawReq).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            : String(rawReq || '');
         return {
           id: d.id,
           userId: String(x.userId || ''),
           userName: String(x.userName || ''),
-          method: x.method as WithdrawalMethod,
-          destination: String(x.destination || ''),
+          method: (x.method || 'UPI') as WithdrawalMethod,
+          destination: String(x.destination || x.upiId || x.details || x.accountNumber || ''),
           amount: Number(x.amount || 0),
-          status: x.status as WithdrawalRecord['status'],
-          requestedAt: String(x.requestedAt || ''),
+          status: normStatus,
+          requestedAt: reqStr,
           note: x.note ? String(x.note) : undefined,
         };
       });
