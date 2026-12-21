@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+html, body {
+  background-color: #001A2E !important;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+
 @layer base {
   :root {
     --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
