@@ -1201,6 +1201,35 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 />
               </div>
 
+              <div className="flex flex-wrap gap-2 text-xs">
+                {(
+                  [
+                    { key: 'all', label: 'All', count: state.submissions.length },
+                    { key: 'Pending', label: 'Pending', count: state.submissions.filter((s) => s.status === 'Pending').length },
+                    { key: 'Approved', label: 'Approved', count: state.submissions.filter((s) => s.status === 'Approved').length },
+                    { key: 'Rejected', label: 'Rejected', count: state.submissions.filter((s) => s.status === 'Rejected').length },
+                  ] as const
+                ).map((item) => (
+                  <label
+                    key={item.key}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                      subStatusFilter === item.key
+                        ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
+                        : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={subStatusFilter === item.key}
+                      onChange={() => setSubStatusFilter(item.key)}
+                      className="accent-[#0284C7] cursor-pointer"
+                    />
+                    <span>{item.label}</span>
+                    <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
+                  </label>
+                ))}
+              </div>
+
               {filteredSubs.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-sky-400/25 dark:border-slate-700 rounded">
                   No submissions match the current filter.
@@ -1280,6 +1309,35 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     </label>
                   ))}
                 </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                {(
+                  [
+                    { key: 'all', label: 'All Withdrawals', count: state.withdrawals.length },
+                    { key: 'Pending', label: 'Pending', count: state.withdrawals.filter((w) => w.status === 'Pending').length },
+                    { key: 'Paid', label: 'Successful', count: state.withdrawals.filter((w) => w.status === 'Paid').length },
+                    { key: 'Rejected', label: 'Unsuccessful', count: state.withdrawals.filter((w) => w.status === 'Rejected').length },
+                  ] as const
+                ).map((item) => (
+                  <label
+                    key={item.key}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                      wdFilter === item.key
+                        ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
+                        : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={wdFilter === item.key}
+                      onChange={() => setWdFilter(item.key)}
+                      className="accent-[#0284C7] cursor-pointer"
+                    />
+                    <span>{item.label}</span>
+                    <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
+                  </label>
+                ))}
               </div>
 
               <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 overflow-x-auto">
