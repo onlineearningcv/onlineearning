@@ -2,9 +2,36 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 html, body {
-  background-color: #001A2E !important;
-  color: #f1f5f9;
+  background-color: #030a17 !important;
+  color: #f8fafc;
   color-scheme: dark;
+}
+
+/* Global Dark-Mode Legibility & Text Contrast Fix */
+.text-slate-500, .text-slate-600, .text-slate-700, .text-slate-800, .text-slate-900 {
+  color: #cbd5e1 !important;
+}
+.text-gray-500, .text-gray-600, .text-gray-700, .text-gray-800, .text-gray-900 {
+  color: #cbd5e1 !important;
+}
+input, select, textarea {
+  color: #f8fafc !important;
+}
+input::placeholder, textarea::placeholder {
+  color: #94a3b8 !important;
+}
+/* Ensure tiny labels remain crisp and easy to read */
+.text-\[9px\] {
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+.text-\[10px\] {
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+}
+.text-\[11px\] {
+  font-size: 12.5px !important;
+  line-height: 1.45 !important;
 }
 
 @layer base {
@@ -21,7 +48,7 @@ html, body {
 
   /* 9 Curated Themes from onlineearning.cv */
   html[data-theme="default"] {
-    --gp-bg: radial-gradient(circle at 20% 0%, rgba(2, 132, 199, 0.2), transparent 48%), linear-gradient(180deg, #001a2e 0%, #020c18 100%);
+    --gp-bg: radial-gradient(circle at 20% 0%, rgba(2, 132, 199, 0.2), transparent 48%), linear-gradient(180deg, #030a17 0%, #020c18 100%);
     --gp-surface: rgba(0, 43, 73, 0.85);
     --gp-border: rgba(56, 189, 248, 0.22);
     --gp-accent: #0284c7;
