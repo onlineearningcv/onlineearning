@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, KeyRound, Mail, Moon, Phone, Sun } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, Phone, ShieldCheck } from 'lucide-react';
 import { RecaptchaVerifier, signInWithPhoneNumber, type ConfirmationResult } from 'firebase/auth';
 import { auth } from '../firebase';
 import type { AuthMode } from '../types';
@@ -68,6 +68,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       return '';
     }
   });
+  const [showPass, setShowPass] = useState(false);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpConfirm, setOtpConfirm] = useState<ConfirmationResult | null>(null);
@@ -170,9 +171,9 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   return (
     <div
       id="view-auth"
-      className="min-h-screen flex flex-col bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100"
+      className="min-h-screen flex flex-col bg-[#030a17] dark:bg-[#060d1b] text-white dark:text-slate-100"
     >
-      <header className="h-16 px-4 border-b border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-[#061121]">
+      <header className="h-16 px-4 border-b border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-[#061121]">
         <div className="max-w-[1240px] mx-auto h-full flex items-center justify-between gap-4">
           <button
             type="button"
@@ -189,23 +190,43 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 flex items-center justify-center p-4 py-10">
-        <div className="oe-theme-card w-full max-w-md bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 sm:p-8 space-y-5">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 py-8 relative overflow-hidden">
+        {/* Subtle ambient radial glow matching Old Website Look */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(14,165,233,0.12),transparent_40%),radial-gradient(circle_at_85%_85%,rgba(168,85,247,0.14),transparent_40%)]"
+        />
+
+        {/* Old Website Look Top Brand Banner */}
+        <div className="relative z-10 text-center space-y-2 mb-5">
+          <div className="inline-flex items-center gap-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
+            <span className="text-white">Online</span>
+            <span className="text-amber-400">Earning</span>
+          </div>
+          <p className="text-xs text-slate-300">
+            Professional Work From Home &amp; Micro-Task Platform
+          </p>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold">
+            <ShieldCheck className="w-3.5 h-3.5" /> Secure Member Access
+          </div>
+        </div>
+
+        <div className="relative z-10 oe-theme-card w-full max-w-md bg-[#060d1b] border border-sky-400/30 rounded-xl p-6 sm:p-7 space-y-5 shadow-[0_20px_50px_-15px_rgba(2,132,199,0.3)]">
           {/* Login / Register Mode Switch */}
-          <div className="grid grid-cols-2 p-1 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/20 dark:border-sky-400/20">
+          <div className="grid grid-cols-2 p-1 rounded-lg bg-[#030a17] border border-sky-400/20">
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setError(null);
               }}
-              className={`py-2 text-xs font-semibold rounded transition-colors cursor-pointer ${
+              className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
                 mode === 'login'
-                  ? 'bg-[#0284C7] text-white shadow-sm'
-                  : 'text-slate-300'
+                  ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
-              Login
+              Log In
             </button>
             <button
               type="button"
@@ -213,13 +234,13 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                 setMode('signup');
                 setError(null);
               }}
-              className={`py-2 text-xs font-semibold rounded transition-colors cursor-pointer ${
+              className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
                 mode === 'signup'
-                  ? 'bg-[#0284C7] text-white shadow-sm'
-                  : 'text-slate-300'
+                  ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
-              Register Free
+              Sign Up
             </button>
           </div>
 
@@ -254,7 +275,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   className={`h-9 rounded border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     method === item.id
                       ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                      : 'bg-[#001A2E] border-sky-400/25 text-slate-200'
+                      : 'bg-[#030a17] border-sky-400/25 text-slate-200'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -289,7 +310,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
                 }
                 placeholder="e.g. SUNNY482"
-                className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
+                className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
               />
             </label>
           )}
@@ -299,7 +320,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               type="button"
               disabled={busy}
               onClick={handleGoogleClick}
-              className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-[#06192E] dark:hover:bg-[#001A2E] text-white dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-[#060d1b] dark:hover:bg-[#030a17] text-white dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
@@ -328,7 +349,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Your full name"
-                    className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
+                    className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                   />
                 </label>
               )}
@@ -340,19 +361,29 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
+                  className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                 />
               </label>
               <label className="block space-y-1">
                 <span className="text-xs font-semibold">Password</span>
-                <input
-                  required
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    required
+                    type={showPass ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    className="w-full h-10 pl-3 pr-10 rounded bg-[#030a17] border border-sky-400/25 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </label>
               <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
                 <input
@@ -382,13 +413,13 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full h-11 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                className="w-full h-11 rounded-lg bg-gradient-to-r from-[#F43F5E] via-[#EC4899] to-[#8B5CF6] hover:opacity-95 text-white text-sm font-bold cursor-pointer disabled:opacity-60 shadow-lg"
               >
                 {busy
                   ? 'Please wait...'
                   : mode === 'signup'
-                  ? 'Create Account with Email'
-                  : 'Sign In with Email'}
+                  ? 'Create Account →'
+                  : 'Log In →'}
               </button>
             </form>
           )}
@@ -407,7 +438,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                       value={phone}
                       onChange={(e) => setPhone(stripIndianPrefix(e.target.value))}
                       placeholder="9876543210"
-                      className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums"
+                      className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums"
                     />
                   </label>
                   <button
@@ -429,7 +460,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                       value={otp}
                       onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums tracking-widest"
+                      className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums tracking-widest"
                     />
                   </label>
                   <button
