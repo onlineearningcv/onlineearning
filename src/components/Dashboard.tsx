@@ -230,7 +230,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? 'bg-[#09090B] text-white dark:bg-sky-600'
-                  : 'text-slate-200 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800/70'
+                  : 'text-slate-200 dark:text-slate-300 hover:bg-[#030a17] dark:hover:bg-slate-800/70'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -245,7 +245,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           <button
             type="button"
             onClick={props.onSwitchToAdmin}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#2563EB] dark:text-sky-300 hover:bg-blue-50 dark:hover:bg-sky-900/40 transition-colors cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#2563EB] dark:text-sky-300 hover:bg-blue-950/40 dark:hover:bg-sky-900/40 transition-colors cursor-pointer"
           >
             <Shield className="w-4 h-4" />
             Admin Command Center
@@ -254,7 +254,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
         <button
           type="button"
           onClick={props.onLogout}
-          className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#DC2626] dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition-colors cursor-pointer"
+          className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded text-xs font-semibold text-[#DC2626] dark:text-rose-400 hover:bg-rose-950/40 dark:hover:bg-rose-900/30 transition-colors cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
           Sign Out
@@ -266,10 +266,10 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   return (
     <div
       id="view-dashboard"
-      className="min-h-screen flex bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100"
+      className="min-h-screen flex bg-[#030a17] dark:bg-[#060d1b] text-white dark:text-slate-100"
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 bg-[#06192E] dark:bg-[#0c1322] border-r border-sky-400/25 dark:border-sky-400/20 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-64 shrink-0 bg-[#060d1b] dark:bg-[#0c1322] border-r border-sky-400/25 dark:border-sky-400/20 sticky top-0 h-screen">
         {SidebarContent}
       </aside>
 
@@ -277,7 +277,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       {drawerOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div className="fixed inset-0 bg-slate-950/60" onClick={() => setDrawerOpen(false)} />
-          <aside className="relative z-10 w-64 max-w-[80vw] bg-[#06192E] dark:bg-[#0c1322] h-full shadow-xl">
+          <aside className="relative z-10 w-64 max-w-[80vw] bg-[#060d1b] dark:bg-[#0c1322] h-full shadow-xl">
             {SidebarContent}
           </aside>
         </div>
@@ -285,7 +285,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-[#06192E]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-[#060d1b]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -304,7 +304,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             <button
               type="button"
               onClick={() => setTab('wallet')}
-              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded bg-[#001A2E] dark:bg-slate-900 border border-sky-400/25 dark:border-sky-400/25 text-xs font-mono-nums font-bold text-[#0D9488] dark:text-teal-400 cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded bg-[#030a17] dark:bg-slate-900 border border-sky-400/25 dark:border-sky-400/25 text-xs font-mono-nums font-bold text-[#0D9488] dark:text-teal-400 cursor-pointer whitespace-nowrap"
             >
               {formatINR(ledger.available)}
             </button>
@@ -332,7 +332,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           {user.adminWarning && !user.adminWarningDismissed && (
             <div
               role="alert"
-              className="rounded border border-rose-400 bg-rose-50 dark:bg-rose-950/40 p-4 flex flex-wrap items-center justify-between gap-4"
+              className="rounded border border-rose-400 bg-rose-950/40 dark:bg-rose-950/40 p-4 flex flex-wrap items-center justify-between gap-4"
             >
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-[#DC2626] dark:text-rose-400 shrink-0 mt-0.5" />
@@ -358,7 +358,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           {tab === 'home' && (
             <>
               {/* Wallet Balance Card (5 Ledger Figures) */}
-              <div className="rounded bg-gradient-to-br from-[#09090B] via-[#0f172a] to-[#06192E] border border-slate-800 dark:border-sky-400/30 p-6 sm:p-7 text-white space-y-5">
+              <div className="rounded bg-gradient-to-br from-[#09090B] via-[#0f172a] to-[#060d1b] border border-slate-800 dark:border-sky-400/30 p-6 sm:p-7 text-white space-y-5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
                     <p className="text-xs text-teal-300 font-semibold">
@@ -386,7 +386,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     <button
                       type="button"
                       onClick={() => setTab('tasks')}
-                      className="h-10 px-4 rounded border border-sky-300/40 bg-[#06192E]/5 hover:bg-[#06192E]/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      className="h-10 px-4 rounded border border-sky-300/40 bg-[#060d1b]/5 hover:bg-[#060d1b]/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
                     >
                       Browse Tasks
                     </button>
@@ -454,7 +454,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       key={t.id}
                       type="button"
                       onClick={() => openTask(t.code)}
-                      className="oe-theme-card text-left bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
+                      className="oe-theme-card text-left bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
                     >
                       <div>
                         <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
@@ -516,7 +516,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           )}
 
           {tab === 'verify_mobile' && (
-            <div className="oe-theme-card max-w-lg bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4">
+            <div className="oe-theme-card max-w-lg bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-lg font-bold text-white dark:text-white flex items-center gap-2">
                   <Smartphone className="w-5 h-5 text-[#0D9488]" />
@@ -539,7 +539,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   value={otpPhone}
                   onChange={(e) => setOtpPhone(stripIndianPrefix(e.target.value))}
                   placeholder="9876543210"
-                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm font-mono-nums"
                 />
               </label>
 
@@ -568,7 +568,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums tracking-widest"
+                      className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm font-mono-nums tracking-widest"
                     />
                   </label>
                   <button
@@ -610,7 +610,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   onToast('Account settings saved.');
                 }
               }}
-              className="oe-theme-card max-w-xl bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4"
+              className="oe-theme-card max-w-xl bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4"
             >
               <h2 className="font-display text-lg font-bold text-white dark:text-white">
                 Account Settings
@@ -622,7 +622,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   type="text"
                   value={setName}
                   onChange={(e) => setSetName(e.target.value)}
-                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
                 />
               </label>
               <label className="block space-y-1">
@@ -632,7 +632,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   type="tel"
                   value={setPhone}
                   onChange={(e) => setSetPhone(stripIndianPrefix(e.target.value))}
-                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm font-mono-nums"
+                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm font-mono-nums"
                 />
               </label>
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
@@ -651,7 +651,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     type="password"
                     value={newPwd}
                     onChange={(e) => setNewPwd(e.target.value)}
-                    className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#001A2E] dark:bg-[#060d1b] text-sm"
+                    className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
                   />
                 </label>
               )}
@@ -676,7 +676,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     className={`px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer ${
                       historyFilter === st
                         ? 'bg-[#09090B] text-white dark:bg-sky-600'
-                        : 'bg-[#06192E] dark:bg-slate-900 text-slate-300 dark:text-slate-300 border border-sky-400/25 dark:border-sky-400/25'
+                        : 'bg-[#060d1b] dark:bg-slate-900 text-slate-300 dark:text-slate-300 border border-sky-400/25 dark:border-sky-400/25'
                     }`}
                   >
                     {st === 'all' ? 'All Submissions' : st}
@@ -684,7 +684,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 ))}
               </div>
 
-              <div className="oe-theme-card bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
+              <div className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-slate-700">
                   <h2 className="font-display text-sm font-bold text-white dark:text-white">
                     Task Submissions
@@ -692,7 +692,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
-                    <thead className="bg-[#001A2E] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
+                    <thead className="bg-[#030a17] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
                       <tr>
                         <th className="px-4 py-3">ID</th>
                         <th className="px-4 py-3">Task</th>
@@ -732,7 +732,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
+              <div className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-slate-700">
                   <h2 className="font-display text-sm font-bold text-white dark:text-white">
                     Withdrawal History
@@ -740,7 +740,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
-                    <thead className="bg-[#001A2E] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
+                    <thead className="bg-[#030a17] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-slate-700">
                       <tr>
                         <th className="px-4 py-3">ID</th>
                         <th className="px-4 py-3">Method</th>
