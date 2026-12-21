@@ -167,7 +167,23 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onToast,
   } = props;
 
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('tab');
+      const allowed: AdminTab[] = [
+        'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
+        'users', 'complaints', 'affiliate', 'workers_create', 'workers_roster',
+        'telegram', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings',
+      ];
+      if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
+    } catch {
+      // ignore
+    }
+    return 'overview';
+  });
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastMsg, setBroadcastMsg] = useState('');
   const [oldLookActive, setOldLookActive] = useState<boolean>(() => {
     try {
       return localStorage.getItem('oe_old_look') !== '0';
@@ -947,6 +963,15 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           <button
             type="button"
+            onClick={() => setBroadcastOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-purple-400/40 bg-purple-600/20 text-purple-200 text-xs font-bold hover:bg-purple-600/35 cursor-pointer"
+            title="Broadcast instant announcement to all users"
+          >
+            Broadcast
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigate('reports')}
             className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             title="Admin Reports & PDF Export"
@@ -1167,6 +1192,28 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] hover:bg-sky-950/50 text-white cursor-pointer"
                   >
                     Inspect All Users ({state.users.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !state.settings.maintenanceMode;
+                      onUpdateSettings({ maintenanceMode: next });
+                      onToast(next ? 'Hosting Maintenance: ON (Users paused)' : 'Hosting Status: ON (Live)');
+                    }}
+                    className={`px-4 py-2 rounded-lg font-bold cursor-pointer ${
+                      state.settings.maintenanceMode
+                        ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    }`}
+                  >
+                    Hosting: {state.settings.maintenanceMode ? 'OFF (Maintenance)' : 'ON (Live)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBroadcastOpen(true)}
+                    className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white cursor-pointer"
+                  >
+                    Broadcast Notice
                   </button>
                 </div>
               </section>
@@ -3572,6 +3619,64 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         initialEmail={emailTesterSeed}
         submissions={state.submissions}
       />
+
+      {/* Broadcast Announcement Modal (Old Portal Parity) */}
+      {broadcastOpen && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="w-full max-w-md rounded-lg border border-purple-400/40 bg-[#060d1b] p-5 space-y-3 text-sm shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-white">Broadcast Announcement</h2>
+              <button type="button" onClick={() => setBroadcastOpen(false)} className="text-slate-300 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300">
+              Publish an instant live notice to all OnlineEarning users (What&apos;s New / Notice Board).
+            </p>
+            <input
+              value={broadcastTitle}
+              onChange={(e) => setBroadcastTitle(e.target.value)}
+              placeholder="Title (e.g. Important Update)"
+              className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-xs"
+            />
+            <textarea
+              rows={3}
+              value={broadcastMsg}
+              onChange={(e) => setBroadcastMsg(e.target.value)}
+              placeholder="Write broadcast message for all users..."
+              className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBroadcastOpen(false)}
+                className="px-3 py-1.5 rounded border border-slate-700 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!broadcastMsg.trim()) return;
+                  onAddNotice({
+                    category: 'whats_new',
+                    title: broadcastTitle.trim() || 'Admin Broadcast',
+                    message: broadcastMsg.trim(),
+                    isNew: true,
+                  });
+                  setBroadcastTitle('');
+                  setBroadcastMsg('');
+                  setBroadcastOpen(false);
+                  onToast('Broadcast published live!');
+                }}
+                className="px-4 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Send Broadcast
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Smooth Transition Loading Overlay for Old Website Look */}
       {lookLoading && (
