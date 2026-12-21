@@ -313,14 +313,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         users: state.users.filter((u) => set.has(u.id)),
       }))
       .sort((a, b) => b.userIds.length - a.userIds.length);
-    const unusualUsers = state.users.filter(
-      (u) =>
-        Boolean(u.adminWarning) ||
-        u.status === 'pending_review' ||
-        u.status === 'suspended'
+    const warnedUsers = state.users.filter((u) => Boolean(u.adminWarning));
+    const suspendedUsers = state.users.filter(
+      (u) => u.status === 'pending_review' || u.status === 'suspended'
     );
-    const totalFlags = dupDevices.length + dupIps.length + dupEmails.length + unusualUsers.length;
-    return { dupDevices, dupIps, dupEmails, unusualUsers, totalFlags };
+    const totalFlags = dupDevices.length + dupIps.length + dupEmails.length + suspendedUsers.length;
+    return { dupDevices, dupIps, dupEmails, warnedUsers, suspendedUsers, totalFlags };
   }, [state.users, dupEmailUserSets]);
 
   const filteredSubs = useMemo(() => {
@@ -835,6 +833,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         {flagSummary.totalFlags > 0 && (
           <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold">
             {flagSummary.totalFlags}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('warnings')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'warnings'
+            ? 'bg-[#0284C7] text-white'
+            : 'hover:bg-[#030a17] dark:hover:bg-slate-800'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" /> Warnings
+        </span>
+        {flagSummary.warnedUsers.length > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {flagSummary.warnedUsers.length}
           </span>
         )}
       </button>
@@ -2209,8 +2226,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <div className="text-2xl font-extrabold text-sky-400 tabular-nums mt-1">{flagSummary.dupEmails.length}</div>
                 </div>
                 <div className="p-3.5 rounded border border-purple-500/30 bg-[#060d1b]">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Unusual / Warned / Suspended</div>
-                  <div className="text-2xl font-extrabold text-purple-300 tabular-nums mt-1">{flagSummary.unusualUsers.length}</div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Suspended / Pending Review</div>
+                  <div className="text-2xl font-extrabold text-purple-300 tabular-nums mt-1">{flagSummary.suspendedUsers.length}</div>
                 </div>
               </div>
 
@@ -2449,52 +2466,52 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 )}
               </div>
 
-              {/* Unusual Activity / Warned / Pending Review / Suspended Users */}
+              {/* Suspended / Pending Review Users (Warned Users moved to dedicated Warnings tab) */}
               <div className="rounded border border-purple-500/30 bg-[#060d1b] p-4 space-y-3">
-                <h2 className="text-sm font-bold text-purple-300">
-                  Unusual Activity / Warned / Suspended Users ({flagSummary.unusualUsers.length})
-                </h2>
-                {flagSummary.unusualUsers.length === 0 ? (
-                  <p className="text-slate-400">No users flagged for unusual activity.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-purple-300">
+                    Suspended &amp; Pending Review Users ({flagSummary.suspendedUsers.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate('warnings')}
+                    className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer"
+                  >
+                    Open Warnings Tab ({flagSummary.warnedUsers.length})
+                  </button>
+                </div>
+                {flagSummary.suspendedUsers.length === 0 ? (
+                  <p className="text-slate-300 text-sm">No suspended or pending review accounts right now.</p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {flagSummary.unusualUsers.map((u) => {
+                    {flagSummary.suspendedUsers.map((u) => {
                       const st = u.status || 'active';
                       return (
-                        <div key={u.id} className="p-3 rounded border border-purple-500/25 bg-[#030a17] space-y-1.5">
+                        <div key={u.id} className="p-3.5 rounded border border-purple-500/25 bg-[#030a17] space-y-2 text-sm">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="font-bold text-white truncate">{u.name}</div>
-                              <div className="text-[11px] text-sky-300 truncate">{u.email || 'No Gmail'}</div>
-                              <div className="text-[10px] text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
+                              <div className="text-xs text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                              <div className="text-xs text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
                             </div>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
-                              st === 'suspended'
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : st === 'pending_review'
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-purple-500/20 text-purple-300'
+                            <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase shrink-0 ${
+                              st === 'suspended' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'
                             }`}>
                               {st}
                             </span>
                           </div>
-                          {u.adminWarning && (
-                            <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
-                              {u.adminWarning}
-                            </div>
-                          )}
-                          <div className="flex flex-wrap gap-1.5 pt-1">
+                          <div className="flex flex-wrap gap-2 pt-1">
                             <button
                               type="button"
                               onClick={() => setInspectUid(u.id)}
-                              className="px-2 py-1 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
+                              className="px-3 py-1 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
                             >
                               Full Inspect
                             </button>
                             <button
                               type="button"
                               onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
-                              className={`px-2 py-1 rounded font-bold cursor-pointer ${
+                              className={`px-3 py-1 rounded text-xs font-bold cursor-pointer ${
                                 st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
                               }`}
                             >
@@ -2507,6 +2524,80 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* 14C. DEDICATED WARNINGS TAB */}
+          {tab === 'warnings' && (
+            <div className="space-y-4 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold flex items-center gap-2 text-white">
+                    <AlertTriangle className="w-5 h-5 text-amber-400" /> Issued Warnings ({flagSummary.warnedUsers.length})
+                  </h1>
+                  <p className="text-slate-300 text-xs mt-0.5">
+                    All users who have received an official warning from Admin.
+                  </p>
+                </div>
+              </div>
+              {flagSummary.warnedUsers.length === 0 ? (
+                <div className="p-8 rounded border border-amber-500/25 bg-[#060d1b] text-center text-slate-300">
+                  No users have active warnings right now.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {flagSummary.warnedUsers.map((u) => {
+                    const st = u.status || 'active';
+                    return (
+                      <div key={u.id} className="p-4 rounded border border-amber-500/35 bg-[#060d1b] space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-base text-white truncate">{u.name}</div>
+                            <div className="text-xs text-sky-300 truncate">{u.email || 'No Gmail'}</div>
+                            <div className="text-xs text-emerald-300 font-mono">{u.phone || 'No Phone'}</div>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase shrink-0 ${
+                            st === 'suspended' ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'
+                          }`}>
+                            {st}
+                          </span>
+                        </div>
+                        <div className="text-xs text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded p-2.5 leading-relaxed">
+                          {u.adminWarning}
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setInspectUid(u.id)}
+                            className="px-3 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Full Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWarnTarget({ uid: u.id, name: u.name });
+                              setWarnText(u.adminWarning || suspendReason);
+                            }}
+                            className="px-3 py-1.5 rounded bg-amber-500 text-slate-950 text-xs font-bold cursor-pointer"
+                          >
+                            Edit Warning
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateUserStatus(u.id, st === 'suspended' ? 'active' : 'suspended')}
+                            className={`px-3 py-1.5 rounded text-xs font-bold cursor-pointer ${
+                              st === 'suspended' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                            }`}
+                          >
+                            {st === 'suspended' ? 'Activate' : 'Suspend'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -2825,7 +2916,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         const uStatus = inspectedUser.status || 'active';
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-4">
-            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto oe-theme-card rounded-lg border border-sky-400/30 bg-[#060d1b] p-5 space-y-4 text-xs shadow-2xl">
+            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto oe-theme-card rounded-lg border border-sky-400/30 bg-[#060d1b] p-5 sm:p-6 space-y-5 text-sm shadow-2xl">
               {/* Header */}
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-sky-400/20 pb-3">
                 <div className="space-y-1">
