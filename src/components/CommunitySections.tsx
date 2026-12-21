@@ -36,34 +36,34 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-5">
+      <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-xl">
             <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
               Invite &amp; Earn Program
             </p>
-            <h2 className="font-display text-2xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+            <h2 className="font-display text-2xl font-bold text-white dark:text-white mt-0.5">
               Refer Friends, Earn Unlimited ₹
             </h2>
-            <p className="text-sm text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+            <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
               Share your unique referral link or code. The ₹{settings.referralBonus.toFixed(2)} bonus credits to your wallet once your referred friend completes at least 2 verified tasks.
             </p>
           </div>
-          <div className="p-4 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#E2E8F0] dark:border-sky-400/20 text-right shrink-0">
-            <p className="text-xs text-[#64748B] dark:text-slate-400">Bonus Per Referral</p>
+          <div className="p-4 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/20 dark:border-sky-400/20 text-right shrink-0">
+            <p className="text-xs text-slate-400 dark:text-slate-400">Bonus Per Referral</p>
             <p className="font-mono-nums text-2xl font-bold text-[#059669] dark:text-emerald-400">
               {formatINR(settings.referralBonus)}
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#E2E8F0] dark:border-sky-400/20">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-sky-400/20 dark:border-sky-400/20">
           <div className="space-y-1.5">
-            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+            <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
               Your Referral Code
             </span>
             <div className="flex gap-2">
-              <div className="flex-1 h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 flex items-center font-mono-nums text-sm font-bold text-[#0F172A] dark:text-white">
+              <div className="flex-1 h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 flex items-center font-mono-nums text-sm font-bold text-white dark:text-white">
                 {user.referralCode}
               </div>
               <button
@@ -76,11 +76,11 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
             </div>
           </div>
           <div className="space-y-1.5">
-            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+            <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
               Your Referral Link
             </span>
             <div className="flex gap-2">
-              <div className="flex-1 h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 flex items-center font-mono-nums text-xs text-[#334155] dark:text-slate-200 truncate">
+              <div className="flex-1 h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 flex items-center font-mono-nums text-xs text-slate-200 dark:text-slate-200 truncate">
                 {refLink}
               </div>
               <button
@@ -95,15 +95,15 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
         </div>
       </div>
 
-      <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-sky-400/20">
-          <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+      <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20">
+          <h3 className="font-display text-sm font-bold text-white dark:text-white">
             Your Referred Friends
           </h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-sky-400/20">
+            <thead className="bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-sky-400/20">
               <tr>
                 <th className="px-4 py-3">Friend</th>
                 <th className="px-4 py-3">Joined</th>
@@ -115,8 +115,8 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
               {referrals.map((r) => (
                 <tr key={r.id}>
-                  <td className="px-4 py-3 font-semibold text-[#0F172A] dark:text-white">{r.name}</td>
-                  <td className="px-4 py-3 font-mono-nums text-xs text-[#64748B] dark:text-slate-400">{r.joinedAt}</td>
+                  <td className="px-4 py-3 font-semibold text-white dark:text-white">{r.name}</td>
+                  <td className="px-4 py-3 font-mono-nums text-xs text-slate-400 dark:text-slate-400">{r.joinedAt}</td>
                   <td className="px-4 py-3 text-right font-mono-nums">{r.tasksCompleted} / 2</td>
                   <td className="px-4 py-3 text-right font-mono-nums font-semibold">₹{r.bonusAmount.toFixed(2)}</td>
                   <td className="px-4 py-3">
@@ -173,17 +173,17 @@ export const AffiliateSection: React.FC<AffiliateSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-5">
+      <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-xl">
             <p className="text-xs font-semibold text-[#2563EB] dark:text-sky-400 inline-flex items-center gap-1.5">
               {unlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
               {unlocked ? 'Creator Affiliate Program Active' : 'Creator Affiliate Program (Locked)'}
             </p>
-            <h2 className="font-display text-2xl font-bold text-[#0F172A] dark:text-white mt-0.5">
+            <h2 className="font-display text-2xl font-bold text-white dark:text-white mt-0.5">
               Earn ₹10 Per 1,000 Verified Views
             </h2>
-            <p className="text-sm text-[#475569] dark:text-slate-300 mt-1">
+            <p className="text-sm text-slate-300 dark:text-slate-300 mt-1">
               Publish YouTube Shorts or Instagram Reels about OnlineEarning and receive daily payout tracking.
             </p>
           </div>
@@ -191,7 +191,7 @@ export const AffiliateSection: React.FC<AffiliateSectionProps> = ({
             <button
               type="button"
               onClick={() => setPreviewUnlocked((v) => !v)}
-              className="px-3.5 py-2 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#0F172A] dark:text-white hover:bg-slate-100 dark:hover:bg-[#092646] cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white hover:bg-[#030a17] dark:hover:bg-[#092646] cursor-pointer whitespace-nowrap"
             >
               {previewUnlocked ? 'View Locked State' : 'Preview Submission Form'}
             </button>
@@ -199,74 +199,74 @@ export const AffiliateSection: React.FC<AffiliateSectionProps> = ({
         </div>
 
         {/* Eligibility bars */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#E2E8F0] dark:border-sky-400/20">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-sky-400/20 dark:border-sky-400/20">
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-semibold">
-              <span className="text-[#0F172A] dark:text-white">Verified Gmails</span>
+              <span className="text-white dark:text-white">Verified Gmails</span>
               <span className="font-mono-nums text-[#0D9488] dark:text-teal-400">
                 {user.verifiedGmails} / 6
               </span>
             </div>
-            <div className="h-2.5 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+            <div className="h-2.5 rounded-full bg-slate-800 dark:bg-[#030a17] overflow-hidden">
               <div className="h-full bg-[#0D9488]" style={{ width: `${gmailPct}%` }} />
             </div>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">
               Minimum 6 verified Gmail tasks required.
             </p>
           </div>
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-semibold">
-              <span className="text-[#0F172A] dark:text-white">Active Referrals</span>
+              <span className="text-white dark:text-white">Active Referrals</span>
               <span className="font-mono-nums text-[#2563EB] dark:text-sky-400">
                 {user.activeReferrals} / 2
               </span>
             </div>
-            <div className="h-2.5 rounded-full bg-slate-200 dark:bg-[#001A2E] overflow-hidden">
+            <div className="h-2.5 rounded-full bg-slate-800 dark:bg-[#030a17] overflow-hidden">
               <div className="h-full bg-[#2563EB]" style={{ width: `${refPct}%` }} />
             </div>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">
               Minimum 2 active referrals required.
             </p>
           </div>
         </div>
 
         {unlocked && (
-          <form onSubmit={handleSubmit} className="pt-5 border-t border-[#E2E8F0] dark:border-sky-400/20 space-y-4">
-            <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+          <form onSubmit={handleSubmit} className="pt-5 border-t border-sky-400/20 dark:border-sky-400/20 space-y-4">
+            <h3 className="font-display text-sm font-bold text-white dark:text-white">
               Submit Your Video for Review &amp; Daily Payout
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">Platform</span>
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">Platform</span>
                 <select
                   value={platform}
                   onChange={(e) => setPlatform(e.target.value as typeof platform)}
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
                 >
                   <option>YouTube Shorts</option>
                   <option>Instagram Reels</option>
                 </select>
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">Video URL</span>
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">Video URL</span>
                 <input
                   required
                   type="url"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://youtube.com/shorts/..."
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
                 />
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">Current Views</span>
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">Current Views</span>
                 <input
                   required
                   type="number"
                   min={100}
                   value={views}
                   onChange={(e) => setViews(e.target.value)}
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
                 />
               </label>
             </div>
@@ -280,15 +280,15 @@ export const AffiliateSection: React.FC<AffiliateSectionProps> = ({
         )}
       </div>
 
-      <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-sky-400/20">
-          <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+      <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20">
+          <h3 className="font-display text-sm font-bold text-white dark:text-white">
             My Submitted Videos &amp; Payout History
           </h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-sky-400/20">
+            <thead className="bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-sky-400/20">
               <tr>
                 <th className="px-4 py-3">Platform</th>
                 <th className="px-4 py-3">URL</th>
@@ -300,14 +300,14 @@ export const AffiliateSection: React.FC<AffiliateSectionProps> = ({
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
               {myVideos.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-[#64748B] dark:text-slate-400">
+                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-400 dark:text-slate-400">
                     No affiliate videos submitted yet.
                   </td>
                 </tr>
               ) : (
                 myVideos.map((v) => (
                   <tr key={v.id}>
-                    <td className="px-4 py-3 font-medium text-[#0F172A] dark:text-white whitespace-nowrap">{v.platform}</td>
+                    <td className="px-4 py-3 font-medium text-white dark:text-white whitespace-nowrap">{v.platform}</td>
                     <td className="px-4 py-3 text-xs font-mono-nums text-[#2563EB] dark:text-sky-400 max-w-[260px] truncate">{v.url}</td>
                     <td className="px-4 py-3 text-right font-mono-nums">{v.views.toLocaleString('en-IN')}</td>
                     <td className="px-4 py-3 text-right font-mono-nums font-bold">₹{v.payout.toFixed(2)}</td>
@@ -452,9 +452,9 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
   return (
     <div className="space-y-6">
       {/* Quick Telegram & APK strip */}
-      <div className="oe-theme-card flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#CBD5E1] dark:border-sky-400/25 bg-white dark:bg-[#06192E] p-4">
-        <div className="text-xs text-[#334155] dark:text-slate-200">
-          <strong className="text-[#0F172A] dark:text-white">Official Community &amp; App:</strong>{' '}
+      <div className="oe-theme-card flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-400/25 dark:border-sky-400/25 bg-[#060d1b] dark:bg-[#060d1b] p-4">
+        <div className="text-xs text-slate-200 dark:text-slate-200">
+          <strong className="text-white dark:text-white">Official Community &amp; App:</strong>{' '}
           {PORTAL_CONFIG.appVersion}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -470,7 +470,7 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
             href={PORTAL_CONFIG.tgSupport}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 px-3 py-1.5 text-xs font-semibold text-[#0F172A] dark:text-white"
+            className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 px-3 py-1.5 text-xs font-semibold text-white dark:text-white"
           >
             <ExternalLink className="h-3.5 w-3.5" /> Support Group
           </a>
@@ -487,17 +487,17 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Help Desk Assistant */}
-        <div className="oe-theme-card lg:col-span-5 bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5 flex flex-col h-[440px]">
-          <div className="flex items-start justify-between gap-2 border-b border-[#E2E8F0] dark:border-sky-400/20 pb-3 mb-3">
+        <div className="oe-theme-card lg:col-span-5 bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5 flex flex-col h-[440px]">
+          <div className="flex items-start justify-between gap-2 border-b border-sky-400/20 dark:border-sky-400/20 pb-3 mb-3">
             <div>
-              <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
+              <h2 className="font-display text-base font-bold text-white dark:text-white">
                 Support AI (Website-Only)
               </h2>
-              <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+              <p className="text-[11px] text-slate-400 dark:text-slate-400">
                 Live wallet snapshot &amp; instant portal help.
               </p>
             </div>
-            <div className="inline-flex rounded border border-[#CBD5E1] dark:border-sky-400/25 p-0.5 text-[10px] font-semibold">
+            <div className="inline-flex rounded border border-sky-400/25 dark:border-sky-400/25 p-0.5 text-[10px] font-semibold">
               {([
                 { id: 'hinglish', label: 'Hinglish' },
                 { id: 'hi', label: 'हिंदी में' },
@@ -508,7 +508,7 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
                   type="button"
                   onClick={() => setLang(l.id)}
                   className={`px-2 py-0.5 rounded cursor-pointer ${
-                    lang === l.id ? 'bg-[#0F172A] text-white dark:bg-sky-600' : 'text-[#475569] dark:text-slate-300'
+                    lang === l.id ? 'bg-[#0F172A] text-white dark:bg-sky-600' : 'text-slate-300 dark:text-slate-300'
                   }`}
                 >
                   {l.label}
@@ -523,20 +523,20 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
                 className={`p-3 rounded-md text-xs leading-relaxed ${
                   m.role === 'user'
                     ? 'bg-[#0F172A] dark:bg-sky-600 text-white ml-8'
-                    : 'bg-[#F8FAFC] dark:bg-[#001A2E] text-[#1E293B] dark:text-slate-200 border border-[#E2E8F0] dark:border-sky-400/20 mr-6'
+                    : 'bg-[#030a17] dark:bg-[#030a17] text-slate-100 dark:text-slate-200 border border-sky-400/20 dark:border-sky-400/20 mr-6'
                 }`}
               >
                 {m.text}
               </div>
             ))}
           </div>
-          <form onSubmit={handleChatSend} className="pt-3 mt-2 border-t border-[#E2E8F0] dark:border-sky-400/20 flex gap-2">
+          <form onSubmit={handleChatSend} className="pt-3 mt-2 border-t border-sky-400/20 dark:border-sky-400/20 flex gap-2">
             <input
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               placeholder={lang === 'hi' ? 'वॉलेट या टास्क के बारे में पूछें...' : 'Ask about wallet, tasks, payouts...'}
-              className="flex-1 h-9 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-xs text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+              className="flex-1 h-9 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-xs text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
             />
             <button
               type="submit"
@@ -551,24 +551,24 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
         {/* Complaint Form */}
         <form
           onSubmit={handleTicket}
-          className="lg:col-span-7 bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-4"
+          className="lg:col-span-7 bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-4"
         >
           <div>
-            <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
+            <h2 className="font-display text-base font-bold text-white dark:text-white">
               Raise a Complaint or Support Query
             </h2>
-            <p className="text-xs text-[#475569] dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-300 dark:text-slate-400 mt-0.5">
               Issues with hold balance, pending payouts, or rejected tasks? Submit a ticket below.
             </p>
           </div>
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+            <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
               Complaint Category
             </span>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+              className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
             >
               {COMPLAINT_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -578,25 +578,25 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
             </select>
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">Subject</span>
+            <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">Subject</span>
             <input
               required
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="e.g. Pending payout WD-8820"
-              className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+              className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
             />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">Details</span>
+            <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">Details</span>
             <textarea
               required
               rows={4}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Include task ID or withdrawal ID for faster resolution..."
-              className="w-full px-3 py-2.5 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+              className="w-full px-3 py-2.5 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
             />
           </label>
           <button
@@ -609,23 +609,23 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
       </div>
 
       {/* Submitted Complaints */}
-      <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-sky-400/20">
-          <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+      <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20">
+          <h3 className="font-display text-sm font-bold text-white dark:text-white">
             My Submitted Complaints
           </h3>
         </div>
         <div className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
           {myTickets.length === 0 ? (
-            <p className="p-6 text-sm text-center text-[#64748B] dark:text-slate-400">
+            <p className="p-6 text-sm text-center text-slate-400 dark:text-slate-400">
               No complaints submitted yet.
             </p>
           ) : (
             myTickets.map((t) => (
               <div key={t.id} className="p-5 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 text-[#64748B] dark:text-slate-400">
-                    <span className="font-mono-nums font-bold text-[#0F172A] dark:text-white">{t.id}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-slate-400 dark:text-slate-400">
+                    <span className="font-mono-nums font-bold text-white dark:text-white">{t.id}</span>
                     <span aria-hidden="true">·</span>
                     <span>{t.category}</span>
                     <span aria-hidden="true">·</span>
@@ -635,12 +635,12 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
                     {t.status}
                   </span>
                 </div>
-                <p className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                <p className="font-display text-sm font-bold text-white dark:text-white">
                   {t.subject}
                 </p>
-                <p className="text-xs text-[#475569] dark:text-slate-300">{t.message}</p>
+                <p className="text-xs text-slate-300 dark:text-slate-300">{t.message}</p>
                 {t.reply && (
-                  <p className="mt-2 p-2.5 rounded bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#E2E8F0] dark:border-sky-400/20 text-xs text-[#0F172A] dark:text-sky-200">
+                  <p className="mt-2 p-2.5 rounded bg-[#030a17] dark:bg-[#030a17] border border-sky-400/20 dark:border-sky-400/20 text-xs text-white dark:text-sky-200">
                     <strong>Desk Reply:</strong> {t.reply}
                   </p>
                 )}
