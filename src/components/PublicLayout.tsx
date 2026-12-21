@@ -77,10 +77,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
             className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D9488] rounded"
           >
             <span className="gpe-brand-logo-slot inline-flex items-center justify-center shrink-0">
-              <BrandMark className="w-8 h-8 shrink-0" rotate />
-            </span>
-            <span className="font-display font-extrabold text-lg tracking-tight text-[#0F172A] dark:text-white">
-              Online<span className="text-[#0D9488] dark:text-teal-400">Earning</span>
+              <BrandMark className="h-11 sm:h-12 w-auto shrink-0" />
             </span>
           </button>
 
