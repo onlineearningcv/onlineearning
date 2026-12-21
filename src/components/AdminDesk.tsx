@@ -2235,27 +2235,40 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             <div className="flex items-start justify-between border-b border-sky-400/25 dark:border-slate-800 pb-3">
               <div>
                 <h2 className="text-base font-bold">Full Inspect: {inspectedUser.name}</h2>
-                <div className="text-slate-500 font-mono">{inspectedUser.appId} • {inspectedUser.id}</div>
+                <div className="text-slate-400 font-mono">{inspectedUser.appId} • {inspectedUser.id}</div>
+                <div className="text-slate-200 text-xs mt-1">
+                  Gmail: <span className="font-semibold text-sky-300">{inspectedUser.email || 'N/A'}</span> • Mobile: <span className="font-semibold text-emerald-300">{inspectedUser.phone || 'N/A'}</span>
+                </div>
               </div>
               <button type="button" onClick={() => setInspectUid(null)} className="p-1 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-500">Balance</div>
+                <div className="text-[10px] text-slate-400">Balance</div>
                 <div className="font-bold tabular-nums">{formatINR(inspectedUser.balance)}</div>
               </div>
               <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-500">Total Earned</div>
+                <div className="text-[10px] text-slate-400">Total Earned</div>
                 <div className="font-bold tabular-nums">{formatINR(inspectedUser.totalEarned)}</div>
               </div>
               <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-500">Gmails</div>
+                <div className="text-[10px] text-slate-400">Total Withdrawn</div>
+                <div className="font-bold tabular-nums text-amber-400">
+                  {formatINR(
+                    state.withdrawals
+                      .filter((w) => w.userId === inspectedUser.id && w.status === 'Paid')
+                      .reduce((acc, w) => acc + w.amount, 0)
+                  )}
+                </div>
+              </div>
+              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
+                <div className="text-[10px] text-slate-400">Gmails</div>
                 <div className="font-bold tabular-nums">{inspectedUser.verifiedGmails}</div>
               </div>
               <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
-                <div className="text-[10px] text-slate-500">Status</div>
+                <div className="text-[10px] text-slate-400">Status</div>
                 <div className="font-bold uppercase">{inspectedUser.status || 'active'}</div>
               </div>
             </div>
