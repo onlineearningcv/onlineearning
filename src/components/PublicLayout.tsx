@@ -44,28 +44,6 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#1E293B] dark:bg-[#001A2E] dark:text-slate-100 transition-colors">
-      {/* Top Utility Strip matching onlineearning.cv */}
-      <div className="bg-[#0F172A] text-slate-200 text-xs py-1.5 px-4 border-b border-slate-800">
-        <div className="max-w-[1240px] mx-auto flex items-center justify-between gap-4">
-          <span className="font-medium truncate">
-            Official Digital Micro-Task &amp; Earning Portal
-          </span>
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-slate-200 whitespace-nowrap font-mono-nums">
-              <span className="font-bold text-amber-300">NEW {settings.appVersion}</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-slate-400">{settings.versionDate}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => handleNav('contact')}
-              className="text-teal-300 hover:text-teal-200 underline underline-offset-2 whitespace-nowrap cursor-pointer"
-            >
-              Support
-            </button>
-          </div>
-        </div>
-      </div>
 
       {/* Clean 3-Zone Sticky Navigation Bar */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#061121]/95 backdrop-blur border-b border-[#CBD5E1] dark:border-sky-400/20">
