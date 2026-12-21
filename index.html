@@ -21,7 +21,7 @@
           var look = localStorage.getItem('gp_site_look');
           if (look !== 'ai' && look !== 'govt') look = 'ai';
           document.documentElement.dataset.siteLook = look;
-          var theme = localStorage.getItem('gp_theme') || 'light-clean';
+          var theme = localStorage.getItem('gp_theme') || 'dark-midnight';
           document.documentElement.setAttribute('data-theme', theme);
           var isDark = theme !== 'light-clean';
           if (look === 'ai') isDark = true;
