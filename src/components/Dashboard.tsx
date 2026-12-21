@@ -324,14 +324,6 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             >
               <Palette className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle theme"
-              className="h-9 px-2.5 rounded border border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-200 cursor-pointer"
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
           </div>
         </header>
 
