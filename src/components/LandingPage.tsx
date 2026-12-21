@@ -11,7 +11,7 @@ interface LandingPageProps {
   onOpenDashboard: () => void;
 }
 
-const HERO_IMG = '/src/assets/images/hero_earning_desk_1797776169270.jpg';
+const HERO_IMG = '/hero_earning_desk.jpg';
 const CREATOR_IMG = '/src/assets/images/creator_affiliate_studio_1797776168136.jpg';
 
 const CATEGORIES = [
