@@ -179,17 +179,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const handleToggleOldLook = () => {
     setLookLoading(true);
     window.setTimeout(() => {
-      setOldLookActive((prev) => {
-        const next = !prev;
-        try {
-          localStorage.setItem('oe_old_look', next ? '1' : '0');
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-      setTab('overview');
-      setLookLoading(false);
+      window.location.href = '/old-portal/index.html';
     }, 650);
   };
   const [openTree, setOpenTree] = useState<AccordionKey>('submissions');
@@ -935,14 +925,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={handleToggleOldLook}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shadow-sm ${
-              oldLookActive
-                ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/50 text-white'
-                : 'bg-[#030a17] border-sky-400/35 text-sky-300 hover:bg-sky-950/60'
-            }`}
-            title="Switch between Old Website Look (Platform Statistics) and Current Admin"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shadow-sm bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/50 text-white hover:opacity-95"
+            title="Open the real Old Website Portal connected to onlineearning-cv Firebase"
           >
-            {oldLookActive ? 'Old Website Look: ON' : 'Old Website Look'}
+            Old Website Look →
           </button>
         </div>
 
