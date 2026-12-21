@@ -572,21 +572,35 @@ export function subscribeSubmissions(
     (snap) => {
       const items = snap.docs.map((d) => {
         const x = d.data();
+        const rawStatus = String(x.status || 'Pending').toLowerCase();
+        const normStatus = (
+          rawStatus === 'approved' ? 'Approved' :
+          rawStatus === 'rejected' ? 'Rejected' :
+          'Pending'
+        ) as TaskSubmission['status'];
+        const titleLower = String(x.taskTitle || '').toLowerCase();
+        const inferredCode = (
+          x.taskCode ? x.taskCode :
+          titleLower.includes('gmail') ? 'smart_gmail' :
+          titleLower.includes('whatsapp') ? 'whatsapp_share' :
+          titleLower.includes('special') || titleLower.includes('login') ? 'special_login' :
+          'affiliate_creator'
+        ) as TaskDefinition['code'];
         return {
           id: d.id,
           userId: String(x.userId || ''),
           userName: String(x.userName || ''),
           userEmail: x.userEmail ? String(x.userEmail) : undefined,
-          taskCode: x.taskCode as TaskDefinition['code'],
+          taskCode: inferredCode,
           taskTitle: String(x.taskTitle || ''),
-          proofSummary: String(x.proofSummary || ''),
+          proofSummary: String(x.proofSummary || x.proof || ''),
           submittedEmail: x.submittedEmail ? String(x.submittedEmail) : undefined,
           submittedPassword: x.submittedPassword ? String(x.submittedPassword) : undefined,
-          amount: Number(x.amount || 0),
+          amount: Number(x.amount ?? x.reward ?? x.creditedAmount ?? 0),
           creditedAmount: x.creditedAmount !== undefined ? Number(x.creditedAmount) : undefined,
           adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
-          status: x.status as TaskSubmission['status'],
-          submittedAt: String(x.submittedAt || ''),
+          status: normStatus,
+          submittedAt: String(x.submittedAt || x.createdAt || ''),
           reviewedAt: x.reviewedAt ? String(x.reviewedAt) : undefined,
           reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
         };
