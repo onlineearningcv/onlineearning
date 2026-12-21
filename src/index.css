@@ -129,22 +129,6 @@ input::placeholder, textarea::placeholder {
     border-color: #cbd5e1;
     color: #09090b;
   }
-  html[data-site-look="ai"] body {
-    background-color: #060d1b;
-    background-image:
-      radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.14), transparent 36%),
-      radial-gradient(circle at 88% 18%, rgba(168, 85, 247, 0.14), transparent 38%),
-      radial-gradient(circle at 50% 90%, rgba(245, 158, 11, 0.08), transparent 40%);
-    background-attachment: fixed;
-  }
-  html[data-site-look="ai"] .oe-theme-card {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    background-color: rgba(15, 23, 42, 0.72);
-    border-color: rgba(56, 189, 248, 0.22);
-    box-shadow: 0 12px 32px -12px rgba(2, 132, 199, 0.25);
-  }
-
   html.dark body {
     background: var(--gp-bg);
     background-attachment: fixed;
@@ -217,26 +201,4 @@ input::placeholder, textarea::placeholder {
   .no-print {
     display: none !important;
   }
-}
-
-
-/* ── AI MODERN DARK GLASSMORPHISM LOOK (ADMIN & USER) ── */
-html[data-site-look="ai"] body {
-  background: #060d1b !important;
-  color: #f8fafc !important;
-}
-html[data-site-look="ai"] .bg-white,
-html[data-site-look="ai"] aside,
-html[data-site-look="ai"] header {
-  background: rgba(15, 23, 42, 0.86) !important;
-  color: #f8fafc !important;
-  border-color: rgba(56, 189, 248, 0.25) !important;
-  backdrop-filter: blur(14px);
-}
-html[data-site-look="ai"] input,
-html[data-site-look="ai"] select,
-html[data-site-look="ai"] textarea {
-  background: rgba(15, 23, 42, 0.9) !important;
-  color: #f8fafc !important;
-  border-color: rgba(56, 189, 248, 0.35) !important;
 }
