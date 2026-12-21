@@ -16140,13 +16140,6 @@ const PLATFORM_THEMES = [
     tag: "Ultra Modern",
     desc: "Deep space cosmos backdrop with electric indigo & violet gradients.",
     colors: ["#070b1d", "#18214a", "#4f46e5", "#a78bfa"]
-  },
-  {
-    id: "light-clean",
-    name: "Clean Crisp Daylight",
-    tag: "Light Mode",
-    desc: "Bright white corporate daylight theme with sharp dark typography.",
-    colors: ["#eef4fb", "#ffffff", "#0284c7", "#0f172a"]
   }
 ];
 
