@@ -1370,67 +1370,13 @@
   }
 
   /* ── GLOBAL SITE LOOK: GOVT (MONOCHROME) vs AI (DARK GLASSMORPHISM) ── */
-  html[data-site-look="govt"] body,
-  html[data-site-look="govt"] #view-dashboard,
-  html[data-site-look="govt"] #view-admin {
-    background: #F8FAFC !important;
-    color: #09090B !important;
-    font-family: 'Segoe UI', Arial, sans-serif !important;
-    font-size: 15px !important;
-  }
-  html[data-site-look="govt"] #view-dashboard .card,
-  html[data-site-look="govt"] #view-admin .admin-card,
-  html[data-site-look="govt"] #view-dashboard .hisab-stat-card,
-  html[data-site-look="govt"] #view-admin .hisab-stat-card,
-  html[data-site-look="govt"] #view-dashboard aside,
-  html[data-site-look="govt"] #view-admin aside,
-  html[data-site-look="govt"] #view-dashboard header,
-  html[data-site-look="govt"] #view-admin header,
-  html[data-site-look="govt"] #view-dashboard .bg-slate-900\/80,
-  html[data-site-look="govt"] #view-admin .bg-slate-900\/80,
-  html[data-site-look="govt"] #view-admin .bg-slate-900\/90,
-  html[data-site-look="govt"] #view-admin .bg-black\/30,
-  html[data-site-look="govt"] #view-dashboard .bg-black\/30 {
-    background: #FFFFFF !important;
-    color: #09090B !important;
-    border: 1px solid #CBD5E1 !important;
-    border-radius: 4px !important;
-    box-shadow: 0 1px 2px rgba(15,23,42,0.06) !important;
-  }
-  html[data-site-look="govt"] #view-dashboard .input-field,
-  html[data-site-look="govt"] #view-admin .input-field {
-    background: #F4F4F5 !important;
-    color: #09090B !important;
-    border: 1px solid #94A3B8 !important;
-    border-radius: 4px !important;
-  }
-  html[data-site-look="govt"] #view-dashboard .btn-primary,
-  html[data-site-look="govt"] #view-admin .btn-primary {
-    border-radius: 4px !important;
-  }
-  html[data-site-look="govt"] #view-dashboard h1,
-  html[data-site-look="govt"] #view-dashboard h2,
-  html[data-site-look="govt"] #view-dashboard h3,
-  html[data-site-look="govt"] #view-dashboard p,
-  html[data-site-look="govt"] #view-dashboard label,
-  html[data-site-look="govt"] #view-admin h1,
-  html[data-site-look="govt"] #view-admin h2,
-  html[data-site-look="govt"] #view-admin h3,
-  html[data-site-look="govt"] #view-admin p,
-  html[data-site-look="govt"] #view-admin label,
-  html[data-site-look="govt"] #view-admin .gp-sidebar-link,
-  html[data-site-look="govt"] #view-dashboard .gp-sidebar-link {
-    color: #09090B !important;
-  }
-  html[data-site-look="govt"] #view-admin .admin-nav-btn.nav-active,
-  html[data-site-look="govt"] #view-dashboard .dash-nav-btn.nav-active {
-    background: #09090B !important;
-    color: #FFFFFF !important;
-  }
-  html[data-site-look="govt"] #view-admin .admin-nav-btn.nav-active span,
-  html[data-site-look="govt"] #view-dashboard .dash-nav-btn.nav-active span {
-    color: #FFFFFF !important;
-  }
+  
+  
+  
+  
+  
+  
+  
   html[data-site-look="ai"] #view-public-landing {
     background: #060d1b !important;
     color: #F8FAFC !important;
@@ -1467,6 +1413,19 @@
       } catch(e) {}
     })();
   </script>
+
+<style id="oe-old-portal-lock">
+  #view-public-landing { display: none !important; }
+  [onclick*="toggleSiteLook"], [onclick*="setSiteLook"], #admin-site-look-btn, #btn-site-look, .gp-site-look-toggle, #admin-look-toggle-btn { display: none !important; }
+</style>
+<script>
+  try {
+    localStorage.setItem('gp_site_look', 'ai');
+    localStorage.setItem('oe_site_look', 'ai');
+    document.documentElement.dataset.siteLook = 'ai';
+    document.documentElement.classList.add('dark');
+  } catch (e) {}
+</script>
 </head>
 
 <body>
@@ -1474,7 +1433,7 @@
 <!-- ═══════════════════════════════════════════════════════════
      VIEW 0 — PUBLIC LANDING PORTAL (NO LOGIN WALL — BOCW + YOUGOV + BANKIT)
 ════════════════════════════════════════════════════════════ -->
-<div id="view-public-landing" class="min-h-screen bg-[#F8FAFC] text-[#1E293B] font-sans">
+<div id="view-public-landing" class="hidden" style="display:none !important;">
   <!-- Top Navy Utility Strip -->
   <div class="bg-[#0F172A] text-slate-200 text-xs py-1.5 px-4">
     <div class="max-w-[1240px] mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -7532,4 +7491,38 @@
 
 
   
+
+<script>
+  (function () {
+    function enforceOldDark() {
+      try {
+        document.documentElement.dataset.siteLook = 'ai';
+        document.documentElement.classList.add('dark');
+        var landing = document.getElementById('view-public-landing');
+        if (landing) landing.style.display = 'none';
+        var auth = document.getElementById('view-auth');
+        var dash = document.getElementById('view-dashboard');
+        var adm = document.getElementById('view-admin');
+        var dashVisible = dash && !dash.classList.contains('hidden') && dash.style.display !== 'none';
+        var admVisible = adm && !adm.classList.contains('hidden') && adm.style.display !== 'none';
+        if (auth && !dashVisible && !admVisible) {
+          auth.classList.remove('hidden');
+          auth.style.display = '';
+        }
+        document.querySelectorAll('button, a').forEach(function (el) {
+          var t = (el.textContent || '').trim();
+          if (/^Look:s*(Govt|AI)/i.test(t)) {
+            el.style.display = 'none';
+          }
+        });
+      } catch (e) {}
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', enforceOldDark);
+    } else {
+      enforceOldDark();
+    }
+    setInterval(enforceOldDark, 800);
+  })();
+</script>
 </body>
