@@ -177,6 +177,10 @@ export interface UserAccount {
   isTelegramVerified?: boolean;
   savedPayment: SavedPaymentDetails;
   joinedAt: string;
+  ipAddress?: string;
+  location?: string;
+  deviceId?: string;
+  userAgent?: string;
 }
 
 export interface ContactMessage {
