@@ -102,18 +102,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Primary Action + Theme Toggle */}
+          {/* Zone 3: Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Toggle Day or Night Mode"
-              title="Toggle Day/Night Mode"
-              className="h-9 px-2.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-[#334155] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-sky-950/60 transition-colors inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              <span className="hidden lg:inline">{isDark ? 'Day' : 'Night'}</span>
-            </button>
 
             {isAuthenticated ? (
               <button
