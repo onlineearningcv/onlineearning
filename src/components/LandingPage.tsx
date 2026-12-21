@@ -49,7 +49,7 @@ const CATEGORIES = [
     description: 'Publish Reels or Shorts about the platform and earn per 1,000 verified views.',
     rate: 'Up to ₹500+',
     accent: 'text-white dark:text-indigo-300',
-    iconBg: 'bg-[#001A2E] dark:bg-indigo-900/30',
+    iconBg: 'bg-[#030a17] dark:bg-indigo-900/30',
   },
 ];
 
@@ -62,6 +62,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenDashboard,
 }) => {
   const [heroErr, setHeroErr] = useState(false);
+  const [heroLoaded, setHeroLoaded] = useState(false);
   const [creatorErr, setCreatorErr] = useState(false);
 
   const whatsNew = notices.filter((n) => n.category === 'whats_new');
@@ -105,7 +106,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('login'))}
-                className="h-11 px-5 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#06192E] dark:bg-[#06192E] hover:bg-[#001A2E] dark:hover:bg-[#092646] text-white dark:text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                className="h-11 px-5 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#060d1b] dark:bg-[#060d1b] hover:bg-[#030a17] dark:hover:bg-[#092646] text-white dark:text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
               >
                 {isAuthenticated ? 'Go to Dashboard' : 'Login to Dashboard'}
               </button>
@@ -127,13 +128,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* Right Editorial Media Anchor */}
           <div className="lg:col-span-6 relative rounded-xl overflow-hidden border border-sky-400/25 dark:border-sky-400/25 bg-[#0F172A] min-h-[280px] lg:min-h-[380px]">
             {!heroErr ? (
-              <img
-                src={HERO_IMG}
-                alt="Member completing verified digital micro-tasks from a laptop desk"
-                referrerPolicy="no-referrer"
-                onError={() => setHeroErr(true)}
-                className="w-full h-full object-cover lg:h-full"
-              />
+              <>
+                {!heroLoaded && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-br from-[#060d1b] via-[#0c2340] to-[#060d1b] animate-pulse flex flex-col items-center justify-center gap-3 p-6"
+                  >
+                    <div className="w-10 h-10 rounded-full border-3 border-sky-500/25 border-t-teal-400 animate-spin" />
+                    <span className="text-xs font-medium text-slate-300">Loading workspace preview...</span>
+                  </div>
+                )}
+                <img
+                  src={HERO_IMG}
+                  alt="Member completing verified digital micro-tasks from a laptop desk"
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setHeroLoaded(true)}
+                  onError={() => setHeroErr(true)}
+                  className={`w-full h-full object-cover lg:h-full transition-opacity duration-300 ${
+                    heroLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              </>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#0F172A] via-[#062138] to-[#0D9488]/40">
                 <Mail className="w-10 h-10 text-teal-300 mb-3" />
@@ -153,7 +171,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* Full-Width 4-Column Trust Metrics Strip */}
-        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-sky-400/20">
+        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-sky-400/20">
           <div className="p-5 sm:p-6">
             <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
               1,400+
@@ -211,7 +229,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {/* Column 1: What's New */}
-          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#2563EB] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>What&apos;s New</span>
               <span className="font-mono-nums text-xs opacity-90">{whatsNew.length}</span>
@@ -241,14 +259,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#2563EB] dark:text-sky-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#2563EB] dark:text-sky-400 hover:underline cursor-pointer"
             >
               View All Notices →
             </button>
           </div>
 
           {/* Column 2: Notifications */}
-          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#0D9488] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>Notifications</span>
               <span className="font-mono-nums text-xs opacity-90">{notifications.length}</span>
@@ -278,14 +296,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#0D9488] dark:text-teal-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#0D9488] dark:text-teal-400 hover:underline cursor-pointer"
             >
               View All →
             </button>
           </div>
 
           {/* Column 3: Latest App Updates */}
-          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#D97706] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>Latest App Updates</span>
               <span className="font-mono-nums text-xs opacity-90">{appUpdates.length}</span>
@@ -313,7 +331,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#D97706] dark:text-amber-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#D97706] dark:text-amber-400 hover:underline cursor-pointer"
             >
               Version History →
             </button>
@@ -349,7 +367,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 key={cat.title}
                 type="button"
                 onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
-                className="text-left bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-5 flex flex-col justify-between hover:border-[#0D9488] dark:hover:border-teal-400 transition-colors cursor-pointer group"
+                className="text-left bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-5 flex flex-col justify-between hover:border-[#0D9488] dark:hover:border-teal-400 transition-colors cursor-pointer group"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -379,7 +397,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Creator Affiliate Showcase Split */}
       <section className="max-w-[1240px] mx-auto px-4 py-10">
-        <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-5 relative bg-[#0F172A] min-h-[240px]">
             {!creatorErr ? (
               <img
@@ -434,7 +452,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Clean How Payouts Work Strip */}
       <section className="max-w-[1240px] mx-auto px-4 pt-4 pb-16">
-        <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-6 lg:p-8">
+        <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-6 lg:p-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-white dark:text-white">
@@ -486,7 +504,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Comprehensive SEO Guide & Q&A Section (OnlineEarning) */}
       <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-14 space-y-6">
-        <div className="bg-[#06192E] border border-sky-400/25 rounded p-6 sm:p-8 space-y-6">
+        <div className="bg-[#060d1b] border border-sky-400/25 rounded p-6 sm:p-8 space-y-6">
           <div className="space-y-2 border-b border-sky-400/20 pb-4">
             <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">
               OnlineEarning Knowledge Base · Zero Investment Guide
@@ -500,37 +518,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="grid md:grid-cols-2 gap-5 text-sm text-slate-300 leading-relaxed">
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">1. What is OnlineEarning and how does it work?</h3>
               <p>
                 OnlineEarning connects everyday users with simple, verified digital micro-tasks such as fresh Gmail account creation, WhatsApp share campaigns, Instagram engagement tasks, Special Login 100-Box daily tasks, and Creator Affiliate video promotions. Every task clearly displays its reward range, step-by-step instructions, and verification rules before you begin. Once you submit proof, our review team verifies it and credits the approved amount directly to your OnlineEarning wallet.
               </p>
             </div>
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">2. How to earn money without investment on OnlineEarning?</h3>
               <p>
                 Creating an account on OnlineEarning is 100% free. You never have to pay any joining fee, security deposit, or upgrade charge. Simply register with Google, Email, or Mobile OTP, complete your profile, and open the Micro-Tasks section in your dashboard. By completing daily tasks consistently, referring friends, and unlocking the Special Login 100-Box Desk (₹200/day), you can build steady zero-investment income from your phone or laptop.
               </p>
             </div>
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">3. How much can students and beginners earn daily?</h3>
               <p>
                 Beginners on OnlineEarning typically earn ₹10 to ₹45 per verified Gmail task, ₹5 to ₹15 per WhatsApp or Instagram task, and up to ₹200 daily on the Special Login 100-Box Desk. Active users who combine micro-tasks with the Refer &amp; Earn program (₹5 per verified referral) and Creator Affiliate Reels/Shorts (₹10 per 1,000 verified views) can comfortably reach ₹100 to ₹500+ per day without any prior technical skills.
               </p>
             </div>
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">4. How do withdrawals work on OnlineEarning?</h3>
               <p>
                 OnlineEarning uses anti-double-withdrawal ledger protection and fixed payout boxes to keep every transaction safe. You can withdraw starting at ₹100 via UPI (Paytm, PhonePe, Google Pay), Gift Vouchers, or Mobile Recharge, and starting at ₹112 via direct Bank Transfer (IMPS/NEFT). Approved withdrawal requests are processed within 24–48 hours, and you can track live status inside Dashboard → History.
               </p>
             </div>
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">5. Is OnlineEarning safe, genuine, and mobile-friendly?</h3>
               <p>
                 Yes. OnlineEarning operates with 100% SSL encryption, Firebase Authentication, Mobile OTP verification, and transparent admin-reviewed task queues. Whether you use an Android smartphone, iPhone, or desktop browser, the OnlineEarning portal works smoothly without requiring any heavy downloads. All official notices, rate updates, and support tickets are visible in real time.
               </p>
             </div>
-            <div className="space-y-2 bg-[#001A2E] border border-sky-400/20 rounded p-4">
+            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
               <h3 className="font-display font-bold text-white">6. How to avoid task rejection on OnlineEarning?</h3>
               <p>
                 Always follow the exact task instructions, copy all generated credentials properly, and never submit duplicate Gmail IDs or fake screenshots. If a submission is rejected, OnlineEarning shows the exact admin remark in your History tab so you can fix the mistake on your next submission.
