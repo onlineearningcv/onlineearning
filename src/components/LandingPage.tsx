@@ -48,8 +48,8 @@ const CATEGORIES = [
     title: 'Creator Affiliate',
     description: 'Publish Reels or Shorts about the platform and earn per 1,000 verified views.',
     rate: 'Up to ₹500+',
-    accent: 'text-[#0F172A] dark:text-indigo-300',
-    iconBg: 'bg-slate-100 dark:bg-indigo-900/30',
+    accent: 'text-white dark:text-indigo-300',
+    iconBg: 'bg-[#001A2E] dark:bg-indigo-900/30',
   },
 ];
 
@@ -84,13 +84,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </p>
 
             <h1
-              className="font-display font-extrabold text-[#0F172A] dark:text-white leading-[1.08] tracking-tight"
+              className="font-display font-extrabold text-white dark:text-white leading-[1.08] tracking-tight"
               style={{ fontSize: 'clamp(2.15rem, 3.8vw, 3.4rem)', textWrap: 'balance' }}
             >
               Complete Simple Digital Tasks. Track Daily Earnings. Withdraw Securely.
             </h1>
 
-            <p className="text-[15px] sm:text-base text-[#475569] dark:text-slate-300 leading-relaxed max-w-xl">
+            <p className="text-[15px] sm:text-base text-slate-300 dark:text-slate-300 leading-relaxed max-w-xl">
               Join verified micro-task workflows, check real-time official notices, and withdraw approved earnings via UPI, Bank Transfer, Gift Vouchers, or Mobile Recharge.
             </p>
 
@@ -105,7 +105,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('login'))}
-                className="h-11 px-5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 bg-white dark:bg-[#06192E] hover:bg-slate-50 dark:hover:bg-[#092646] text-[#0F172A] dark:text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                className="h-11 px-5 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#06192E] dark:bg-[#06192E] hover:bg-[#001A2E] dark:hover:bg-[#092646] text-white dark:text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
               >
                 {isAuthenticated ? 'Go to Dashboard' : 'Login to Dashboard'}
               </button>
@@ -125,7 +125,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           {/* Right Editorial Media Anchor */}
-          <div className="lg:col-span-6 relative rounded-xl overflow-hidden border border-[#CBD5E1] dark:border-sky-400/25 bg-[#0F172A] min-h-[280px] lg:min-h-[380px]">
+          <div className="lg:col-span-6 relative rounded-xl overflow-hidden border border-sky-400/25 dark:border-sky-400/25 bg-[#0F172A] min-h-[280px] lg:min-h-[380px]">
             {!heroErr ? (
               <img
                 src={HERO_IMG}
@@ -153,20 +153,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* Full-Width 4-Column Trust Metrics Strip */}
-        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-sky-400/20">
+        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-sky-400/20">
           <div className="p-5 sm:p-6">
-            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight">
+            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
               1,400+
             </p>
-            <p className="text-xs font-medium text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
               Registered Users
             </p>
           </div>
-          <div className="p-5 sm:p-6 border-l border-[#E2E8F0] dark:border-sky-400/20 lg:border-l-0">
+          <div className="p-5 sm:p-6 border-l border-sky-400/20 dark:border-sky-400/20 lg:border-l-0">
             <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#0D9488] dark:text-teal-400 tracking-tight">
               ₹10 – ₹500
             </p>
-            <p className="text-xs font-medium text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
               Per Task Tier
             </p>
           </div>
@@ -174,15 +174,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#2563EB] dark:text-sky-400 tracking-tight">
               24 Hours
             </p>
-            <p className="text-xs font-medium text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
               Avg Payout Time
             </p>
           </div>
-          <div className="p-5 sm:p-6 border-l border-[#E2E8F0] dark:border-sky-400/20 lg:border-l-0">
+          <div className="p-5 sm:p-6 border-l border-sky-400/20 dark:border-sky-400/20 lg:border-l-0">
             <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#059669] dark:text-emerald-400 tracking-tight">
               100% SSL
             </p>
-            <p className="text-xs font-medium text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
               Verified Portal
             </p>
           </div>
@@ -193,10 +193,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section className="max-w-[1240px] mx-auto px-4 py-10 lg:py-12">
         <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
           <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
               Official Notice Board &amp; Live Updates
             </h2>
-            <p className="text-sm text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-sm text-slate-300 dark:text-slate-400 mt-1">
               Real-time announcements, payout schedules, and portal release notes.
             </p>
           </div>
@@ -211,20 +211,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {/* Column 1: What's New */}
-          <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#2563EB] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>What&apos;s New</span>
               <span className="font-mono-nums text-xs opacity-90">{whatsNew.length}</span>
             </div>
             <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
               {whatsNew.length === 0 ? (
-                <li className="text-xs text-[#64748B] dark:text-slate-400">
+                <li className="text-xs text-slate-400 dark:text-slate-400">
                   No new announcements yet.
                 </li>
               ) : (
                 whatsNew.slice(0, 4).map((item) => (
                   <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-[#64748B] dark:text-slate-400 mb-1">
+                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
                       <span className="font-mono-nums">{item.date}</span>
                       {item.isNew && (
                         <>
@@ -233,7 +233,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </>
                       )}
                     </div>
-                    <p className="text-[#1E293B] dark:text-slate-200 leading-snug">{item.message}</p>
+                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
                   </li>
                 ))
               )}
@@ -241,27 +241,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#F8FAFC] dark:bg-[#001A2E] border-t border-[#E2E8F0] dark:border-sky-400/20 text-xs font-semibold text-[#2563EB] dark:text-sky-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#2563EB] dark:text-sky-400 hover:underline cursor-pointer"
             >
               View All Notices →
             </button>
           </div>
 
           {/* Column 2: Notifications */}
-          <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#0D9488] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>Notifications</span>
               <span className="font-mono-nums text-xs opacity-90">{notifications.length}</span>
             </div>
             <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
               {notifications.length === 0 ? (
-                <li className="text-xs text-[#64748B] dark:text-slate-400">
+                <li className="text-xs text-slate-400 dark:text-slate-400">
                   No notifications posted yet.
                 </li>
               ) : (
                 notifications.slice(0, 4).map((item) => (
                   <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-[#64748B] dark:text-slate-400 mb-1">
+                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
                       <span className="font-mono-nums">{item.date}</span>
                       {item.isNew && (
                         <>
@@ -270,7 +270,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </>
                       )}
                     </div>
-                    <p className="text-[#1E293B] dark:text-slate-200 leading-snug">{item.message}</p>
+                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
                   </li>
                 ))
               )}
@@ -278,34 +278,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#F8FAFC] dark:bg-[#001A2E] border-t border-[#E2E8F0] dark:border-sky-400/20 text-xs font-semibold text-[#0D9488] dark:text-teal-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#0D9488] dark:text-teal-400 hover:underline cursor-pointer"
             >
               View All →
             </button>
           </div>
 
           {/* Column 3: Latest App Updates */}
-          <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
+          <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
             <div className="bg-[#D97706] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
               <span>Latest App Updates</span>
               <span className="font-mono-nums text-xs opacity-90">{appUpdates.length}</span>
             </div>
             <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
               {appUpdates.length === 0 ? (
-                <li className="text-xs text-[#64748B] dark:text-slate-400">
+                <li className="text-xs text-slate-400 dark:text-slate-400">
                   No release updates published yet.
                 </li>
               ) : (
                 appUpdates.slice(0, 4).map((item) => (
                   <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-[#64748B] dark:text-slate-400 mb-1">
-                      <span className="font-semibold text-[#0F172A] dark:text-white">
+                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
+                      <span className="font-semibold text-white dark:text-white">
                         {item.title || 'Update'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-nums">{item.date}</span>
                     </div>
-                    <p className="text-[#1E293B] dark:text-slate-200 leading-snug">{item.message}</p>
+                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
                   </li>
                 ))
               )}
@@ -313,7 +313,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#F8FAFC] dark:bg-[#001A2E] border-t border-[#E2E8F0] dark:border-sky-400/20 text-xs font-semibold text-[#D97706] dark:text-amber-400 hover:underline cursor-pointer"
+              className="w-full text-left px-5 py-3 bg-[#001A2E] dark:bg-[#001A2E] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#D97706] dark:text-amber-400 hover:underline cursor-pointer"
             >
               Version History →
             </button>
@@ -325,10 +325,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section id="public-services-grid" className="max-w-[1240px] mx-auto px-4 py-10">
         <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
           <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
               Available Task Categories
             </h2>
-            <p className="text-sm text-[#475569] dark:text-slate-400 mt-1">
+            <p className="text-sm text-slate-300 dark:text-slate-400 mt-1">
               Choose tasks that match your schedule and withdraw starting at ₹{settings.minWithdrawal}.
             </p>
           </div>
@@ -349,7 +349,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 key={cat.title}
                 type="button"
                 onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
-                className="text-left bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl p-5 flex flex-col justify-between hover:border-[#0D9488] dark:hover:border-teal-400 transition-colors cursor-pointer group"
+                className="text-left bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-5 flex flex-col justify-between hover:border-[#0D9488] dark:hover:border-teal-400 transition-colors cursor-pointer group"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -360,14 +360,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       {cat.index}
                     </span>
                   </div>
-                  <h3 className="font-display text-base font-bold text-[#0F172A] dark:text-white group-hover:text-[#0D9488] dark:group-hover:text-teal-300 transition-colors">
+                  <h3 className="font-display text-base font-bold text-white dark:text-white group-hover:text-[#0D9488] dark:group-hover:text-teal-300 transition-colors">
                     {cat.title}
                   </h3>
-                  <p className="text-sm text-[#475569] dark:text-slate-300 leading-relaxed">
+                  <p className="text-sm text-slate-300 dark:text-slate-300 leading-relaxed">
                     {cat.description}
                   </p>
                 </div>
-                <div className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-5 pt-3 border-t border-[#E2E8F0] dark:border-sky-400/15 flex items-center justify-between">
+                <div className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-5 pt-3 border-t border-sky-400/20 dark:border-sky-400/15 flex items-center justify-between">
                   <span>{cat.rate}</span>
                   <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition-transform" />
                 </div>
@@ -379,7 +379,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Creator Affiliate Showcase Split */}
       <section className="max-w-[1240px] mx-auto px-4 py-10">
-        <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-5 relative bg-[#0F172A] min-h-[240px]">
             {!creatorErr ? (
               <img
@@ -399,24 +399,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <p className="text-xs font-semibold text-[#2563EB] dark:text-sky-400">
               Creator Affiliate Program · YouTube Shorts &amp; Instagram Reels
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight" style={{ textWrap: 'balance' }}>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight" style={{ textWrap: 'balance' }}>
               Earn ₹10 Per 1,000 Verified Views
             </h2>
-            <p className="text-sm text-[#475569] dark:text-slate-300 leading-relaxed max-w-xl">
+            <p className="text-sm text-slate-300 dark:text-slate-300 leading-relaxed max-w-xl">
               Share honest walkthroughs or task guides on Reels and Shorts. Once you complete 6 verified Gmail tasks and 2 active referrals, video submission unlocks automatically inside your dashboard.
             </p>
-            <div className="grid grid-cols-3 gap-4 pt-3 border-t border-[#E2E8F0] dark:border-sky-400/20 max-w-lg">
+            <div className="grid grid-cols-3 gap-4 pt-3 border-t border-sky-400/20 dark:border-sky-400/20 max-w-lg">
               <div>
-                <p className="font-mono-nums text-lg font-bold text-[#0F172A] dark:text-white">6</p>
-                <p className="text-[11px] text-[#64748B] dark:text-slate-400">Verified Gmails</p>
+                <p className="font-mono-nums text-lg font-bold text-white dark:text-white">6</p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-400">Verified Gmails</p>
               </div>
               <div>
-                <p className="font-mono-nums text-lg font-bold text-[#0F172A] dark:text-white">2</p>
-                <p className="text-[11px] text-[#64748B] dark:text-slate-400">Active Referrals</p>
+                <p className="font-mono-nums text-lg font-bold text-white dark:text-white">2</p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-400">Active Referrals</p>
               </div>
               <div>
                 <p className="font-mono-nums text-lg font-bold text-[#0D9488] dark:text-teal-400">₹10/1k</p>
-                <p className="text-[11px] text-[#64748B] dark:text-slate-400">Verified Views</p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-400">Verified Views</p>
               </div>
             </div>
             <div className="pt-2">
@@ -434,13 +434,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Clean How Payouts Work Strip */}
       <section className="max-w-[1240px] mx-auto px-4 pt-4 pb-16">
-        <div className="bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-xl p-6 lg:p-8">
+        <div className="bg-[#06192E] dark:bg-[#06192E] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-6 lg:p-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
             <div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0F172A] dark:text-white">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-white dark:text-white">
                 How Payouts Work
               </h2>
-              <p className="text-sm text-[#475569] dark:text-slate-400 mt-0.5">
+              <p className="text-sm text-slate-300 dark:text-slate-400 mt-0.5">
                 Three clear steps from task submission to wallet withdrawal.
               </p>
             </div>
@@ -452,31 +452,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {isAuthenticated ? 'Open Earner Desk' : 'Create Free Account'}
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-5 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-5 border-t border-sky-400/20 dark:border-sky-400/20">
             <div>
               <p className="font-mono-nums text-xs font-bold text-[#0D9488] dark:text-teal-400">01</p>
-              <h3 className="font-display text-base font-bold text-[#0F172A] dark:text-white mt-1">
+              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
                 Pick a Verified Task
               </h3>
-              <p className="text-sm text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
                 Follow guided credentials for Gmail tasks, check off daily boxes, or share WhatsApp campaigns.
               </p>
             </div>
             <div>
               <p className="font-mono-nums text-xs font-bold text-[#2563EB] dark:text-sky-400">02</p>
-              <h3 className="font-display text-base font-bold text-[#0F172A] dark:text-white mt-1">
+              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
                 Desk Review &amp; Approval
               </h3>
-              <p className="text-sm text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
                 Track every submission live inside your history tab as pending rewards move to available balance.
               </p>
             </div>
             <div>
               <p className="font-mono-nums text-xs font-bold text-[#D97706] dark:text-amber-400">03</p>
-              <h3 className="font-display text-base font-bold text-[#0F172A] dark:text-white mt-1">
+              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
                 Withdraw via 4 Methods
               </h3>
-              <p className="text-sm text-[#475569] dark:text-slate-300 mt-1.5 leading-relaxed">
+              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
                 Select fixed boxes from ₹100 to ₹1,000 for UPI, Bank Transfer, Gift Vouchers, or Mobile Recharge.
               </p>
             </div>
