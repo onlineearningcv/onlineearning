@@ -30,46 +30,15 @@ export function triggerLogoRotate(): void {
 
 export const BrandMark: React.FC<BrandMarkProps> = ({
   className = 'w-8 h-8',
-  rotate = false,
-  variantIndex,
 }) => {
-  const [autoIdx, setAutoIdx] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem(LOGO_ROTATION_KEY) || '0');
-      return Number.isFinite(saved) ? saved % 6 : 0;
-    } catch {
-      return 0;
-    }
-  });
-
-  useEffect(() => {
-    if (variantIndex !== undefined) return;
-    const onRotate = (e: Event) => {
-      const custom = e as CustomEvent<number>;
-      setAutoIdx(typeof custom.detail === 'number' ? custom.detail % 6 : (prev) => (prev + 1) % 6);
-    };
-    window.addEventListener('oe:rotate-logo', onRotate);
-    let timer: number | undefined;
-    if (rotate) {
-      timer = window.setInterval(() => {
-        setAutoIdx((prev) => {
-          const next = (prev + 1) % 6;
-          try {
-            localStorage.setItem(LOGO_ROTATION_KEY, String(next));
-          } catch {
-            // ignore
-          }
-          return next;
-        });
-      }, 60000);
-    }
-    return () => {
-      window.removeEventListener('oe:rotate-logo', onRotate);
-      if (timer) window.clearInterval(timer);
-    };
-  }, [rotate, variantIndex]);
-
-  const idx = (variantIndex ?? autoIdx) % 6;
+  return (
+    <img
+      src="/logo.png"
+      alt="OnlineEarning.cv"
+      className={`${className} object-contain`}
+    />
+  );
+};
 
   switch (idx) {
     case 1:
