@@ -868,7 +868,16 @@ export default function App() {
 
   return (
     <>
-      {view === 'auth' && (
+      {view === 'auth' && settings.loginStyle === 'old' && (() => {
+        window.location.href = '/old-portal/index.html';
+        return (
+          <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+            <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
+            <span>Opening Old Portal Login Window...</span>
+          </div>
+        );
+      })()}
+      {view === 'auth' && settings.loginStyle !== 'old' && (
         <AuthPortal
           initialMode={authMode}
           onBack={() => navigateWithHistory('landing')}
