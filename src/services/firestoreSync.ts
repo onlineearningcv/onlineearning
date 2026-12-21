@@ -389,6 +389,7 @@ export async function fetchPublicPortalData(): Promise<{
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
+        loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
       };
     }
   } catch (err) {
@@ -920,6 +921,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
+        loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
