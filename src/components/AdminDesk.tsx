@@ -1507,7 +1507,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               {u.email || 'No Gmail'}
                             </div>
                             <div className="text-[10px] text-emerald-300 font-mono">
-                              {u.phone || 'No Phone'} • <span className="text-slate-400">{u.appId}</span>
+                              {u.phone || 'No Phone'}
+                              {u.joinedAt ? <span className="text-slate-400"> • Joined {u.joinedAt}</span> : null}
                             </div>
                           </td>
                           <td className="p-3">
@@ -1542,9 +1543,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               <button
                                 type="button"
                                 onClick={() => setInspectUid(u.id)}
-                                className="px-2 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                                className="px-2 py-1 rounded border border-sky-400/40 bg-[#030a17] hover:bg-sky-950/50 text-sky-300 font-semibold cursor-pointer"
                               >
                                 Inspect
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInspectUid(u.id)}
+                                className="px-2 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                              >
+                                Full Inspect
                               </button>
                               <button
                                 type="button"
@@ -2444,9 +2452,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       {uStatus}
                     </span>
                   </div>
-                  <div className="text-slate-400 font-mono text-[11px]">
-                    {inspectedUser.appId} • UID: {inspectedUser.id} {inspectedUser.joinedAt ? `• Joined: ${inspectedUser.joinedAt}` : ''}
-                  </div>
+                  {inspectedUser.joinedAt && (
+                    <div className="text-slate-400 text-[11px]">
+                      Joined: <span className="text-slate-200 font-semibold">{inspectedUser.joinedAt}</span>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
                     <span className="text-slate-300">
                       Gmail:{' '}
@@ -2528,6 +2538,22 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Gmails</div>
                   <div className="font-bold text-sm tabular-nums text-white">{inspectedUser.verifiedGmails}</div>
+                </div>
+              </div>
+
+              {/* IP Address, Location & Device Fingerprint Strip */}
+              <div className="p-3 rounded border border-cyan-500/25 bg-[#030a17] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div>
+                  <span className="text-slate-400">IP Address:</span>{' '}
+                  <span className="font-mono text-cyan-300">{inspectedUser.ipAddress || 'Not captured yet'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Location:</span>{' '}
+                  <span className="text-emerald-300">{inspectedUser.location || 'Not captured yet'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Device ID:</span>{' '}
+                  <span className="font-mono text-amber-300">{inspectedUser.deviceId || 'Not captured yet'}</span>
                 </div>
               </div>
 
@@ -2758,6 +2784,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       <span>A: <b className="text-emerald-400">{uSubs.filter((s) => s.status === 'Approved').length}</b></span>
                       <span>P: <b className="text-amber-400">{uSubs.filter((s) => s.status === 'Pending').length}</b></span>
                       <span>R: <b className="text-rose-400">{uSubs.filter((s) => s.status === 'Rejected').length}</b></span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 space-y-0.5 font-mono border-t border-slate-800/80 pt-1.5">
+                      <div>IP: <span className="text-cyan-300">{u.ipAddress || '—'}</span></div>
+                      <div>Loc: <span className="text-emerald-300">{u.location || '—'}</span></div>
+                      <div>Dev: <span className="text-amber-300">{u.deviceId || '—'}</span></div>
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
