@@ -158,12 +158,12 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
           href={config.app1 || '#'}
           target="_blank"
           rel="noopener noreferrer"
-          className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
+          className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
         >
           <Download className="w-5 h-5 text-[#2563EB] dark:text-sky-400 shrink-0" />
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#09090B] dark:text-white truncate">Partner App 1</p>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">Official Download Link</p>
+            <p className="text-xs font-bold text-white dark:text-white truncate">Partner App 1</p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">Official Download Link</p>
           </div>
           <ExternalLink className="w-3.5 h-3.5 ml-auto text-slate-400 shrink-0" />
         </a>
@@ -172,12 +172,12 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
           href={config.app2 || '#'}
           target="_blank"
           rel="noopener noreferrer"
-          className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
+          className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
         >
           <Download className="w-5 h-5 text-[#0D9488] dark:text-teal-400 shrink-0" />
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#09090B] dark:text-white truncate">Partner App 2</p>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">Secondary App Link</p>
+            <p className="text-xs font-bold text-white dark:text-white truncate">Partner App 2</p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">Secondary App Link</p>
           </div>
           <ExternalLink className="w-3.5 h-3.5 ml-auto text-slate-400 shrink-0" />
         </a>
@@ -186,12 +186,12 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
           href={config.tutorial || '#'}
           target="_blank"
           rel="noopener noreferrer"
-          className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
+          className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
         >
           <PlayCircle className="w-5 h-5 text-[#D97706] dark:text-amber-400 shrink-0" />
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#09090B] dark:text-white truncate">Tutorial Video</p>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">Step-by-step guide</p>
+            <p className="text-xs font-bold text-white dark:text-white truncate">Tutorial Video</p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">Step-by-step guide</p>
           </div>
           <ExternalLink className="w-3.5 h-3.5 ml-auto text-slate-400 shrink-0" />
         </a>
@@ -200,26 +200,26 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
           href={config.tgGroup || '#'}
           target="_blank"
           rel="noopener noreferrer"
-          className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
+          className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-4 hover:border-[#0D9488] transition-colors flex items-center gap-3"
         >
           <Send className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#09090B] dark:text-white truncate">Help TG Group</p>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400">Official support</p>
+            <p className="text-xs font-bold text-white dark:text-white truncate">Help TG Group</p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-400">Official support</p>
           </div>
           <ExternalLink className="w-3.5 h-3.5 ml-auto text-slate-400 shrink-0" />
         </a>
       </div>
 
       {/* Admin Provided Shared Password Card */}
-      <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <KeyRound className="w-5 h-5 text-[#D97706] dark:text-amber-400" />
           <div>
-            <p className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+            <p className="text-xs font-medium text-slate-400 dark:text-slate-400">
               Admin Provided Shared Password
             </p>
-            <p className="font-mono-nums text-base font-bold text-[#09090B] dark:text-white">
+            <p className="font-mono-nums text-base font-bold text-white dark:text-white">
               {isApproved ? sharedPassword || 'Contact Admin' : 'Unlocks after approval'}
             </p>
           </div>
@@ -239,17 +239,17 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
       {!isApproved ? (
         <form
           onSubmit={handleSubmit}
-          className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 space-y-4"
+          className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-slate-700 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 dark:border-slate-700 pb-3">
             <div>
-              <h3 className="font-display text-base font-bold text-[#09090B] dark:text-white flex items-center gap-2">
+              <h3 className="font-display text-base font-bold text-white dark:text-white flex items-center gap-2">
                 <Lock className="w-4 h-4 text-[#D97706]" />
                 {request?.status === 'pending'
                   ? 'Request Pending Admin Approval'
                   : 'Submit Special Login Task Request'}
               </h3>
-              <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 dark:text-slate-400 mt-0.5">
                 Device ID and optional GPS location are captured to prevent duplicate registrations.
               </p>
             </div>
@@ -268,7 +268,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
               />
             </label>
             <label className="block space-y-1">
@@ -279,7 +279,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                 value={mobile}
                 onChange={(e) => setMobile(stripIndianPrefix(e.target.value))}
                 placeholder="9876543210"
-                className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm font-mono-nums"
+                className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm font-mono-nums"
               />
             </label>
             <label className="block space-y-1">
@@ -289,13 +289,13 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-10 px-3 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-sm"
+                className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold cursor-pointer">
+            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-xs font-semibold cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
               <span>{faceImage ? 'Face Image Selected' : 'Upload Face Verification Photo'}</span>
               <input
@@ -310,7 +310,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
               type="button"
               onClick={handleCaptureLocation}
               disabled={locBusy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-xs font-semibold cursor-pointer"
             >
               <MapPin className="w-3.5 h-3.5 text-[#0D9488]" />
               <span>{locBusy ? 'Capturing GPS...' : locationStr || 'Attach GPS Location'}</span>
@@ -321,7 +321,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
             <img
               src={faceImage}
               alt="Face verification preview"
-              className="w-24 h-24 rounded object-cover border border-[#CBD5E1] dark:border-slate-700"
+              className="w-24 h-24 rounded object-cover border border-sky-400/25 dark:border-slate-700"
             />
           )}
 
@@ -338,13 +338,13 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
           </button>
         </form>
       ) : (
-        <div className="oe-theme-card bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-base font-bold text-[#09090B] dark:text-white">
+              <h3 className="font-display text-base font-bold text-white dark:text-white">
                 Approved 100-Box Table (Sr. No #1 – #100)
               </h3>
-              <p className="text-xs text-[#64748B] dark:text-slate-400">
+              <p className="text-xs text-slate-400 dark:text-slate-400">
                 Completed: {user.specialLoginBoxes.length} / 100 · Estimated ₹{(user.specialLoginBoxes.length * 2).toFixed(2)}
               </p>
             </div>
@@ -352,7 +352,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
 
           <div className="max-h-[520px] overflow-auto oe-scroll">
             <table className="w-full text-sm text-left">
-              <thead className="sticky top-0 bg-[#F8FAFC] dark:bg-[#060d1b] text-xs font-semibold text-[#475569] dark:text-slate-300 border-b border-[#E2E8F0] dark:border-slate-700">
+              <thead className="sticky top-0 bg-[#030a17] dark:bg-[#060d1b] text-xs font-semibold text-slate-300 dark:text-slate-300 border-b border-sky-400/20 dark:border-slate-700">
                 <tr>
                   <th className="px-4 py-2.5">Done</th>
                   <th className="px-4 py-2.5">Sr. No</th>
@@ -366,7 +366,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                   return (
                     <tr
                       key={row.sr}
-                      className={done ? 'bg-emerald-50/60 dark:bg-emerald-950/20' : ''}
+                      className={done ? 'bg-emerald-950/40/60 dark:bg-emerald-950/20' : ''}
                     >
                       <td className="px-4 py-2">
                         <button
@@ -376,7 +376,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                           className={`w-6 h-6 rounded border inline-flex items-center justify-center cursor-pointer ${
                             done
                               ? 'bg-[#059669] border-[#059669] text-white'
-                              : 'border-[#CBD5E1] dark:border-slate-600'
+                              : 'border-sky-400/25 dark:border-slate-600'
                           }`}
                         >
                           {done && <Check className="w-3.5 h-3.5" />}
@@ -388,7 +388,7 @@ export const SpecialLoginUserView: React.FC<SpecialLoginUserViewProps> = ({
                         <button
                           type="button"
                           onClick={() => copyText(row.mobile, `Mobile #${row.sr}`)}
-                          className="px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 text-[11px] font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
                         >
                           Copy Mobile
                         </button>
