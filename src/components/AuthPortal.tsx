@@ -147,14 +147,14 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   return (
     <div
       id="view-auth"
-      className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#060d1b] text-[#09090B] dark:text-slate-100"
+      className="min-h-screen flex flex-col bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100"
     >
-      <header className="h-16 px-4 border-b border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-[#061121]">
+      <header className="h-16 px-4 border-b border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-[#061121]">
         <div className="max-w-[1240px] mx-auto h-full flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#334155] dark:text-slate-200 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-slate-200 dark:text-slate-200 hover:text-white dark:hover:text-white cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" /> Back to Home
           </button>
@@ -167,9 +167,9 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       </header>
 
       <div className="flex-1 flex items-center justify-center p-4 py-10">
-        <div className="oe-theme-card w-full max-w-md bg-white dark:bg-slate-900/80 border border-[#CBD5E1] dark:border-sky-400/25 rounded p-6 sm:p-8 space-y-5">
+        <div className="oe-theme-card w-full max-w-md bg-[#06192E] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 sm:p-8 space-y-5">
           {/* Login / Register Mode Switch */}
-          <div className="grid grid-cols-2 p-1 rounded bg-slate-100 dark:bg-[#060d1b] border border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="grid grid-cols-2 p-1 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/20 dark:border-sky-400/20">
             <button
               type="button"
               onClick={() => {
@@ -178,8 +178,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               }}
               className={`py-2 text-xs font-semibold rounded transition-colors cursor-pointer ${
                 mode === 'login'
-                  ? 'bg-white dark:bg-sky-600 text-[#09090B] dark:text-white shadow-sm'
-                  : 'text-[#475569] dark:text-slate-300'
+                  ? 'bg-[#0284C7] text-white shadow-sm'
+                  : 'text-slate-300'
               }`}
             >
               Login
@@ -192,8 +192,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               }}
               className={`py-2 text-xs font-semibold rounded transition-colors cursor-pointer ${
                 mode === 'signup'
-                  ? 'bg-white dark:bg-sky-600 text-[#09090B] dark:text-white shadow-sm'
-                  : 'text-[#475569] dark:text-slate-300'
+                  ? 'bg-[#0284C7] text-white shadow-sm'
+                  : 'text-slate-300'
               }`}
             >
               Register Free
@@ -201,10 +201,10 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           </div>
 
           <div className="space-y-1">
-            <h1 className="font-display text-2xl font-extrabold text-[#09090B] dark:text-white">
+            <h1 className="font-display text-2xl font-extrabold text-white dark:text-white">
               {mode === 'signup' ? 'Create Your Account' : 'Welcome Back'}
             </h1>
-            <p className="text-xs text-[#475569] dark:text-slate-400">
+            <p className="text-xs text-slate-300 dark:text-slate-400">
               Sign in with Google, Email/Password, or Mobile OTP to sync your OnlineEarning wallet.
             </p>
           </div>
@@ -230,8 +230,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   }}
                   className={`h-9 rounded border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     method === item.id
-                      ? 'bg-[#09090B] text-white border-[#09090B] dark:bg-sky-600 dark:border-sky-500'
-                      : 'bg-[#F8FAFC] dark:bg-[#060d1b] border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-300'
+                      ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                      : 'bg-[#001A2E] border-sky-400/25 text-slate-200'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -255,7 +255,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
 
           {mode === 'signup' && (
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                 Referral Code (Optional)
               </span>
               <input
@@ -266,7 +266,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
                 }
                 placeholder="e.g. SUNNY482"
-                className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#09090B] dark:text-white"
+                className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
               />
             </label>
           )}
@@ -276,7 +276,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               type="button"
               disabled={busy}
               onClick={handleGoogleClick}
-              className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-[#09090B] text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-[#06192E] dark:hover:bg-[#001A2E] text-white dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
@@ -305,7 +305,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Your full name"
-                    className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm"
+                    className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                   />
                 </label>
               )}
@@ -317,7 +317,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm"
+                  className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                 />
               </label>
               <label className="block space-y-1">
@@ -328,7 +328,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
-                  className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm"
+                  className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                 />
               </label>
               <button
@@ -359,7 +359,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                       value={phone}
                       onChange={(e) => setPhone(stripIndianPrefix(e.target.value))}
                       placeholder="9876543210"
-                      className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums"
+                      className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums"
                     />
                   </label>
                   <button
@@ -381,7 +381,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                       value={otp}
                       onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full h-10 px-3 rounded bg-[#F8FAFC] dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums tracking-widest"
+                      className="w-full h-10 px-3 rounded bg-[#001A2E] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums tracking-widest"
                     />
                   </label>
                   <button
@@ -397,7 +397,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
             </div>
           )}
 
-          <p className="text-[11px] text-[#64748B] dark:text-slate-400 leading-relaxed text-center pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <p className="text-[11px] text-slate-400 dark:text-slate-400 leading-relaxed text-center pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             Admin Command Center unlocks automatically when signed in with the verified administrator account.
           </p>
         </div>
