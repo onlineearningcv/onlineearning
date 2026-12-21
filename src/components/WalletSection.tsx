@@ -193,23 +193,23 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
     <div className="space-y-6">
       {/* Top Balance Summary Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5">
-          <p className="text-xs font-medium text-[#64748B] dark:text-slate-400">Available to Withdraw</p>
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5">
+          <p className="text-xs font-medium text-slate-400 dark:text-slate-400">Available to Withdraw</p>
           <p className="font-mono-nums text-2xl font-bold text-[#0D9488] dark:text-teal-400 mt-1">
             {formatINR(user.balance)}
           </p>
         </div>
-        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5">
-          <p className="text-xs font-medium text-[#64748B] dark:text-slate-400">Pending Hold Balance</p>
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5">
+          <p className="text-xs font-medium text-slate-400 dark:text-slate-400">Pending Hold Balance</p>
           <p className="font-mono-nums text-2xl font-bold text-[#D97706] dark:text-amber-400 mt-1">
             {formatINR(user.pendingHold)}
           </p>
         </div>
-        <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-5">
-          <p className="text-xs font-medium text-[#64748B] dark:text-slate-400">Saved Payment Lock</p>
+        <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5">
+          <p className="text-xs font-medium text-slate-400 dark:text-slate-400">Saved Payment Lock</p>
           <div className="flex items-center gap-1.5 mt-2">
             {hasPaidWithdrawal && <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
-            <p className="font-mono-nums text-xs font-bold text-[#0F172A] dark:text-white truncate">
+            <p className="font-mono-nums text-xs font-bold text-white dark:text-white truncate">
               {hasPaidWithdrawal
                 ? 'Verified destination active'
                 : user.savedPayment.upiId || user.savedPayment.bankAccount || 'Not configured yet'}
@@ -219,7 +219,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       </div>
 
       {!settings.withdrawalsEnabled && (
-        <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-600/50 text-sm text-amber-900 dark:text-amber-200">
+        <div className="p-4 rounded-lg bg-amber-950/40 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-600/50 text-sm text-amber-900 dark:text-amber-200">
           <strong>Withdrawals Currently Paused:</strong> Admin has temporarily disabled payout requests. Please check back later.
         </div>
       )}
@@ -227,13 +227,13 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       {/* Withdrawal Request Form */}
       <form
         onSubmit={handleSubmit}
-        className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-6"
+        className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-6"
       >
         <div>
-          <h2 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
+          <h2 className="font-display text-lg font-bold text-white dark:text-white">
             Request Withdrawal (UPI / Bank / Voucher / Recharge)
           </h2>
-          <p className="text-xs text-[#475569] dark:text-slate-400 mt-1">
+          <p className="text-xs text-slate-300 dark:text-slate-400 mt-1">
             Payouts are sent within 24–48 hours. Bank preset starts at ₹112; 107 verified 2026 recharge plans loaded.
           </p>
         </div>
@@ -250,7 +250,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                 className={`h-10 rounded-md border text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5 ${
                   method === m
                     ? 'bg-[#0F172A] border-[#0F172A] text-white dark:bg-sky-600 dark:border-sky-500'
-                    : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-300 hover:border-[#0D9488]'
+                    : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/25 dark:border-sky-400/25 text-slate-200 dark:text-slate-300 hover:border-[#0D9488]'
                 } ${!enabled ? 'opacity-60' : ''}`}
               >
                 <span>{m === 'Bank' ? 'Bank Transfer' : m === 'Voucher' ? 'Gift Voucher' : m}</span>
@@ -261,16 +261,16 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
         </div>
 
         {!isMethodEnabled && (
-          <div className="p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-800 dark:text-rose-200">
+          <div className="p-3 rounded-md bg-rose-950/40 dark:bg-rose-950/40 border border-rose-500/40 dark:border-rose-500/30 text-xs text-rose-200 dark:text-rose-200">
             <strong>{method}</strong> withdrawals are currently turned OFF by admin. Please switch to an enabled payout method.
           </div>
         )}
 
         {/* Method-specific panel */}
         {method === 'UPI' && (
-          <div className="space-y-3 pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="space-y-3 pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                 UPI ID or Phone Number
               </span>
               <div className="flex flex-wrap gap-2">
@@ -279,12 +279,12 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   value={upiId}
                   onChange={(e) => setUpiId(e.target.value)}
                   placeholder="yourname@ybl"
-                  className="flex-1 min-w-[200px] h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  className="flex-1 min-w-[200px] h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                 />
                 <button
                   type="button"
                   onClick={handleSaveUpi}
-                  className="h-10 px-4 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#0F172A] dark:text-white hover:bg-slate-100 dark:hover:bg-[#092646] cursor-pointer whitespace-nowrap"
+                  className="h-10 px-4 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white hover:bg-[#030a17] dark:hover:bg-[#092646] cursor-pointer whitespace-nowrap"
                 >
                   Save UPI ID
                 </button>
@@ -294,10 +294,10 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
         )}
 
         {method === 'Bank' && (
-          <div className="space-y-3 pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="space-y-3 pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   Account Holder Name
                 </span>
                 <input
@@ -305,11 +305,11 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   value={bankHolder}
                   onChange={(e) => setBankHolder(e.target.value)}
                   placeholder="Full name"
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
                 />
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   Account Number
                 </span>
                 <input
@@ -317,11 +317,11 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   value={bankAccount}
                   onChange={(e) => setBankAccount(e.target.value.replace(/\D/g, ''))}
                   placeholder="12-16 digits"
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
                 />
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   IFSC Code (11 chars)
                 </span>
                 <input
@@ -330,14 +330,14 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   value={bankIfsc}
                   onChange={(e) => setBankIfsc(e.target.value.toUpperCase())}
                   placeholder="SBIN0001234"
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
                 />
               </label>
             </div>
             <button
               type="button"
               onClick={handleSaveBank}
-              className="h-9 px-4 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-xs font-semibold text-[#0F172A] dark:text-white hover:bg-slate-100 dark:hover:bg-[#092646] cursor-pointer"
+              className="h-9 px-4 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white hover:bg-[#030a17] dark:hover:bg-[#092646] cursor-pointer"
             >
               Save Bank Details
             </button>
@@ -345,7 +345,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
         )}
 
         {method === 'Voucher' && (
-          <div className="space-y-4 pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="space-y-4 pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(
                 [
@@ -365,19 +365,19 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   onClick={() => setVoucherType(v.type)}
                   className={`p-4 rounded-md border text-left transition-colors cursor-pointer ${
                     voucherType === v.type
-                      ? 'border-[#0D9488] bg-teal-50/70 dark:bg-teal-900/25'
-                      : 'border-[#CBD5E1] dark:border-sky-400/25 bg-[#F8FAFC] dark:bg-[#001A2E]'
+                      ? 'border-[#0D9488] bg-teal-950/40/70 dark:bg-teal-900/25'
+                      : 'border-sky-400/25 dark:border-sky-400/25 bg-[#030a17] dark:bg-[#030a17]'
                   }`}
                 >
-                  <p className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+                  <p className="font-display text-sm font-bold text-white dark:text-white">
                     {v.type}
                   </p>
-                  <p className="text-xs text-[#475569] dark:text-slate-300 mt-1">{v.desc}</p>
+                  <p className="text-xs text-slate-300 dark:text-slate-300 mt-1">{v.desc}</p>
                 </button>
               ))}
             </div>
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                 Email for Voucher Delivery
               </span>
               <input
@@ -385,17 +385,17 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                 value={voucherEmail}
                 onChange={(e) => setVoucherEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full max-w-md h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+                className="w-full max-w-md h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
               />
             </label>
           </div>
         )}
 
         {method === 'Recharge' && (
-          <div className="space-y-4 pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="space-y-4 pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   10-Digit Mobile (Auto: {operator})
                 </span>
                 <input
@@ -404,17 +404,17 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   value={rechargeNumber}
                   onChange={(e) => handleNumberChange(e.target.value)}
                   placeholder="9876543210"
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm font-mono-nums text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white"
                 />
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   Telecom Circle / Area
                 </span>
                 <select
                   value={circle}
                   onChange={(e) => setCircle(e.target.value)}
-                  className="w-full h-10 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-sm text-[#0F172A] dark:text-white"
+                  className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm text-white dark:text-white"
                 >
                   {TELECOM_CIRCLES.map((c) => (
                     <option key={c} value={c}>
@@ -424,7 +424,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                 </select>
               </label>
               <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+                <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                   ISP Operator
                 </span>
                 <div className="grid grid-cols-4 gap-1.5">
@@ -439,7 +439,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                       className={`h-10 rounded-md border text-xs font-semibold cursor-pointer ${
                         operator === op
                           ? 'bg-[#0F172A] text-white border-[#0F172A] dark:bg-sky-600 dark:border-sky-500'
-                          : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#CBD5E1] dark:border-sky-400/25 text-[#334155] dark:text-slate-300'
+                          : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/25 dark:border-sky-400/25 text-slate-200 dark:text-slate-300'
                       }`}
                     >
                       {op}
@@ -460,7 +460,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                     className={`px-3 py-1.5 rounded-md border text-xs font-semibold cursor-pointer transition-colors ${
                       rechargeCategory === cat.id
                         ? 'bg-[#0D9488] border-[#0D9488] text-white'
-                        : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#CBD5E1] dark:border-sky-400/25 text-[#475569] dark:text-slate-300'
+                        : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/25 dark:border-sky-400/25 text-slate-300 dark:text-slate-300'
                     }`}
                   >
                     {cat.label}
@@ -472,11 +472,11 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                 value={planSearch}
                 onChange={(e) => setPlanSearch(e.target.value)}
                 placeholder="Search price or validity..."
-                className="h-9 px-3 rounded-md bg-[#F8FAFC] dark:bg-[#001A2E] border border-[#CBD5E1] dark:border-sky-400/25 text-xs text-[#0F172A] dark:text-white w-full sm:w-52"
+                className="h-9 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-xs text-white dark:text-white w-full sm:w-52"
               />
             </div>
 
-            <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+            <div className="text-[11px] text-slate-400 dark:text-slate-400">
               Showing {filteredPlans.length} of {RECHARGE_PLANS[operator].length} verified {operator} plans ({circle})
             </div>
 
@@ -488,12 +488,12 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   onClick={() => setSelectedPlanId(p.id)}
                   className={`p-3.5 rounded-md border text-left transition-colors cursor-pointer ${
                     activePlan.id === p.id
-                      ? 'border-[#0D9488] bg-teal-50/70 dark:bg-teal-900/25 ring-1 ring-[#0D9488]'
-                      : 'border-[#CBD5E1] dark:border-sky-400/20 bg-[#F8FAFC] dark:bg-[#001A2E]'
+                      ? 'border-[#0D9488] bg-teal-950/40/70 dark:bg-teal-900/25 ring-1 ring-[#0D9488]'
+                      : 'border-sky-400/25 dark:border-sky-400/20 bg-[#030a17] dark:bg-[#030a17]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="font-mono-nums text-lg font-bold text-[#0F172A] dark:text-white">
+                    <p className="font-mono-nums text-lg font-bold text-white dark:text-white">
                       ₹{p.price}
                     </p>
                     {p.tag && (
@@ -502,10 +502,10 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-200 mt-0.5">
+                  <p className="text-xs font-semibold text-white dark:text-slate-200 mt-0.5">
                     {p.validity}
                   </p>
-                  <p className="text-[11px] text-[#475569] dark:text-slate-400 mt-1 line-clamp-2">
+                  <p className="text-[11px] text-slate-300 dark:text-slate-400 mt-1 line-clamp-2">
                     {p.benefit}
                   </p>
                 </button>
@@ -516,12 +516,12 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
 
         {/* Fixed amount preset boxes (for non-recharge methods) */}
         {method !== 'Recharge' && (
-          <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0] dark:border-sky-400/20">
+          <div className="space-y-2.5 pt-2 border-t border-sky-400/20 dark:border-sky-400/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#334155] dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                 Select Fixed Payout Box ({method})
               </span>
-              <span className="text-xs text-[#64748B] dark:text-slate-400">
+              <span className="text-xs text-slate-400 dark:text-slate-400">
                 Manual amount entry disabled
               </span>
             </div>
@@ -534,7 +534,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   className={`h-12 rounded-md border font-mono-nums text-sm font-bold transition-colors cursor-pointer ${
                     selectedAmount === amt
                       ? 'bg-[#0D9488] border-[#0D9488] text-white'
-                      : 'bg-[#F8FAFC] dark:bg-[#001A2E] border-[#CBD5E1] dark:border-sky-400/25 text-[#0F172A] dark:text-white hover:border-[#0D9488]'
+                      : 'bg-[#030a17] dark:bg-[#030a17] border-sky-400/25 dark:border-sky-400/25 text-white dark:text-white hover:border-[#0D9488]'
                   }`}
                 >
                   ₹{amt}
@@ -556,15 +556,15 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       </form>
 
       {/* Withdrawal History Table */}
-      <div className="oe-theme-card bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-sky-400/20">
-          <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-white">
+      <div className="oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20">
+          <h3 className="font-display text-sm font-bold text-white dark:text-white">
             Withdrawal History
           </h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-[#F8FAFC] dark:bg-[#001A2E] text-xs font-semibold text-[#475569] dark:text-slate-400 border-b border-[#E2E8F0] dark:border-sky-400/20">
+            <thead className="bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-sky-400/20">
               <tr>
                 <th className="px-4 py-3">ID</th>
                 <th className="px-4 py-3">Method</th>
@@ -577,17 +577,17 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
               {myWithdrawals.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#64748B] dark:text-slate-400">
+                  <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-400 dark:text-slate-400">
                     No withdrawals requested yet.
                   </td>
                 </tr>
               ) : (
                 myWithdrawals.map((w) => (
-                  <tr key={w.id} className="hover:bg-slate-50 dark:hover:bg-[#092646]/40">
-                    <td className="px-4 py-3 font-mono-nums text-xs text-[#64748B] dark:text-slate-400 whitespace-nowrap">{w.id}</td>
-                    <td className="px-4 py-3 font-semibold text-[#0F172A] dark:text-white whitespace-nowrap">{w.method}</td>
-                    <td className="px-4 py-3 font-mono-nums text-xs text-[#334155] dark:text-slate-300 max-w-[260px] truncate">{w.destination}</td>
-                    <td className="px-4 py-3 text-right font-mono-nums font-bold text-[#0F172A] dark:text-white">₹{w.amount.toFixed(2)}</td>
+                  <tr key={w.id} className="hover:bg-[#030a17] dark:hover:bg-[#092646]/40">
+                    <td className="px-4 py-3 font-mono-nums text-xs text-slate-400 dark:text-slate-400 whitespace-nowrap">{w.id}</td>
+                    <td className="px-4 py-3 font-semibold text-white dark:text-white whitespace-nowrap">{w.method}</td>
+                    <td className="px-4 py-3 font-mono-nums text-xs text-slate-200 dark:text-slate-300 max-w-[260px] truncate">{w.destination}</td>
+                    <td className="px-4 py-3 text-right font-mono-nums font-bold text-white dark:text-white">₹{w.amount.toFixed(2)}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span
                         className={`text-xs font-semibold ${
@@ -601,7 +601,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                         {w.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs font-mono-nums text-[#64748B] dark:text-slate-400 whitespace-nowrap">{w.requestedAt}</td>
+                    <td className="px-4 py-3 text-xs font-mono-nums text-slate-400 dark:text-slate-400 whitespace-nowrap">{w.requestedAt}</td>
                   </tr>
                 ))
               )}
