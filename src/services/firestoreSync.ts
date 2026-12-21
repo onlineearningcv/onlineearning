@@ -291,6 +291,7 @@ export function mapUserDoc(
     location: data.location ? String(data.location) : data.city ? String(`${data.city}${data.region ? ', ' + data.region : ''}${data.country ? ', ' + data.country : ''}`) : undefined,
     deviceId: data.deviceId ? String(data.deviceId) : data.macAddress ? String(data.macAddress) : undefined,
     userAgent: data.userAgent ? String(data.userAgent) : undefined,
+    suspendedAt: data.suspendedAt ? formatTimestamp(data.suspendedAt) : undefined,
   };
 }
 
@@ -387,7 +388,7 @@ export async function fetchPublicPortalData(): Promise<{
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
-        siteLook: s.siteLook === 'ai' ? 'ai' : 'govt',
+        siteLook: 'govt',
       };
     }
   } catch (err) {
@@ -918,7 +919,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
-        siteLook: s.siteLook === 'ai' ? 'ai' : 'govt',
+        siteLook: 'govt',
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
@@ -1307,6 +1308,7 @@ export async function adminUpdateUserStatusDoc(
   try {
     await updateDoc(doc(db, 'users', uid), {
       status,
+      ...(status === 'suspended' ? { suspendedAt: Date.now() } : { suspendedAt: '' }),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -1517,7 +1519,7 @@ export async function adminDeleteNoticeDoc(id: string) {
 }
 
 export async function adminSaveSettingsDoc(settings: AppSettings) {
-  const siteLook = settings.siteLook === 'ai' ? 'ai' : 'govt';
+  const siteLook = 'govt';
   const batch = writeBatch(db);
   batch.set(doc(db, 'settings', 'portal'), {
     appVersion: clampStr(settings.appVersion, 24),
