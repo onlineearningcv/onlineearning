@@ -180,7 +180,7 @@ export default function App() {
     return [];
   });
 
-  const isDark = PLATFORM_THEMES.find((t) => t.id === activeTheme)?.isDark ?? false;
+  const isDark = true;
 
   // Public Firestore data (falls back to clean defaults until admin seeds cloud docs)
   const [notices, setNotices] = useState<NoticeItem[]>(DEFAULT_PORTAL.notices);
