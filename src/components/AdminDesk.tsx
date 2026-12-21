@@ -782,7 +782,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             <Menu className="w-4 h-4" />
           </button>
           <div className="gpe-brand-logo-slot shrink-0">
-            <BrandMark className="w-7 h-7" />
+            <BrandMark className="h-9 w-auto" />
           </div>
           <div className="truncate">
             <div className="font-bold text-sm leading-none truncate">OnlineEarning Admin</div>
