@@ -43,10 +43,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#1E293B] dark:bg-[#001A2E] dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex flex-col bg-[#001A2E] text-slate-100 transition-colors">
 
       {/* Clean 3-Zone Sticky Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#061121]/95 backdrop-blur border-b border-[#CBD5E1] dark:border-sky-400/20">
+      <header className="sticky top-0 z-40 bg-[#06192E]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20">
         <div className="max-w-[1240px] mx-auto px-4 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Brand Wordmark */}
           <button
@@ -70,8 +70,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                   onClick={() => handleNav(item.view)}
                   className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#0D9488] text-[#0F172A] dark:text-white dark:border-teal-400 font-semibold'
-                      : 'border-transparent text-[#475569] hover:text-[#0F172A] dark:text-slate-300 dark:hover:text-white'
+                      ? 'border-[#0D9488] text-white dark:text-white dark:border-teal-400 font-semibold'
+                      : 'border-transparent text-slate-300 hover:text-white dark:text-slate-300 dark:hover:text-white'
                   }`}
                 >
                   {item.label}
@@ -96,7 +96,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="hidden sm:inline-flex h-9 px-3.5 rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-[#0F172A] dark:text-white hover:bg-slate-50 dark:hover:bg-sky-950/60 text-xs sm:text-sm font-semibold items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden sm:inline-flex h-9 px-3.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-white dark:text-white hover:bg-[#001A2E] dark:hover:bg-sky-950/60 text-xs sm:text-sm font-semibold items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Login
                 </button>
@@ -114,7 +114,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle Menu"
-              className="md:hidden h-9 w-9 inline-flex items-center justify-center rounded-md border border-[#CBD5E1] dark:border-sky-400/30 text-[#0F172A] dark:text-white cursor-pointer"
+              className="md:hidden h-9 w-9 inline-flex items-center justify-center rounded-md border border-sky-400/25 dark:border-sky-400/30 text-white dark:text-white cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -123,7 +123,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-[#061121] px-4 py-3 space-y-1">
+          <div className="md:hidden border-t border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-[#061121] px-4 py-3 space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.view}
@@ -132,7 +132,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 className={`block w-full text-left px-3 py-2.5 rounded-md text-sm font-medium ${
                   currentView === item.view
                     ? 'bg-[#0D9488]/10 text-[#0D9488] dark:text-teal-300 font-semibold'
-                    : 'text-[#334155] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-sky-950/60'
+                    : 'text-slate-200 dark:text-slate-200 hover:bg-[#001A2E] dark:hover:bg-sky-950/60'
                 }`}
               >
                 {item.label}
@@ -145,7 +145,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                   setMobileMenuOpen(false);
                   onOpenAuth('login');
                 }}
-                className="sm:hidden block w-full text-left px-3 py-2.5 rounded-md text-sm font-semibold text-[#0F172A] dark:text-white hover:bg-slate-100 dark:hover:bg-sky-950/60"
+                className="sm:hidden block w-full text-left px-3 py-2.5 rounded-md text-sm font-semibold text-white dark:text-white hover:bg-[#001A2E] dark:hover:bg-sky-950/60"
               >
                 Login to Dashboard
               </button>
