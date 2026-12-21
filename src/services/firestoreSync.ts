@@ -621,6 +621,48 @@ export function subscribeTelegramSettingsAdmin(
   );
 }
 
+function formatTimestamp(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    return new Date(ms).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d{10,14}$/.test(trimmed)) {
+      const n = Number(trimmed);
+      const ms = n < 1e12 ? n * 1000 : n;
+      return new Date(ms).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+    return trimmed;
+  }
+  if (typeof raw === 'object' && raw !== null && 'seconds' in raw) {
+    const sec = Number((raw as { seconds: unknown }).seconds);
+    if (Number.isFinite(sec)) {
+      return new Date(sec * 1000).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+  }
+  return String(raw);
+}
+
 export function subscribeSubmissions(
   uid: string,
   isAdmin: boolean,
@@ -663,8 +705,8 @@ export function subscribeSubmissions(
           creditedAmount: x.creditedAmount !== undefined ? Number(x.creditedAmount) : undefined,
           adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
           status: normStatus,
-          submittedAt: String(x.submittedAt || x.createdAt || ''),
-          reviewedAt: x.reviewedAt ? String(x.reviewedAt) : undefined,
+          submittedAt: formatTimestamp(x.submittedAt ?? x.createdAt),
+          reviewedAt: x.reviewedAt ? formatTimestamp(x.reviewedAt) : undefined,
           reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
         };
       });
