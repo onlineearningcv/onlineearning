@@ -160,10 +160,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           </button>
           <div className="flex items-center gap-2">
             <span className="gpe-brand-logo-slot inline-flex">
-              <BrandMark className="w-7 h-7" rotate />
-            </span>
-            <span className="font-display font-extrabold text-base text-[#0F172A] dark:text-white">
-              Online<span className="text-[#0D9488] dark:text-teal-400">Earning</span>
+              <BrandMark className="h-10 w-auto" />
             </span>
           </div>
           <button
