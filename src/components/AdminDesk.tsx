@@ -2216,6 +2216,43 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {tab === 'settings' && (
             <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
+              {/* Login Window Style Selector (Admin Controlled) */}
+              <div className="p-3.5 rounded border border-sky-400/25 bg-[#030a17] space-y-2">
+                <div className="font-bold text-sm text-white">Login Window Style (Admin Controlled)</div>
+                <p className="text-xs text-slate-300">
+                  Choose whether visitors opening /login see the New Login Window or the Old Portal Login Window.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ loginStyle: 'new' });
+                      onToast('Login Window set to: New Portal');
+                    }}
+                    className={`px-3.5 py-1.5 rounded font-bold text-xs cursor-pointer ${
+                      (state.settings.loginStyle || 'new') === 'new'
+                        ? 'bg-[#0284C7] text-white'
+                        : 'border border-slate-700 bg-[#060d1b] text-slate-300'
+                    }`}
+                  >
+                    New Login Window
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ loginStyle: 'old' });
+                      onToast('Login Window set to: Old Portal (/old-portal/)');
+                    }}
+                    className={`px-3.5 py-1.5 rounded font-bold text-xs cursor-pointer ${
+                      state.settings.loginStyle === 'old'
+                        ? 'bg-[#0284C7] text-white'
+                        : 'border border-slate-700 bg-[#060d1b] text-slate-300'
+                    }`}
+                  >
+                    Old Portal Login Window
+                  </button>
+                </div>
+              </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="font-semibold">App Version</span>
