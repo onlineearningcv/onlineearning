@@ -431,7 +431,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'overview'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -443,7 +443,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('tasks')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Layers className="w-4 h-4 shrink-0" /> Task Manager
@@ -458,7 +458,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'tasks_create'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
               }`}
             >
               Create / Edit Task
@@ -469,7 +469,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'tasks_list'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
               }`}
             >
               Active &amp; Inactive Tasks ({state.tasks.length})
@@ -483,7 +483,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('submissions')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <ClipboardCheck className="w-4 h-4 shrink-0" /> Verifications
@@ -509,7 +509,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
                   tab === 'submissions' && subStatusFilter === st
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
                 }`}
               >
                 {st === 'all' ? 'All Statuses' : st}
@@ -536,7 +536,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1 rounded cursor-pointer ${
                   tab === 'submissions' && subCatFilter === catKey
                     ? 'bg-[#0D9488]/15 text-[#0D9488] dark:text-teal-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
                 }`}
               >
                 {label}
@@ -551,7 +551,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('withdrawals')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Wallet className="w-4 h-4 shrink-0" /> Withdrawals
@@ -583,7 +583,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                   tab === 'withdrawals' && wdFilter === k
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
                 }`}
               >
                 {lbl}
@@ -598,7 +598,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('users')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <Users className="w-4 h-4 shrink-0" /> Registered Users
@@ -625,7 +625,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                   tab === 'users' && userFilter === k
                     ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
                 }`}
               >
                 {lbl}
@@ -641,7 +641,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center justify-between px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'complaints'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <span className="flex items-center gap-2.5">
@@ -660,7 +660,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'affiliate'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <Video className="w-4 h-4 shrink-0" /> Affiliate
@@ -671,7 +671,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <button
           type="button"
           onClick={() => toggleTree('workers')}
-          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2 rounded font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
         >
           <span className="flex items-center gap-2.5">
             <UserCheck className="w-4 h-4 shrink-0" /> Staff / Workers
@@ -686,7 +686,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'workers_create'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
               }`}
             >
               Create Staff
@@ -697,7 +697,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${
                 tab === 'workers_roster'
                   ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-cyan-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#001A2E] dark:hover:bg-slate-800'
               }`}
             >
               Staff Roster ({workers.length})
@@ -712,7 +712,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'telegram'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <Bot className="w-4 h-4 shrink-0" /> Telegram Hub
@@ -724,7 +724,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'special_login'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300'
         }`}
       >
         <Star className="w-4 h-4 shrink-0" /> Special Login Task
@@ -736,7 +736,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'settings'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <Settings className="w-4 h-4 shrink-0" /> Settings
@@ -748,7 +748,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'recycle'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <Trash2 className="w-4 h-4 shrink-0" /> Recycle ({recycleItems.length})
@@ -760,7 +760,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'reports'
             ? 'bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950'
-            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+            : 'hover:bg-[#001A2E] dark:hover:bg-slate-800'
         }`}
       >
         <FileText className="w-4 h-4 shrink-0" /> Admin Reports
@@ -769,14 +769,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   );
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#060d1b] text-[#09090B] dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#001A2E] dark:bg-[#060d1b] text-white dark:text-slate-100 flex flex-col">
       {/* Sticky Command Center Header */}
-      <header className="sticky top-0 z-30 h-14 bg-white dark:bg-slate-950/95 border-b border-[#CBD5E1] dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-14 bg-[#06192E] dark:bg-slate-950/95 border-b border-sky-400/25 dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="lg:hidden p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer"
+            className="lg:hidden p-1.5 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer"
             aria-label="Toggle admin menu"
           >
             <Menu className="w-4 h-4" />
@@ -797,7 +797,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onToggleSiteLook}
-            className="px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-cyan-400/40 text-xs font-bold bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+            className="px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-cyan-400/40 text-xs font-bold bg-[#001A2E] dark:bg-slate-900 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             title="Switch between Govt Monochrome Portal and AI Modern Dark Glassmorphism"
           >
             {siteLook === 'govt' ? 'Simple View' : 'AI Modern'}
@@ -809,7 +809,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               setEmailTesterSeed('');
               setEmailTesterOpen(true);
             }}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
             title="Email Format Tester"
           >
             <MailSearch className="w-3.5 h-3.5" /> Tester
@@ -818,7 +818,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={() => navigate('reports')}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
             title="Admin Reports & PDF Export"
           >
             <Printer className="w-3.5 h-3.5" /> PDF
@@ -827,7 +827,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onOpenThemeStudio}
-            className="p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
             title="Theme Studio"
           >
             <Palette className="w-4 h-4" />
@@ -836,7 +836,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onToggleTheme}
-            className="p-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded border border-sky-400/25 dark:border-slate-700 hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
             title="Toggle Day/Night"
           >
             {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
@@ -845,7 +845,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onBackToUser}
-            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> User Desk
           </button>
@@ -862,7 +862,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
       <div className="flex-1 flex min-h-0">
         {/* Desktop Accordion Sidebar */}
-        <aside className="hidden lg:block w-60 shrink-0 bg-white dark:bg-slate-950/70 border-r border-[#CBD5E1] dark:border-sky-400/15 overflow-y-auto">
+        <aside className="hidden lg:block w-60 shrink-0 bg-[#06192E] dark:bg-slate-950/70 border-r border-sky-400/25 dark:border-sky-400/15 overflow-y-auto">
           {SidebarContent}
         </aside>
 
@@ -870,8 +870,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-40 lg:hidden flex">
             <div className="fixed inset-0 bg-slate-950/60" onClick={() => setMobileMenuOpen(false)} />
-            <aside className="relative w-64 max-w-[85vw] bg-white dark:bg-slate-950 h-full overflow-y-auto border-r border-[#CBD5E1] dark:border-slate-800">
-              <div className="p-3 border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between">
+            <aside className="relative w-64 max-w-[85vw] bg-[#06192E] dark:bg-slate-950 h-full overflow-y-auto border-r border-sky-400/25 dark:border-slate-800">
+              <div className="p-3 border-b border-sky-400/25 dark:border-slate-800 flex items-center justify-between">
                 <span className="font-bold text-sm">Admin Menu</span>
                 <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1 cursor-pointer">
                   <X className="w-4 h-4" />
@@ -897,7 +897,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <button
                   type="button"
                   onClick={onSeedDefaults}
-                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-xs font-semibold hover:bg-[#001A2E] dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Seed Default Tasks &amp; Notices
                 </button>
@@ -910,7 +910,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   ['Pending Withdrawals', String(pendingWds.length), 'text-rose-600 dark:text-rose-400'],
                   ['Open Support Tickets', String(openTickets.length), 'text-[#0D9488] dark:text-teal-400'],
                 ].map(([label, val, cls]) => (
-                  <div key={label} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4">
+                  <div key={label} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4">
                     <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
                       {label}
                     </div>
@@ -930,7 +930,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     ['Other Tasks', formatINR(hisab.otherPaid)],
                     ['Pending Liability', formatINR(hisab.pendingTotal)],
                   ].map(([lbl, val]) => (
-                    <div key={lbl} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-3.5">
+                    <div key={lbl} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-3.5">
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{lbl}</div>
                       <div className="text-lg font-bold tabular-nums mt-1">{val}</div>
                     </div>
@@ -942,7 +942,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 2. TASK MANAGER: CREATE / EDIT */}
           {tab === 'tasks_create' && (
-            <div className="max-w-2xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4">
+            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h1 className="text-lg font-bold">{taskDraft.id ? 'Edit Task' : 'Create New Task'}</h1>
                 {taskDraft.id && (
@@ -966,7 +966,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       value={taskDraft.title}
                       onChange={(e) => setTaskDraft((p) => ({ ...p, title: e.target.value }))}
                       placeholder="e.g. Fresh Gmail Micro-Task"
-                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                       required
                     />
                   </label>
@@ -977,7 +977,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       onChange={(e) =>
                         setTaskDraft((p) => ({ ...p, code: e.target.value as TaskDefinition['code'] }))
                       }
-                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                     >
                       <option value="smart_gmail">Gmail (smart_gmail)</option>
                       <option value="special_login">Special Login (special_login)</option>
@@ -996,7 +996,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       type="number"
                       value={taskDraft.minReward}
                       onChange={(e) => setTaskDraft((p) => ({ ...p, minReward: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent tabular-nums"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -1005,7 +1005,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       type="number"
                       value={taskDraft.maxReward}
                       onChange={(e) => setTaskDraft((p) => ({ ...p, maxReward: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent tabular-nums"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -1014,7 +1014,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       value={taskDraft.rewardLabel}
                       onChange={(e) => setTaskDraft((p) => ({ ...p, rewardLabel: e.target.value }))}
                       placeholder="₹14–₹35"
-                      className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     />
                   </label>
                 </div>
@@ -1024,7 +1024,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <input
                     value={taskDraft.shortDesc}
                     onChange={(e) => setTaskDraft((p) => ({ ...p, shortDesc: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
 
@@ -1034,7 +1034,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rows={3}
                     value={taskDraft.instructions || ''}
                     onChange={(e) => setTaskDraft((p) => ({ ...p, instructions: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
 
@@ -1044,7 +1044,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rows={3}
                     value={stepsText}
                     onChange={(e) => setStepsText(e.target.value)}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
 
@@ -1092,7 +1092,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 {state.tasks.map((t) => (
                   <div
                     key={t.id}
-                    className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
+                    className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
@@ -1118,14 +1118,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           setStepsText(t.steps.join('\n'));
                           setTab('tasks_create');
                         }}
-                        className="px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => onSaveTask({ ...t, active: !t.active })}
-                        className="px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
                       >
                         {t.active ? 'Pause' : 'Activate'}
                       </button>
@@ -1159,12 +1159,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   value={subSearch}
                   onChange={(e) => setSubSearch(e.target.value)}
                   placeholder="Search email, user, ID..."
-                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-60"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-xs w-60"
                 />
               </div>
 
               {filteredSubs.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-[#CBD5E1] dark:border-slate-700 rounded">
+                <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-sky-400/25 dark:border-slate-700 rounded">
                   No submissions match the current filter.
                 </div>
               ) : (
@@ -1185,7 +1185,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         className={`text-left oe-theme-card rounded border p-3 transition cursor-pointer hover:border-[#2563EB] dark:hover:border-cyan-400 ${
                           isDup
                             ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20'
-                            : 'border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70'
+                            : 'border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
@@ -1231,7 +1231,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   {(['UPI', 'Bank', 'Voucher', 'Recharge'] as const).map((m) => (
                     <label
                       key={m}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer font-semibold"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 cursor-pointer font-semibold"
                     >
                       <input
                         type="checkbox"
@@ -1244,9 +1244,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-[#CBD5E1] dark:border-slate-800 uppercase text-[10px] tracking-wider">
+                  <thead className="bg-[#001A2E] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px] tracking-wider">
                     <tr>
                       <th className="p-3">ID / Date</th>
                       <th className="p-3">Member</th>
@@ -1277,7 +1277,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                                 value={wdNotes[w.id] || ''}
                                 onChange={(e) => setWdNotes((p) => ({ ...p, [w.id]: e.target.value }))}
                                 placeholder="UTR / Code"
-                                className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent text-[11px] w-28"
+                                className="px-2 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent text-[11px] w-28"
                               />
                               <button
                                 type="button"
@@ -1316,12 +1316,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
                     placeholder="Search name, App ID, email..."
-                    className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                   />
                   <select
                     value={suspendReason}
                     onChange={(e) => setSuspendReason(e.target.value)}
-                    className="px-2 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="px-2 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                   >
                     {SUSPEND_REASON_PRESETS.map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -1330,9 +1330,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-[#CBD5E1] dark:border-slate-800 uppercase text-[10px]">
+                  <thead className="bg-[#001A2E] dark:bg-slate-950 border-b border-sky-400/25 dark:border-slate-800 uppercase text-[10px]">
                     <tr>
                       <th className="p-3 w-8">Sel</th>
                       <th className="p-3">Member / App ID</th>
@@ -1362,7 +1362,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             <select
                               value={st}
                               onChange={(e) => onUpdateUserStatus(u.id, e.target.value as UserAccountStatus)}
-                              className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                              className="px-2 py-1 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 text-[11px]"
                             >
                               <option value="active">Active</option>
                               <option value="pending_review">Pending Review</option>
@@ -1376,7 +1376,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               <button
                                 type="button"
                                 onClick={() => setInspectUid(u.id)}
-                                className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                                className="px-2 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
                               >
                                 Inspect
                               </button>
@@ -1407,7 +1407,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="space-y-3">
                 <h1 className="text-lg font-bold">Support Complaints ({state.complaints.length})</h1>
                 {state.complaints.map((c) => (
-                  <div key={c.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2 text-xs">
+                  <div key={c.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold">{c.subject}</span>
                       <span className="font-bold uppercase text-[10px]">{c.status}</span>
@@ -1420,7 +1420,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           value={replies[c.id] || ''}
                           onChange={(e) => setReplies((p) => ({ ...p, [c.id]: e.target.value }))}
                           placeholder="Write official reply..."
-                          className="flex-1 px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                          className="flex-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                         />
                         <button
                           type="button"
@@ -1456,12 +1456,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     setNoticeTitle('');
                     setNoticeMessage('');
                   }}
-                  className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2.5 text-xs"
+                  className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2.5 text-xs"
                 >
                   <select
                     value={noticeCategory}
                     onChange={(e) => setNoticeCategory(e.target.value as NoticeCategory)}
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                   >
                     <option value="whats_new">What&apos;s New (Blue)</option>
                     <option value="notification">Notifications (Teal)</option>
@@ -1471,14 +1471,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     value={noticeTitle}
                     onChange={(e) => setNoticeTitle(e.target.value)}
                     placeholder="Optional headline"
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                   <textarea
                     rows={2}
                     value={noticeMessage}
                     onChange={(e) => setNoticeMessage(e.target.value)}
                     placeholder="Notice message..."
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     required
                   />
                   <button type="submit" className="px-3 py-1.5 rounded bg-[#09090B] text-white dark:bg-sky-500 dark:text-slate-950 font-bold cursor-pointer">
@@ -1488,7 +1488,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
                 <div className="space-y-2 max-h-96 overflow-y-auto">
                   {state.notices.map((n) => (
-                    <div key={n.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3 flex items-start justify-between gap-2 text-xs">
+                    <div key={n.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#06192E] dark:bg-slate-900/70 p-3 flex items-start justify-between gap-2 text-xs">
                       <div>
                         <div className="font-bold">{n.title || n.category} <span className="font-normal text-slate-500">• {n.date}</span></div>
                         <div className="text-slate-600 dark:text-slate-300 mt-0.5">{n.message}</div>
@@ -1509,7 +1509,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <h1 className="text-lg font-bold">Creator Affiliate Videos ({state.affiliateVideos.length})</h1>
               <div className="grid md:grid-cols-2 gap-3">
                 {state.affiliateVideos.map((v) => (
-                  <div key={v.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 text-xs space-y-2">
+                  <div key={v.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 text-xs space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold">{v.userName} • {v.platform}</span>
                       <span className="font-bold uppercase">{v.status}</span>
@@ -1537,7 +1537,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 9. STAFF / WORKERS CREATE */}
           {tab === 'workers_create' && (
-            <div className="max-w-lg oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-lg oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Create Staff / Worker Account</h1>
               <form onSubmit={handleSaveWorkerForm} className="space-y-3">
                 <label className="block space-y-1">
@@ -1545,7 +1545,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <input
                     value={workerDraft.name}
                     onChange={(e) => setWorkerDraft((p) => ({ ...p, name: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     required
                   />
                 </label>
@@ -1555,7 +1555,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     type="email"
                     value={workerDraft.email}
                     onChange={(e) => setWorkerDraft((p) => ({ ...p, email: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     required
                   />
                 </label>
@@ -1564,7 +1564,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <select
                     value={workerDraft.role}
                     onChange={(e) => setWorkerDraft((p) => ({ ...p, role: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                   >
                     <option value="Junior Verifier">Junior Verifier</option>
                     <option value="Senior Verifier">Senior Verifier</option>
@@ -1610,7 +1610,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
               <div className="grid md:grid-cols-2 gap-3 text-xs">
                 {workers.map((w) => (
-                  <div key={w.uid} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2">
+                  <div key={w.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-sm">{w.name}</span>
                       <span className="uppercase text-[10px] font-bold">{w.status}</span>
@@ -1649,7 +1649,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 11. TELEGRAM HUB */}
           {tab === 'telegram' && (
-            <div className="max-w-xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold flex items-center gap-2">
                 <Bot className="w-5 h-5" /> Telegram Hub Settings
               </h1>
@@ -1672,12 +1672,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       onChange={(e) => setTgDraft((p) => ({ ...p, botToken: e.target.value }))}
                       placeholder="123456:ABC-DEF..."
                       autoComplete="off"
-                      className="flex-1 px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent font-mono"
+                      className="flex-1 px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => setShowBotToken((v) => !v)}
-                      className="px-3 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer"
+                      className="px-3 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer"
                       aria-label="Toggle token visibility"
                     >
                       {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1689,7 +1689,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <input
                     value={tgDraft.channelUrl}
                     onChange={(e) => setTgDraft((p) => ({ ...p, channelUrl: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -1697,7 +1697,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <input
                     value={tgDraft.groupUrl}
                     onChange={(e) => setTgDraft((p) => ({ ...p, groupUrl: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
                 <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
@@ -1720,7 +1720,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {/* 12. SPECIAL LOGIN TASK STANDALONE PANEL */}
           {tab === 'special_login' && (
             <div className="space-y-5 text-xs">
-              <div className="oe-theme-card rounded border border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-900/70 p-5 space-y-3">
+              <div className="oe-theme-card rounded border border-amber-300 dark:border-amber-500/40 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-3">
                 <h1 className="text-lg font-bold flex items-center gap-2">
                   <Star className="w-5 h-5 text-amber-500" /> Special Login Task Config (Daily ₹200)
                 </h1>
@@ -1740,7 +1740,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       <input
                         value={specialDraft[field]}
                         onChange={(e) => setSpecialDraft((p) => ({ ...p, [field]: e.target.value }))}
-                        className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                        className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                       />
                     </label>
                   ))}
@@ -1758,7 +1758,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <h2 className="text-sm font-bold">Member Special Login Requests ({specialRequests.length})</h2>
                 <div className="grid md:grid-cols-2 gap-3">
                   {specialRequests.map((req) => (
-                    <div key={req.uid} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 space-y-2.5">
+                    <div key={req.uid} className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="font-bold text-sm">{req.name}</div>
@@ -1773,21 +1773,21 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         <img
                           src={req.faceImage}
                           alt={`${req.name} verification`}
-                          className="w-20 h-20 object-cover rounded border border-[#CBD5E1] dark:border-slate-700"
+                          className="w-20 h-20 object-cover rounded border border-sky-400/25 dark:border-slate-700"
                         />
                       )}
                       <input
                         value={assignPassMap[req.uid] ?? (req.assignedPassword || specialConfig.adminPass)}
                         onChange={(e) => setAssignPassMap((p) => ({ ...p, [req.uid]: e.target.value }))}
                         placeholder="Assigned Shared Password"
-                        className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                        className="w-full px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                       />
                       <textarea
                         rows={2}
                         value={assignNumsMap[req.uid] ?? req.assignedNumbers.join(', ')}
                         onChange={(e) => setAssignNumsMap((p) => ({ ...p, [req.uid]: e.target.value }))}
                         placeholder="100 Mobile Numbers (comma or newline separated)"
-                        className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent font-mono"
+                        className="w-full px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent font-mono"
                       />
                       <div className="flex gap-2">
                         <button
@@ -1826,7 +1826,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 13. SETTINGS */}
           {tab === 'settings' && (
-            <div className="max-w-2xl oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+            <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
@@ -1834,7 +1834,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <input
                     value={state.settings.appVersion}
                     onChange={(e) => onUpdateSettings({ appVersion: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -1843,7 +1843,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     type="number"
                     value={state.settings.minWithdrawal}
                     onChange={(e) => onUpdateSettings({ minWithdrawal: Number(e.target.value) })}
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent tabular-nums"
                   />
                 </label>
               </div>
@@ -1899,13 +1899,13 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             <div className="space-y-3 text-xs">
               <h1 className="text-lg font-bold">Recycle Bin ({recycleItems.length})</h1>
               {recycleItems.length === 0 ? (
-                <div className="p-8 text-center text-slate-500 border border-dashed border-[#CBD5E1] dark:border-slate-700 rounded">
+                <div className="p-8 text-center text-slate-500 border border-dashed border-sky-400/25 dark:border-slate-700 rounded">
                   Recycle bin is empty.
                 </div>
               ) : (
                 <div className="space-y-2">
                   {recycleItems.map((item) => (
-                    <div key={item.id} className="oe-theme-card rounded border border-[#CBD5E1] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3 flex items-center justify-between gap-2">
+                    <div key={item.id} className="oe-theme-card rounded border border-sky-400/25 dark:border-slate-800 bg-[#06192E] dark:bg-slate-900/70 p-3 flex items-center justify-between gap-2">
                       <div>
                         <div className="font-bold">{item.label}</div>
                         <div className="text-[10px] text-slate-500 uppercase">{item.kind} • {item.deletedAt}</div>
@@ -1914,7 +1914,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         <button
                           type="button"
                           onClick={() => onRestoreRecycleItem(item)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
@@ -1945,7 +1945,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <button
                     type="button"
                     onClick={handleDownloadReportCsv}
-                    className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900 font-bold cursor-pointer"
                   >
                     Download CSV
                   </button>
@@ -1963,7 +1963,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportKind}
                   onChange={(e) => setReportKind(e.target.value as 'submissions' | 'withdrawals' | 'users')}
-                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                 >
                   <option value="submissions">Task Submissions Report</option>
                   <option value="withdrawals">Withdrawals Report</option>
@@ -1972,7 +1972,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportStatus}
                   onChange={(e) => setReportStatus(e.target.value as typeof reportStatus)}
-                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                 >
                   <option value="all">All Statuses</option>
                   <option value="Pending">Pending</option>
@@ -1983,7 +1983,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <select
                   value={reportMember}
                   onChange={(e) => setReportMember(e.target.value)}
-                  className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                 >
                   <option value="all">All Members</option>
                   {state.users.map((u) => (
@@ -1992,12 +1992,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </select>
               </div>
 
-              <div className="oe-theme-card rounded border border-[#CBD5E1] dark:border-sky-400/20 bg-white dark:bg-slate-900/70 p-4 overflow-x-auto">
+              <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-slate-900/70 p-4 overflow-x-auto">
                 <div className="text-sm font-bold mb-2">
                   OnlineEarning Official {reportKind.toUpperCase()} Report — {new Date().toLocaleDateString('en-IN')}
                 </div>
                 <table className="w-full text-left text-[11px]">
-                  <thead className="border-b border-[#CBD5E1] dark:border-slate-800 uppercase">
+                  <thead className="border-b border-sky-400/25 dark:border-slate-800 uppercase">
                     <tr>
                       <th className="py-2 pr-3">ID</th>
                       <th className="py-2 pr-3">Member</th>
@@ -2087,8 +2087,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       {activeSub && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-slate-950/60" onClick={() => setActiveSub(null)} />
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-950 h-full overflow-y-auto border-l border-[#CBD5E1] dark:border-sky-400/20 p-5 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#CBD5E1] dark:border-slate-800">
+          <div className="relative w-full max-w-md bg-[#06192E] dark:bg-slate-950 h-full overflow-y-auto border-l border-sky-400/25 dark:border-sky-400/20 p-5 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-sky-400/25 dark:border-slate-800">
               <div>
                 <div className="font-bold text-sm">{activeSub.taskTitle}</div>
                 <div className="text-[11px] text-slate-500 font-mono">{activeSub.id} • {activeSub.status}</div>
@@ -2104,7 +2104,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
             )}
 
-            <div className="space-y-2 p-3 rounded border border-[#CBD5E1] dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60">
+            <div className="space-y-2 p-3 rounded border border-sky-400/25 dark:border-slate-800 bg-[#001A2E] dark:bg-slate-900/60">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Member:</span>
                 <span className="font-bold">{activeSub.userName}</span>
@@ -2148,7 +2148,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   setInspectUid(activeSub.userId);
                   setActiveSub(null);
                 }}
-                className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 font-semibold cursor-pointer"
+                className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
               >
                 Full Inspect User
               </button>
@@ -2165,14 +2165,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
 
             {activeSub.status === 'Pending' && (
-              <div className="space-y-3 pt-3 border-t border-[#CBD5E1] dark:border-slate-800">
+              <div className="space-y-3 pt-3 border-t border-sky-400/25 dark:border-slate-800">
                 <label className="block space-y-1">
                   <span className="font-semibold">Credit Amount (₹)</span>
                   <input
                     type="number"
                     value={drawerCredit}
                     onChange={(e) => setDrawerCredit(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent tabular-nums"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent tabular-nums"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -2181,7 +2181,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     value={drawerRemark}
                     onChange={(e) => setDrawerRemark(e.target.value)}
                     placeholder="Verified & credited"
-                    className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+                    className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
                 <button
@@ -2204,7 +2204,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <select
                       value={drawerRejectReason}
                       onChange={(e) => setDrawerRejectReason(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#06192E] dark:bg-slate-900"
                     >
                       {REJECTION_REASONS.map((r) => (
                         <option key={r} value={r}>{r}</option>
@@ -2231,8 +2231,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       {/* Full Inspect User Modal */}
       {inspectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto oe-theme-card rounded border border-[#CBD5E1] dark:border-cyan-400/30 bg-white dark:bg-slate-950 p-5 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-start justify-between border-b border-[#CBD5E1] dark:border-slate-800 pb-3">
+          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto oe-theme-card rounded border border-sky-400/25 dark:border-cyan-400/30 bg-[#06192E] dark:bg-slate-950 p-5 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between border-b border-sky-400/25 dark:border-slate-800 pb-3">
               <div>
                 <h2 className="text-base font-bold">Full Inspect: {inspectedUser.name}</h2>
                 <div className="text-slate-500 font-mono">{inspectedUser.appId} • {inspectedUser.id}</div>
@@ -2242,19 +2242,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </button>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
                 <div className="text-[10px] text-slate-500">Balance</div>
                 <div className="font-bold tabular-nums">{formatINR(inspectedUser.balance)}</div>
               </div>
-              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
                 <div className="text-[10px] text-slate-500">Total Earned</div>
                 <div className="font-bold tabular-nums">{formatINR(inspectedUser.totalEarned)}</div>
               </div>
-              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
                 <div className="text-[10px] text-slate-500">Gmails</div>
                 <div className="font-bold tabular-nums">{inspectedUser.verifiedGmails}</div>
               </div>
-              <div className="p-2.5 rounded border border-[#CBD5E1] dark:border-slate-800">
+              <div className="p-2.5 rounded border border-sky-400/25 dark:border-slate-800">
                 <div className="text-[10px] text-slate-500">Status</div>
                 <div className="font-bold uppercase">{inspectedUser.status || 'active'}</div>
               </div>
@@ -2280,7 +2280,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       {/* Official Warning Modal */}
       {warnTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-md oe-theme-card rounded border border-amber-400 bg-white dark:bg-slate-950 p-5 space-y-3 text-xs shadow-2xl">
+          <div className="w-full max-w-md oe-theme-card rounded border border-amber-400 bg-[#06192E] dark:bg-slate-950 p-5 space-y-3 text-xs shadow-2xl">
             <h2 className="text-sm font-bold flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-amber-500" /> Issue Official Warning to {warnTarget.name}
             </h2>
@@ -2288,11 +2288,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               rows={3}
               value={warnText}
               onChange={(e) => setWarnText(e.target.value)}
-              className="w-full px-3 py-2 rounded border border-[#CBD5E1] dark:border-slate-700 bg-transparent"
+              className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
               placeholder="Write official warning message..."
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setWarnTarget(null)} className="px-3 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 cursor-pointer">
+              <button type="button" onClick={() => setWarnTarget(null)} className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer">
                 Cancel
               </button>
               <button
