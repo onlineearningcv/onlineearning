@@ -711,6 +711,8 @@ export function subscribeSubmissions(
           submittedAt: formatTimestamp(x.submittedAt ?? x.createdAt),
           reviewedAt: x.reviewedAt ? formatTimestamp(x.reviewedAt) : undefined,
           reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
+          reviewPhone: x.reviewPhone ? String(x.reviewPhone) : undefined,
+          reviewPhoneAt: x.reviewPhoneAt ? formatTimestamp(x.reviewPhoneAt) : undefined,
         };
       });
       items.sort((a, b) => b.id.localeCompare(a.id));
@@ -1286,6 +1288,21 @@ export async function adminRejectSubmission(
       adminRemark: clampStr(adminRemark || 'Rejected by verification desk', 300),
       reviewedAt: nowLabel(),
       reviewedBy: clampStr(reviewedBy || ADMIN_EMAIL, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `submissions/${subId}`);
+  }
+}
+
+export async function adminSaveSubmissionPhoneDoc(
+  subId: string,
+  phoneName: string
+) {
+  try {
+    await updateDoc(doc(db, 'submissions', subId), {
+      reviewPhone: clampStr(phoneName, 80),
+      reviewPhoneAt: nowLabel(),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
