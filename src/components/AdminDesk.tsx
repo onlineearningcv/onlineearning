@@ -3140,7 +3140,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       <li>Direct APK Release URL: <span className="font-mono text-emerald-300 break-all">releases/download/latest-apk/OnlineEarning.apk</span></li>
                       <li>Design &amp; screens are bundled inside the APK (offline UI) — Firebase data loads over internet.</li>
                       <li>Update popup automatically checks Firebase RTDB <span className="font-mono text-sky-300">appVersion</span> on both New and Old portals.</li>
-                      <li>Dedicated mobile app Register UI preview is shown on the right — completely rebranded to <strong>Online Earning</strong> with interactive OTP countdown, Show/Hide password, and Download APK button.</li>
+                      <li>Dedicated mobile app Register UI preview is shown on the right — exact PDF-style layout rebranded to <strong>Online Earning</strong> with fixed testing OTP <strong className="text-emerald-300 font-mono">121521</strong>, 60s countdown, Show/Hide password, and Download APK link.</li>
                     </ul>
                     <div className="pt-2 flex flex-wrap gap-2">
                       <button
