@@ -278,6 +278,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   // Filters synced to sidebar accordion trees
   const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
   const [approvedVerifyFilter, setApprovedVerifyFilter] = useState<'all' | 'mobile' | 'web'>('all');
+  const [mobileResultFilter, setMobileResultFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [subCatFilter, setSubCatFilter] = useState<SubCategoryFilter>('all');
   const [subSearch, setSubSearch] = useState('');
   const [wdFilter, setWdFilter] = useState<'all' | WithdrawalStatus>('all');
@@ -443,7 +444,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const filteredSubs = useMemo(() => {
     return state.submissions.filter((s) => {
       if (subStatusFilter !== 'all' && s.status !== subStatusFilter) return false;
-      if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'mobile' && !s.reviewPhone) return false;
+      if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'mobile') {
+        if (!s.reviewPhone) return false;
+        if (mobileResultFilter === 'fail' && s.reviewPhoneStatus !== 'fail') return false;
+        if (mobileResultFilter === 'success' && s.reviewPhoneStatus === 'fail') return false;
+      }
       if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'web' && Boolean(s.reviewPhone)) return false;
       if (subCatFilter !== 'all' && s.taskCode !== subCatFilter) return false;
       const q = subSearch.trim().toLowerCase();
@@ -457,7 +462,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         s.id.toLowerCase().includes(q)
       );
     });
-  }, [state.submissions, subStatusFilter, approvedVerifyFilter, subCatFilter, subSearch]);
+  }, [state.submissions, subStatusFilter, approvedVerifyFilter, mobileResultFilter, subCatFilter, subSearch]);
 
   const filteredWds = useMemo(() => {
     return state.withdrawals.filter((w) => wdFilter === 'all' || w.status === wdFilter);
@@ -1610,38 +1615,79 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
               {subStatusFilter === 'Approved' && (() => {
                 const approvedAll = state.submissions.filter((s) => s.status === 'Approved');
-                const mobileCount = approvedAll.filter((s) => Boolean(s.reviewPhone)).length;
+                const mobileAll = approvedAll.filter((s) => Boolean(s.reviewPhone));
+                const mobileCount = mobileAll.length;
                 const webCount = approvedAll.filter((s) => !s.reviewPhone).length;
+                const mobileSuccessCount = mobileAll.filter((s) => s.reviewPhoneStatus !== 'fail').length;
+                const mobileFailCount = mobileAll.filter((s) => s.reviewPhoneStatus === 'fail').length;
                 return (
-                  <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
-                    <span className="text-[11px] font-semibold text-emerald-300 mr-1">
-                      Approved List:
-                    </span>
-                    {(
-                      [
-                        { key: 'all', label: 'All Approved', count: approvedAll.length },
-                        { key: 'mobile', label: '📱 Mobile Verified', count: mobileCount },
-                        { key: 'web', label: '💻 Web Verified', count: webCount },
-                      ] as const
-                    ).map((opt) => (
-                      <label
-                        key={opt.key}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
-                          approvedVerifyFilter === opt.key
-                            ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100'
-                            : 'border-emerald-500/25 bg-[#060d1b] text-slate-300'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={approvedVerifyFilter === opt.key}
-                          onChange={() => setApprovedVerifyFilter(opt.key)}
-                          className="accent-emerald-500 cursor-pointer"
-                        />
-                        <span>{opt.label}</span>
-                        <span className="text-[10px] font-mono text-emerald-300">({opt.count})</span>
-                      </label>
-                    ))}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-[11px] font-semibold text-emerald-300 mr-1">
+                        Approved List:
+                      </span>
+                      {(
+                        [
+                          { key: 'all', label: 'All Approved', count: approvedAll.length },
+                          { key: 'mobile', label: '📱 Mobile Verified', count: mobileCount },
+                          { key: 'web', label: '💻 Web Verified', count: webCount },
+                        ] as const
+                      ).map((opt) => (
+                        <label
+                          key={opt.key}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                            approvedVerifyFilter === opt.key
+                              ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100'
+                              : 'border-emerald-500/25 bg-[#060d1b] text-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={approvedVerifyFilter === opt.key}
+                            onChange={() => {
+                              setApprovedVerifyFilter(opt.key);
+                              if (opt.key !== 'mobile') setMobileResultFilter('all');
+                            }}
+                            className="accent-emerald-500 cursor-pointer"
+                          />
+                          <span>{opt.label}</span>
+                          <span className="text-[10px] font-mono text-emerald-300">({opt.count})</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    {approvedVerifyFilter === 'mobile' && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs pl-2 border-l-2 border-emerald-500/40">
+                        <span className="text-[11px] font-semibold text-sky-300 mr-1">
+                          Mobile Verified:
+                        </span>
+                        {(
+                          [
+                            { key: 'all', label: 'All Mobile', count: mobileCount, cls: 'border-sky-400 bg-sky-600/25 text-sky-100' },
+                            { key: 'success', label: '✅ Success List', count: mobileSuccessCount, cls: 'border-emerald-400 bg-emerald-600/25 text-emerald-100' },
+                            { key: 'fail', label: '❌ Fail List', count: mobileFailCount, cls: 'border-rose-400 bg-rose-600/25 text-rose-100' },
+                          ] as const
+                        ).map((m) => (
+                          <label
+                            key={m.key}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                              mobileResultFilter === m.key
+                                ? m.cls
+                                : 'border-slate-700 bg-[#060d1b] text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={mobileResultFilter === m.key}
+                              onChange={() => setMobileResultFilter(m.key)}
+                              className={m.key === 'fail' ? 'accent-rose-500 cursor-pointer' : 'accent-emerald-500 cursor-pointer'}
+                            />
+                            <span>{m.label}</span>
+                            <span className="text-[10px] font-mono">({m.count})</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1694,8 +1740,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           </div>
                         )}
                         {sub.reviewPhone && (sub.status === 'Approved' || sub.status === 'Pending') && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
-                            📱 {sub.status === 'Approved' ? `Mobile Verified • ${sub.reviewPhone}` : sub.reviewPhone}
+                          <div
+                            className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                              sub.reviewPhoneStatus === 'fail'
+                                ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            }`}
+                          >
+                            {sub.reviewPhoneStatus === 'fail'
+                              ? `❌ Phone Fail • ${sub.reviewPhone}`
+                              : sub.status === 'Approved'
+                                ? `✅ Mobile Verified • ${sub.reviewPhone}`
+                                : `📱 ${sub.reviewPhone}`}
                           </div>
                         )}
                         {!sub.reviewPhone && sub.status === 'Approved' && (
@@ -3640,37 +3696,72 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     className="w-full px-3 py-2 rounded border border-emerald-400/40 bg-[#060d1b] text-white text-xs"
                   />
                 )}
-                <button
-                  type="button"
-                  disabled={savingReviewPhone}
-                  onClick={async () => {
-                    const phoneName =
-                      selectedReviewPhone === 'Other / Custom'
-                        ? customReviewPhone.trim()
-                        : selectedReviewPhone;
-                    if (!phoneName) {
-                      onToast('Please enter a phone name first.');
-                      return;
-                    }
-                    setSavingReviewPhone(true);
-                    try {
-                      await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName);
-                      setActiveSub({
-                        ...activeSub,
-                        reviewPhone: phoneName,
-                      });
-                      setPhonePickerOpen(false);
-                      onToast(`Review Success phone saved: ${phoneName}`);
-                    } catch {
-                      onToast('Could not save phone name.');
-                    } finally {
-                      setSavingReviewPhone(false);
-                    }
-                  }}
-                  className="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-                >
-                  {savingReviewPhone ? 'Saving...' : 'Submit Phone'}
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={savingReviewPhone}
+                    onClick={async () => {
+                      const phoneName =
+                        selectedReviewPhone === 'Other / Custom'
+                          ? customReviewPhone.trim()
+                          : selectedReviewPhone;
+                      if (!phoneName) {
+                        onToast('Please enter a phone name first.');
+                        return;
+                      }
+                      setSavingReviewPhone(true);
+                      try {
+                        await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName, 'success');
+                        setActiveSub({
+                          ...activeSub,
+                          reviewPhone: phoneName,
+                          reviewPhoneStatus: 'success',
+                        });
+                        setPhonePickerOpen(false);
+                        onToast(`Phone Review Success saved: ${phoneName}`);
+                      } catch {
+                        onToast('Could not save phone review.');
+                      } finally {
+                        setSavingReviewPhone(false);
+                      }
+                    }}
+                    className="py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {savingReviewPhone ? 'Saving...' : '✅ Success'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingReviewPhone}
+                    onClick={async () => {
+                      const phoneName =
+                        selectedReviewPhone === 'Other / Custom'
+                          ? customReviewPhone.trim()
+                          : selectedReviewPhone;
+                      if (!phoneName) {
+                        onToast('Please enter a phone name first.');
+                        return;
+                      }
+                      setSavingReviewPhone(true);
+                      try {
+                        await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName, 'fail');
+                        setActiveSub({
+                          ...activeSub,
+                          reviewPhone: phoneName,
+                          reviewPhoneStatus: 'fail',
+                        });
+                        setPhonePickerOpen(false);
+                        onToast(`Phone Review Fail saved: ${phoneName}`);
+                      } catch {
+                        onToast('Could not save phone review.');
+                      } finally {
+                        setSavingReviewPhone(false);
+                      }
+                    }}
+                    className="py-2 rounded bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {savingReviewPhone ? 'Saving...' : '❌ Fail'}
+                  </button>
+                </div>
               </div>
             )}
 
