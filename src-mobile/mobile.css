@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #f3f6f4;
+  color: #111827;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-x: hidden;
+}
+
+.mobile-shell {
+  width: 100%;
+  max-width: 440px;
+  min-height: 100vh;
+  margin: 0 auto;
+  background: #f8faf9;
+  position: relative;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.08);
+}
+
+.hero-arch {
+  position: relative;
+  background: linear-gradient(180deg, #e7f7de 0%, #f4fbf0 38%, #168000 38%, #2eaa00 72%, #4ccd09 100%);
+  padding: 20px 16px 38px;
+  overflow: hidden;
+  text-align: center;
+}
+
+.hero-arch::after {
+  content: "";
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  bottom: -24px;
+  height: 44px;
+  background: #ffffff;
+  border-radius: 50%;
+}
+
+.hero-amount-stroke {
+  -webkit-text-stroke: 2px #14532d;
+  text-shadow: 0 4px 0 #14532d, 0 10px 20px rgba(0, 0, 0, 0.25);
+}
+
+.about-ribbon-mobile {
+  position: relative;
+  background: linear-gradient(90deg, #54b800 0%, #37aa00 50%, #2b9800 100%);
+}
+
+.about-ribbon-mobile::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  border-top: 10px solid #37aa00;
+}
+
+.safe-bottom {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.india-flag-mini {
+  width: 26px;
+  height: 18px;
+  border-radius: 3px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.india-flag-mini span { flex: 1; display: block; }
+.india-flag-mini .s { background: #ff9933; }
+.india-flag-mini .w { background: #fff; display: flex; align-items: center; justify-content: center; }
+.india-flag-mini .w::after { content: ""; width: 4px; height: 4px; border-radius: 50%; border: 1px solid #000080; }
+.india-flag-mini .g { background: #138808; }
