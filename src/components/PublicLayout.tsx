@@ -43,10 +43,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#001A2E] text-slate-100 transition-colors">
+    <div className="min-h-screen flex flex-col bg-[#030a17] text-slate-100 transition-colors">
 
       {/* Clean 3-Zone Sticky Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-[#06192E]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20">
+      <header className="sticky top-0 z-40 bg-[#060d1b]/95 dark:bg-[#061121]/95 backdrop-blur border-b border-sky-400/25 dark:border-sky-400/20">
         <div className="max-w-[1240px] mx-auto px-4 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Brand Wordmark */}
           <button
@@ -96,7 +96,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="hidden sm:inline-flex h-9 px-3.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-white dark:text-white hover:bg-[#001A2E] dark:hover:bg-sky-950/60 text-xs sm:text-sm font-semibold items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden sm:inline-flex h-9 px-3.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-white dark:text-white hover:bg-[#030a17] dark:hover:bg-sky-950/60 text-xs sm:text-sm font-semibold items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Login
                 </button>
@@ -123,7 +123,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-sky-400/25 dark:border-sky-400/20 bg-[#06192E] dark:bg-[#061121] px-4 py-3 space-y-1">
+          <div className="md:hidden border-t border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-[#061121] px-4 py-3 space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.view}
@@ -132,7 +132,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 className={`block w-full text-left px-3 py-2.5 rounded-md text-sm font-medium ${
                   currentView === item.view
                     ? 'bg-[#0D9488]/10 text-[#0D9488] dark:text-teal-300 font-semibold'
-                    : 'text-slate-200 dark:text-slate-200 hover:bg-[#001A2E] dark:hover:bg-sky-950/60'
+                    : 'text-slate-200 dark:text-slate-200 hover:bg-[#030a17] dark:hover:bg-sky-950/60'
                 }`}
               >
                 {item.label}
@@ -145,7 +145,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                   setMobileMenuOpen(false);
                   onOpenAuth('login');
                 }}
-                className="sm:hidden block w-full text-left px-3 py-2.5 rounded-md text-sm font-semibold text-white dark:text-white hover:bg-[#001A2E] dark:hover:bg-sky-950/60"
+                className="sm:hidden block w-full text-left px-3 py-2.5 rounded-md text-sm font-semibold text-white dark:text-white hover:bg-[#030a17] dark:hover:bg-sky-950/60"
               >
                 Login to Dashboard
               </button>
@@ -161,7 +161,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
         <div className="max-w-[1240px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-sm">
           <div>
             <h3 className="text-white font-display font-bold text-base mb-2">
-              OnlineEarning · onlineearning.cv
+              OnlineEarning Official Portal
             </h3>
             <p className="text-xs leading-relaxed text-slate-400">
               Transparent digital micro-task &amp; verified earning platform with UPI, Bank Transfer, Gift Voucher, and Mobile Recharge payouts.
@@ -229,12 +229,12 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 Contact Desk
               </button>
             </p>
-            <p className="text-xs text-slate-400 mt-1.5">Domain: https://onlineearning.cv</p>
+            <p className="text-xs text-slate-400 mt-1.5">Verified Digital Micro-Task Platform</p>
             <p className="text-xs text-slate-400 mt-1">Email: onlineearning.cv@gmail.com</p>
           </div>
         </div>
         <div className="max-w-[1240px] mx-auto border-t border-slate-800 mt-8 pt-5 text-center text-xs text-slate-400">
-          Copyright &copy; 2026 OnlineEarning (onlineearning.cv). All Rights Reserved.
+          Copyright &copy; 2026 OnlineEarning. All Rights Reserved.
         </div>
       </footer>
     </div>
