@@ -148,6 +148,83 @@ export const FloatingSupportBot: React.FC = () => {
 // Keep legacy export name mapped cleanly to the new compact bot
 export const TelegramFloatingWidget = FloatingSupportBot;
 
+interface InAppUpdatePopupProps {
+  currentVersion: string;
+}
+
+export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersion }) => {
+  const [show, setShow] = useState<boolean>(() => {
+    try {
+      const seen = localStorage.getItem('oe_app_version_seen');
+      if (!seen) {
+        localStorage.setItem('oe_app_version_seen', currentVersion);
+        return false;
+      }
+      return Boolean(currentVersion && seen !== currentVersion);
+    } catch {
+      return false;
+    }
+  });
+  const [updating, setUpdating] = useState(false);
+
+  if (!show) return null;
+
+  const handleUpdateNow = () => {
+    setUpdating(true);
+    try {
+      localStorage.setItem('oe_app_version_seen', currentVersion);
+      if ('caches' in window) {
+        caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+      }
+    } catch {
+      // ignore
+    }
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 600);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-sm rounded-xl border border-emerald-400/40 bg-[#060d1b] p-5 text-center space-y-4 shadow-2xl">
+        <div className="mx-auto w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center text-white text-xl font-extrabold shadow-lg">
+          ↑
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-base font-extrabold text-white">Update Available</h3>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            A new version (<span className="font-bold text-emerald-300">{currentVersion}</span>) of Online Earning is ready. Tap below to update instantly inside the app.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <button
+            type="button"
+            disabled={updating}
+            onClick={handleUpdateNow}
+            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+          >
+            {updating ? 'Updating App...' : 'Update Now'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                localStorage.setItem('oe_app_version_seen', currentVersion);
+              } catch {
+                // ignore
+              }
+              setShow(false);
+            }}
+            className="w-full py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+          >
+            Later
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface TelegramJoinPopupProps {
   channelUrl?: string;
   groupUrl?: string;
