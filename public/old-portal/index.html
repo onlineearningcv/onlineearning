@@ -7253,6 +7253,9 @@
 
 <script id="oe-old-update-popup">
   (function () {
+    // Only show update popup inside the native Android APK, never on normal web browsers
+    var isNativeApk = Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+    if (!isNativeApk) return;
     var apkUrl = "https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk";
     function checkVer() {
       fetch("https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/appVersion.json")
