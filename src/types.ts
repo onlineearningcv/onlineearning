@@ -204,6 +204,7 @@ export interface AppSettings {
   referralBonus: number;
   siteLook?: 'govt' | 'ai';
   loginStyle?: 'new' | 'old';
+  userPortalMode?: 'new' | 'old';
 }
 
 export interface WorkerRecord {
