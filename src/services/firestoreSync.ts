@@ -713,6 +713,12 @@ export function subscribeSubmissions(
           reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
           reviewPhone: x.reviewPhone ? String(x.reviewPhone) : undefined,
           reviewPhoneAt: x.reviewPhoneAt ? formatTimestamp(x.reviewPhoneAt) : undefined,
+          reviewPhoneStatus:
+            x.reviewPhoneStatus === 'fail'
+              ? 'fail'
+              : x.reviewPhoneStatus === 'success' || x.reviewPhone
+                ? 'success'
+                : undefined,
         };
       });
       items.sort((a, b) => b.id.localeCompare(a.id));
@@ -1297,11 +1303,13 @@ export async function adminRejectSubmission(
 
 export async function adminSaveSubmissionPhoneDoc(
   subId: string,
-  phoneName: string
+  phoneName: string,
+  status: 'success' | 'fail' = 'success'
 ) {
   try {
     await updateDoc(doc(db, 'submissions', subId), {
       reviewPhone: clampStr(phoneName, 80),
+      reviewPhoneStatus: status,
       reviewPhoneAt: nowLabel(),
       updatedAt: serverTimestamp(),
     });
