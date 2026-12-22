@@ -249,17 +249,16 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
               {mode === 'signup' ? 'Create Your Account' : 'Welcome Back'}
             </h1>
             <p className="text-xs text-slate-300 dark:text-slate-400">
-              Sign in with Google, Email/Password, or Mobile OTP to sync your OnlineEarning wallet.
+              Sign in with Google or Email &amp; Password to sync your OnlineEarning wallet.
             </p>
           </div>
 
           {/* Auth Method Tabs */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
                 { id: 'google', label: 'Google', icon: KeyRound },
                 { id: 'email', label: 'Email', icon: Mail },
-                { id: 'phone', label: 'Phone OTP', icon: Phone },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
