@@ -298,6 +298,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [savingReviewPhone, setSavingReviewPhone] = useState(false);
   const [revealDrawerEmail, setRevealDrawerEmail] = useState(false);
   const [revealDrawerPw, setRevealDrawerPw] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedPw, setCopiedPw] = useState(false);
   const [pendingVerifyMode, setPendingVerifyMode] = useState<'web' | 'phone'>('web');
   const REVIEW_PHONE_PRESETS = [
     'Redmi Note 7',
@@ -525,13 +527,41 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     return state.users.find((u) => u.id === inspectUid) || null;
   }, [inspectUid, state.users]);
 
-  const copyText = async (txt: string, label: string) => {
+  const copyText = async (txt: string, label: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(txt);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      onToast(`${label} copied`);
+      return true;
     } catch {
-      // ignore
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        onToast(`${label} copied`);
+        return true;
+      } catch {
+        onToast(`Could not copy ${label}`);
+        return false;
+      }
     }
-    onToast(`${label} copied`);
   };
 
   const maskEmail = (raw?: string) => {
@@ -551,11 +581,13 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     setActiveSub(sub);
     setRevealDrawerEmail(false);
     setRevealDrawerPw(false);
+    setCopiedEmail(false);
+    setCopiedPw(false);
     setPendingVerifyMode(sub.reviewPhone ? 'phone' : 'web');
-    // Default Pending Gmail task approval credit to task minimum reward (e.g. ₹14), not highest (₹35)
+    // Default Pending Gmail task approval credit to ₹14 minimum (never ₹35 highest or ₹10 below floor)
     if (sub.status === 'Pending' && sub.taskCode === 'smart_gmail') {
       const taskDef = state.tasks.find((t) => t.code === 'smart_gmail');
-      const minAmt = taskDef?.minReward && taskDef.minReward > 0 ? taskDef.minReward : 14;
+      const minAmt = Math.max(14, taskDef?.minReward || 14);
       setDrawerCredit(String(minAmt));
     } else {
       setDrawerCredit(String(sub.creditedAmount ?? sub.amount));
@@ -3626,63 +3658,112 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <span className="font-bold">{activeSub.userName}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Submitted Email:</span>
-                <span className="flex items-center gap-1.5 font-mono font-semibold">
-                  {activeSub.submittedEmail
-                    ? revealDrawerEmail
-                      ? activeSub.submittedEmail
-                      : maskEmail(activeSub.submittedEmail)
-                    : '—'}
+                <span className="text-slate-400 shrink-0">Submitted Email:</span>
+                <span className="flex items-center gap-2 font-mono font-semibold min-w-0">
+                  <span className="truncate">
+                    {activeSub.submittedEmail
+                      ? revealDrawerEmail
+                        ? activeSub.submittedEmail
+                        : maskEmail(activeSub.submittedEmail)
+                      : '—'}
+                  </span>
                   {activeSub.submittedEmail && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setRevealDrawerEmail((v) => !v)}
-                        className="text-slate-400 hover:text-white cursor-pointer"
-                        title={revealDrawerEmail ? 'Hide email' : 'Show full email'}
-                      >
-                        {revealDrawerEmail ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                      <button type="button" onClick={() => copyText(activeSub.submittedEmail || '', 'Email')} className="cursor-pointer">
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyText(activeSub.submittedEmail || '', 'Email');
+                        if (ok) setCopiedEmail(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                        copiedEmail
+                          ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
+                          : 'bg-sky-600/20 border-sky-400/50 text-sky-200 hover:bg-sky-600/35'
+                      }`}
+                    >
+                      {copiedEmail ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" /> Copy
+                        </>
+                      )}
+                    </button>
                   )}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Submitted Password:</span>
-                <span className="flex items-center gap-1.5 font-mono font-semibold">
-                  {activeSub.submittedPassword
-                    ? revealDrawerPw
-                      ? activeSub.submittedPassword
-                      : '••••••••'
-                    : '—'}
+                <span className="text-slate-400 shrink-0">Submitted Password:</span>
+                <span className="flex items-center gap-2 font-mono font-semibold min-w-0">
+                  <span className="truncate">
+                    {activeSub.submittedPassword
+                      ? revealDrawerPw
+                        ? activeSub.submittedPassword
+                        : '••••••••'
+                      : '—'}
+                  </span>
                   {activeSub.submittedPassword && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setRevealDrawerPw((v) => !v)}
-                        className="text-slate-400 hover:text-white cursor-pointer"
-                        title={revealDrawerPw ? 'Hide password' : 'Show password'}
-                      >
-                        {revealDrawerPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                      <button type="button" onClick={() => copyText(activeSub.submittedPassword || '', 'Password')} className="cursor-pointer">
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyText(activeSub.submittedPassword || '', 'Password');
+                        if (ok) setCopiedPw(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                        copiedPw
+                          ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
+                          : 'bg-sky-600/20 border-sky-400/50 text-sky-200 hover:bg-sky-600/35'
+                      }`}
+                    >
+                      {copiedPw ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" /> Copy
+                        </>
+                      )}
+                    </button>
                   )}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block">Proof Summary:</span>
+                <span className="text-slate-400 block">Proof Summary:</span>
                 <div className="font-mono mt-0.5 break-all">{activeSub.proofSummary}</div>
               </div>
-              <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-800">
-                Submitted: {activeSub.submittedAt}
-                {activeSub.reviewedAt ? ` • Reviewed: ${activeSub.reviewedAt}` : ''}
-                {activeSub.reviewPhone ? ` • Phone: ${activeSub.reviewPhone}` : ''}
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-2 border-t border-slate-800">
+                <div className="min-w-0">
+                  Submitted: {activeSub.submittedAt}
+                  {activeSub.reviewedAt ? ` • Reviewed: ${activeSub.reviewedAt}` : ''}
+                  {activeSub.reviewPhone ? ` • Phone: ${activeSub.reviewPhone}` : ''}
+                </div>
+                {(activeSub.submittedEmail || activeSub.submittedPassword) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !(revealDrawerEmail && revealDrawerPw);
+                      setRevealDrawerEmail(next);
+                      setRevealDrawerPw(next);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                      revealDrawerEmail || revealDrawerPw
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                        : 'bg-slate-800 border-sky-400/40 text-sky-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {revealDrawerEmail || revealDrawerPw ? (
+                      <>
+                        <EyeOff className="w-4 h-4" /> Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-4 h-4" /> View
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
 
