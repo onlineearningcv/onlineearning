@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
     paths:
+      - 'src-mobile/**'
+      - 'mobile-app.html'
+      - 'vite.mobile.config.ts'
       - 'capacitor.config.json'
       - '.github/workflows/build-apk.yml'
 
@@ -29,12 +32,13 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies & build web app
+      - name: Install dependencies & build standalone mobile app
         run: |
           rm -f capacitor.config.ts
           npm install --legacy-peer-deps
           npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
-          npm run build
+          npx vite build --config vite.mobile.config.ts
+          mv mobile-dist/mobile-app.html mobile-dist/index.html
 
       - name: Initialize & sync Capacitor Android project
         run: |
@@ -62,7 +66,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Android APK (Latest)
-          body: Direct testing APK build for Online Earning (cv.onlineearning.app). Live updates sync automatically from https://onlineearning.cv.
+          body: Standalone native-style Android APK for Online Earning (directly connected to Firebase, separate from the web portal).
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
