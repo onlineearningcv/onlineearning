@@ -158,6 +158,10 @@ export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersi
 
   useEffect(() => {
     if (!currentVersion) return;
+    // Show In-App Update popup ONLY inside the native Android APK (never on normal web browsers)
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    const isNativeApk = Boolean(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+    if (!isNativeApk) return;
     try {
       const seen = localStorage.getItem('oe_app_version_seen');
       if (!seen) {
