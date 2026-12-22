@@ -5,8 +5,11 @@ on:
   push:
     branches: [ main ]
     paths:
-      - 'capacitor.config.ts'
+      - 'capacitor.config.json'
       - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -28,6 +31,7 @@ jobs:
 
       - name: Install dependencies & build web app
         run: |
+          rm -f capacitor.config.ts
           npm install --legacy-peer-deps
           npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           npm run build
@@ -44,10 +48,21 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../OnlineEarning.apk
 
       - name: Upload OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: OnlineEarning.apk
           retention-days: 30
+
+      - name: Publish Direct Download APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Online Earning Android APK (Latest)
+          body: Direct testing APK build for Online Earning (cv.onlineearning.app). Live updates sync automatically from https://onlineearning.cv.
+          files: OnlineEarning.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
