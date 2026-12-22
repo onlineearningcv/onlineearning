@@ -3737,34 +3737,73 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <div className="min-w-0">
                   Submitted: {activeSub.submittedAt}
                   {activeSub.reviewedAt ? ` • Reviewed: ${activeSub.reviewedAt}` : ''}
-                  {activeSub.reviewPhone ? ` • Phone: ${activeSub.reviewPhone}` : ''}
                 </div>
-                {(activeSub.submittedEmail || activeSub.submittedPassword) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !(revealDrawerEmail && revealDrawerPw);
-                      setRevealDrawerEmail(next);
-                      setRevealDrawerPw(next);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
-                      revealDrawerEmail || revealDrawerPw
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                        : 'bg-slate-800 border-sky-400/40 text-sky-200 hover:bg-slate-700'
-                    }`}
-                  >
-                    {revealDrawerEmail || revealDrawerPw ? (
-                      <>
-                        <EyeOff className="w-4 h-4" /> Hide
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="w-4 h-4" /> View
-                      </>
-                    )}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !(revealDrawerEmail && revealDrawerPw);
+                    setRevealDrawerEmail(next);
+                    setRevealDrawerPw(next);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                    revealDrawerEmail || revealDrawerPw
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-slate-800 border-sky-400/40 text-sky-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {revealDrawerEmail || revealDrawerPw ? (
+                    <>
+                      <EyeOff className="w-4 h-4" /> Hide
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-4 h-4" /> View
+                    </>
+                  )}
+                </button>
               </div>
+
+              {(revealDrawerEmail || revealDrawerPw) && (
+                <div className="mt-2 pt-2 border-t border-slate-800/80 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Submitted Date &amp; Time:</span>
+                    <span className="font-mono text-slate-200 font-semibold">{activeSub.submittedAt || '—'}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Web / Review Date &amp; Time:</span>
+                    <span className="font-mono text-sky-300 font-semibold">{activeSub.reviewedAt || 'Pending'}</span>
+                  </div>
+                  {activeSub.reviewPhone ? (
+                    <div
+                      className={`flex items-center justify-between gap-2 rounded px-2 py-1 border ${
+                        activeSub.reviewPhoneStatus === 'fail'
+                          ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                          : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                      }`}
+                    >
+                      <span className="font-bold">
+                        {activeSub.reviewPhoneStatus === 'fail'
+                          ? `❌ Phone Failed (${activeSub.reviewPhone}):`
+                          : `✅ Phone Verified (${activeSub.reviewPhone}):`}
+                      </span>
+                      <span className="font-mono font-bold">
+                        {activeSub.reviewPhoneAt || activeSub.reviewedAt || 'Recorded'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 text-slate-400">
+                      <span>Phone Verification:</span>
+                      <span className="font-semibold text-sky-300">Not done yet (Web Verified / Pending)</span>
+                    </div>
+                  )}
+                  {activeSub.adminRemark && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Admin Remark:</span>
+                      <span className="text-slate-200 font-semibold text-right">{activeSub.adminRemark}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -3859,10 +3898,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       setSavingReviewPhone(true);
                       try {
                         await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName, 'success');
+                        const stamp = new Date().toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
                         setActiveSub({
                           ...activeSub,
                           reviewPhone: phoneName,
                           reviewPhoneStatus: 'success',
+                          reviewPhoneAt: stamp,
                         });
                         setPhonePickerOpen(false);
                         onToast(`Phone Review Success saved: ${phoneName}`);
@@ -3891,10 +3938,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       setSavingReviewPhone(true);
                       try {
                         await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName, 'fail');
+                        const stamp = new Date().toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
                         setActiveSub({
                           ...activeSub,
                           reviewPhone: phoneName,
                           reviewPhoneStatus: 'fail',
+                          reviewPhoneAt: stamp,
                         });
                         setPhonePickerOpen(false);
                         onToast(`Phone Review Fail saved: ${phoneName}`);
