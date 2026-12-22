@@ -513,7 +513,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               How to Earn Money Online Without Investment on OnlineEarning
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              OnlineEarning (onlineearning.cv) is a verified digital micro-task and work-from-home earning portal designed for students, part-time earners, freelancers, and mobile users across India. You can start earning real money online with zero investment, no registration fees, and transparent fixed payout boxes starting at ₹100 via UPI, Bank Transfer, Gift Vouchers, and Mobile Recharge.
+              OnlineEarning is a verified digital micro-task and work-from-home earning portal designed for students, part-time earners, freelancers, and mobile users across India. You can start earning real money online with zero investment, no registration fees, and transparent fixed payout boxes starting at ₹100 via UPI, Bank Transfer, Gift Vouchers, and Mobile Recharge.
             </p>
           </div>
 
