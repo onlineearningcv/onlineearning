@@ -277,6 +277,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
   // Filters synced to sidebar accordion trees
   const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
+  const [approvedVerifyFilter, setApprovedVerifyFilter] = useState<'all' | 'mobile' | 'web'>('all');
   const [subCatFilter, setSubCatFilter] = useState<SubCategoryFilter>('all');
   const [subSearch, setSubSearch] = useState('');
   const [wdFilter, setWdFilter] = useState<'all' | WithdrawalStatus>('all');
@@ -442,18 +443,21 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const filteredSubs = useMemo(() => {
     return state.submissions.filter((s) => {
       if (subStatusFilter !== 'all' && s.status !== subStatusFilter) return false;
+      if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'mobile' && !s.reviewPhone) return false;
+      if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'web' && Boolean(s.reviewPhone)) return false;
       if (subCatFilter !== 'all' && s.taskCode !== subCatFilter) return false;
       const q = subSearch.trim().toLowerCase();
       if (!q) return true;
       return (
         s.userName.toLowerCase().includes(q) ||
         (s.submittedEmail || '').toLowerCase().includes(q) ||
+        (s.reviewPhone || '').toLowerCase().includes(q) ||
         s.taskTitle.toLowerCase().includes(q) ||
         s.proofSummary.toLowerCase().includes(q) ||
         s.id.toLowerCase().includes(q)
       );
     });
-  }, [state.submissions, subStatusFilter, subCatFilter, subSearch]);
+  }, [state.submissions, subStatusFilter, approvedVerifyFilter, subCatFilter, subSearch]);
 
   const filteredWds = useMemo(() => {
     return state.withdrawals.filter((w) => wdFilter === 'all' || w.status === wdFilter);
@@ -1592,7 +1596,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <input
                       type="checkbox"
                       checked={subStatusFilter === item.key}
-                      onChange={() => setSubStatusFilter(item.key)}
+                      onChange={() => {
+                        setSubStatusFilter(item.key);
+                        if (item.key !== 'Approved') setApprovedVerifyFilter('all');
+                      }}
                       className="accent-[#0284C7] cursor-pointer"
                     />
                     <span>{item.label}</span>
@@ -1600,6 +1607,44 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   </label>
                 ))}
               </div>
+
+              {subStatusFilter === 'Approved' && (() => {
+                const approvedAll = state.submissions.filter((s) => s.status === 'Approved');
+                const mobileCount = approvedAll.filter((s) => Boolean(s.reviewPhone)).length;
+                const webCount = approvedAll.filter((s) => !s.reviewPhone).length;
+                return (
+                  <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
+                    <span className="text-[11px] font-semibold text-emerald-300 mr-1">
+                      Approved List:
+                    </span>
+                    {(
+                      [
+                        { key: 'all', label: 'All Approved', count: approvedAll.length },
+                        { key: 'mobile', label: '📱 Mobile Verified', count: mobileCount },
+                        { key: 'web', label: '💻 Web Verified', count: webCount },
+                      ] as const
+                    ).map((opt) => (
+                      <label
+                        key={opt.key}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                          approvedVerifyFilter === opt.key
+                            ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100'
+                            : 'border-emerald-500/25 bg-[#060d1b] text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={approvedVerifyFilter === opt.key}
+                          onChange={() => setApprovedVerifyFilter(opt.key)}
+                          className="accent-emerald-500 cursor-pointer"
+                        />
+                        <span>{opt.label}</span>
+                        <span className="text-[10px] font-mono text-emerald-300">({opt.count})</span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })()}
 
               {filteredSubs.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-sky-400/25 dark:border-slate-700 rounded">
@@ -1650,7 +1695,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         )}
                         {sub.reviewPhone && (sub.status === 'Approved' || sub.status === 'Pending') && (
                           <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
-                            📱 {sub.reviewPhone}
+                            📱 {sub.status === 'Approved' ? `Mobile Verified • ${sub.reviewPhone}` : sub.reviewPhone}
+                          </div>
+                        )}
+                        {!sub.reviewPhone && sub.status === 'Approved' && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/35 text-sky-300 text-[10px] font-bold">
+                            💻 Web Verified
                           </div>
                         )}
                         <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
