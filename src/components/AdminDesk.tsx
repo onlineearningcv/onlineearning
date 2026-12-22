@@ -2263,41 +2263,97 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {tab === 'settings' && (
             <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
-              {/* Login Window Style Selector (Admin Controlled) */}
-              <div className="p-3.5 rounded border border-sky-400/25 bg-[#030a17] space-y-2">
-                <div className="font-bold text-sm text-white">Login Window Style (Admin Controlled)</div>
-                <p className="text-xs text-slate-300">
-                  Choose whether visitors opening /login see the New Login Window or the Old Portal Login Window.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdateSettings({ loginStyle: 'new' });
-                      onToast('Login Window set to: New Portal');
-                    }}
-                    className={`px-3.5 py-1.5 rounded font-bold text-xs cursor-pointer ${
-                      (state.settings.loginStyle || 'new') === 'new'
-                        ? 'bg-[#0284C7] text-white'
-                        : 'border border-slate-700 bg-[#060d1b] text-slate-300'
-                    }`}
-                  >
-                    New Login Window
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdateSettings({ loginStyle: 'old' });
-                      onToast('Login Window set to: Old Portal (/old-portal/)');
-                    }}
-                    className={`px-3.5 py-1.5 rounded font-bold text-xs cursor-pointer ${
-                      state.settings.loginStyle === 'old'
-                        ? 'bg-[#0284C7] text-white'
-                        : 'border border-slate-700 bg-[#060d1b] text-slate-300'
-                    }`}
-                  >
-                    Old Portal Login Window
-                  </button>
+              {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}
+              <div className="p-4 rounded-lg border border-sky-400/30 bg-[#030a17] space-y-4">
+                <div>
+                  <div className="font-bold text-sm text-white">Global Portal Mode (All Users)</div>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Slide to control whether users always see the <strong>NEW</strong> portal or the <strong>OLD</strong> portal.
+                  </p>
+                </div>
+
+                {/* Row 1: User Dashboard Portal Mode [NEW] [toggle] [OLD] */}
+                <div className="flex items-center justify-between gap-4 p-3 rounded-lg border border-slate-800 bg-[#060d1b]">
+                  <div>
+                    <div className="text-xs font-bold text-white">User Dashboard View</div>
+                    <div className="text-[11px] text-slate-300">
+                      Currently active for all users:{' '}
+                      <span className="font-bold text-sky-300 uppercase">
+                        {state.settings.userPortalMode === 'old' ? 'OLD PORTAL' : 'NEW PORTAL'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.userPortalMode !== 'old' ? 'text-sky-400' : 'text-slate-400'}`}>
+                      NEW
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={state.settings.userPortalMode === 'old'}
+                      onClick={() => {
+                        const next = state.settings.userPortalMode === 'old' ? 'new' : 'old';
+                        onUpdateSettings({ userPortalMode: next });
+                        onToast(`All users switched to: ${next.toUpperCase()} PORTAL`);
+                      }}
+                      className={`relative inline-flex h-8 w-16 items-center rounded-full border transition-colors cursor-pointer ${
+                        state.settings.userPortalMode === 'old'
+                          ? 'bg-gradient-to-r from-amber-500 to-rose-500 border-amber-400/60'
+                          : 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/60'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform ${
+                          state.settings.userPortalMode === 'old' ? 'translate-x-8' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.userPortalMode === 'old' ? 'text-amber-400' : 'text-slate-400'}`}>
+                      OLD
+                    </span>
+                  </div>
+                </div>
+
+                {/* Row 2: Login Window Style [NEW] [toggle] [OLD] */}
+                <div className="flex items-center justify-between gap-4 p-3 rounded-lg border border-slate-800 bg-[#060d1b]">
+                  <div>
+                    <div className="text-xs font-bold text-white">Login Window Style (/login)</div>
+                    <div className="text-[11px] text-slate-300">
+                      Currently active:{' '}
+                      <span className="font-bold text-sky-300 uppercase">
+                        {state.settings.loginStyle === 'old' ? 'OLD LOGIN' : 'NEW LOGIN'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.loginStyle !== 'old' ? 'text-sky-400' : 'text-slate-400'}`}>
+                      NEW
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={state.settings.loginStyle === 'old'}
+                      onClick={() => {
+                        const next = state.settings.loginStyle === 'old' ? 'new' : 'old';
+                        onUpdateSettings({ loginStyle: next });
+                        onToast(`Login Window switched to: ${next.toUpperCase()} PORTAL`);
+                      }}
+                      className={`relative inline-flex h-8 w-16 items-center rounded-full border transition-colors cursor-pointer ${
+                        state.settings.loginStyle === 'old'
+                          ? 'bg-gradient-to-r from-amber-500 to-rose-500 border-amber-400/60'
+                          : 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/60'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform ${
+                          state.settings.loginStyle === 'old' ? 'translate-x-8' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.loginStyle === 'old' ? 'text-amber-400' : 'text-slate-400'}`}>
+                      OLD
+                    </span>
+                  </div>
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
