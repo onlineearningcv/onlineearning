@@ -7,12 +7,12 @@ interface BrandMarkProps {
 }
 
 export const LOGO_VARIANT_NAMES = [
-  'OnlineEarning.cv Official',
-  'OnlineEarning.cv Official',
-  'OnlineEarning.cv Official',
-  'OnlineEarning.cv Official',
-  'OnlineEarning.cv Official',
-  'OnlineEarning.cv Official',
+  'Online Earning Official',
+  'Online Earning Official',
+  'Online Earning Official',
+  'Online Earning Official',
+  'Online Earning Official',
+  'Online Earning Official',
 ] as const;
 
 export const LOGO_ROTATION_KEY = 'oe_logo_idx';
@@ -27,7 +27,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
   return (
     <img
       src="/logo.png"
-      alt="OnlineEarning.cv"
+      alt="Online Earning"
       className={`${className} object-contain`}
     />
   );
