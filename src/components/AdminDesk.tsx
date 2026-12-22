@@ -3632,7 +3632,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -3653,26 +3653,38 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               >
                 <AlertTriangle className="w-3.5 h-3.5" /> Warn User
               </button>
-              {(activeSub.status === 'Approved' || activeSub.status === 'Pending') && (
-                <button
-                  type="button"
-                  onClick={() => setPhonePickerOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+              {activeSub.reviewPhone && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold border ${
+                    activeSub.reviewPhoneStatus === 'fail'
+                      ? 'bg-rose-600/20 border-rose-400/50 text-rose-200'
+                      : 'bg-emerald-600/20 border-emerald-400/50 text-emerald-200'
+                  }`}
                 >
-                  📱 Review Success • Choose Phone
-                </button>
+                  {activeSub.reviewPhoneStatus === 'fail'
+                    ? `❌ Phone Fail • ${activeSub.reviewPhone}`
+                    : `Phone Verified • ${activeSub.reviewPhone} ✅`}
+                  <button
+                    type="button"
+                    onClick={() => setPhonePickerOpen((v) => !v)}
+                    className="ml-1 text-[10px] underline opacity-80 hover:opacity-100 cursor-pointer"
+                  >
+                    {phonePickerOpen ? 'Hide' : 'Change'}
+                  </button>
+                </span>
               )}
             </div>
 
-            {(activeSub.status === 'Approved' || activeSub.status === 'Pending') && phonePickerOpen && (
+            {((activeSub.status === 'Approved' && !activeSub.reviewPhone) ||
+              ((activeSub.status === 'Approved' || activeSub.status === 'Pending') && phonePickerOpen)) && (
               <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/30 p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300">
-                    Review Success — Assign / Choose Phone
+                    Review Success — Choose Phone
                   </span>
-                  {activeSub.reviewPhone && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/40">
-                      Saved: {activeSub.reviewPhone}
+                  {!activeSub.reviewPhone && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/40">
+                      💻 Web Verified
                     </span>
                   )}
                 </div>
