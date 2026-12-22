@@ -22,6 +22,7 @@ import {
   BigScreenPreviewModal,
   FloatingSupportBot,
   NotificationCenterModal,
+  TelegramJoinPopup,
   type ScreenPreviewMode,
 } from './components/PortalOverlays';
 import { ProfileCompletionModal } from './components/ProfileCompletionModal';
@@ -889,7 +890,16 @@ export default function App() {
         />
       )}
 
-      {view === 'dashboard' && hydratedUser && (
+      {view === 'dashboard' && hydratedUser && !isAdmin && settings.userPortalMode === 'old' && (() => {
+        window.location.href = '/old-portal/index.html';
+        return (
+          <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+            <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
+            <span>Opening Old User Portal...</span>
+          </div>
+        );
+      })()}
+      {view === 'dashboard' && hydratedUser && (isAdmin || settings.userPortalMode !== 'old') && (
         <Dashboard
           user={hydratedUser}
           settings={settings}
@@ -1041,6 +1051,13 @@ export default function App() {
         onClose={() => setNotifOpen(false)}
         notices={notices}
       />
+
+      {view === 'dashboard' && hydratedUser && !isAdmin && (
+        <TelegramJoinPopup
+          channelUrl={telegramSettings.channelUrl}
+          groupUrl={telegramSettings.groupUrl}
+        />
+      )}
 
       <BigScreenPreviewModal
         mode={previewState.mode}
