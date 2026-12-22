@@ -21,6 +21,7 @@ import { LandingPage } from './components/LandingPage';
 import {
   BigScreenPreviewModal,
   FloatingSupportBot,
+  InAppUpdatePopup,
   NotificationCenterModal,
   TelegramJoinPopup,
   type ScreenPreviewMode,
@@ -1045,6 +1046,8 @@ export default function App() {
           applySiteLook(next);
         }}
       />
+
+      <InAppUpdatePopup currentVersion={settings.appVersion} />
 
       <NotificationCenterModal
         open={notifOpen}
