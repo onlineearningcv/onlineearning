@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, Bot, ExternalLink, Send, ShieldAlert, Wrench, WifiOff, X } from 'lucide-react';
 import { PORTAL_CONFIG } from '../store/portalStore';
 import type { NoticeItem } from '../types';
@@ -153,19 +153,24 @@ interface InAppUpdatePopupProps {
 }
 
 export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersion }) => {
-  const [show, setShow] = useState<boolean>(() => {
+  const [show, setShow] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  useEffect(() => {
+    if (!currentVersion) return;
     try {
       const seen = localStorage.getItem('oe_app_version_seen');
       if (!seen) {
         localStorage.setItem('oe_app_version_seen', currentVersion);
-        return false;
+        return;
       }
-      return Boolean(currentVersion && seen !== currentVersion);
+      if (seen !== currentVersion) {
+        setShow(true);
+      }
     } catch {
-      return false;
+      // ignore
     }
-  });
-  const [updating, setUpdating] = useState(false);
+  }, [currentVersion]);
 
   if (!show) return null;
 
@@ -193,7 +198,7 @@ export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersi
         <div className="space-y-1">
           <h3 className="text-base font-extrabold text-white">Update Available</h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            A new version (<span className="font-bold text-emerald-300">{currentVersion}</span>) of Online Earning is ready. Tap below to update instantly inside the app.
+            A new version (<span className="font-bold text-emerald-300">{currentVersion}</span>) of Online Earning is ready. Tap below to update instantly.
           </p>
         </div>
         <div className="space-y-2">
@@ -205,6 +210,14 @@ export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersi
           >
             {updating ? 'Updating App...' : 'Update Now'}
           </button>
+          <a
+            href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-2 rounded-lg border border-sky-400/35 bg-[#030a17] hover:bg-sky-950/50 text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            Download Latest APK <ExternalLink className="w-3.5 h-3.5" />
+          </a>
           <button
             type="button"
             onClick={() => {
