@@ -680,8 +680,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       ];
     } else {
       rows = [
-        ['App ID', 'Name', 'Status', 'Balance', 'Total Earned', 'Gmails', 'Joined'],
-        ...state.users.map((u) => [u.appId, u.name, u.status || 'active', String(u.balance), String(u.totalEarned), String(u.verifiedGmails), u.joinedAt]),
+        ['Gmail (User ID)', 'Name', 'Status', 'Balance', 'Total Earned', 'Gmails', 'Joined'],
+        ...state.users.map((u) => [u.email || u.phone || u.appId, u.name, u.status || 'active', String(u.balance), String(u.totalEarned), String(u.verifiedGmails), u.joinedAt]),
       ];
     }
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -3274,7 +3274,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 >
                   <option value="all">All Members</option>
                   {state.users.map((u) => (
-                    <option key={u.id} value={u.id}>{u.name} ({u.appId})</option>
+                    <option key={u.id} value={u.id}>{u.name} ({u.email || u.phone || u.appId})</option>
                   ))}
                 </select>
               </div>
@@ -3286,7 +3286,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <table className="w-full text-left text-[11px]">
                   <thead className="border-b border-sky-400/25 dark:border-slate-800 uppercase">
                     <tr>
-                      <th className="py-2 pr-3">ID</th>
+                      <th className="py-2 pr-3">{reportKind === 'users' ? 'Gmail (User ID)' : 'ID'}</th>
                       <th className="py-2 pr-3">Member</th>
                       <th className="py-2 pr-3">Detail</th>
                       <th className="py-2 pr-3">Amount</th>
@@ -3321,7 +3321,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     {reportKind === 'users' &&
                       state.users.map((u) => (
                         <tr key={u.id}>
-                          <td className="py-2 pr-3 font-mono">{u.appId}</td>
+                          <td className="py-2 pr-3 font-mono">{u.email || u.phone || u.appId}</td>
                           <td className="py-2 pr-3">{u.name}</td>
                           <td className="py-2 pr-3">Gmails: {u.verifiedGmails} • Joined: {u.joinedAt}</td>
                           <td className="py-2 pr-3 tabular-nums font-bold">{formatINR(u.balance)}</td>
