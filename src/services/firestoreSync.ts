@@ -390,6 +390,7 @@ export async function fetchPublicPortalData(): Promise<{
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
         loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
+        userPortalMode: s.userPortalMode === 'old' ? 'old' : 'new',
       };
     }
   } catch (err) {
@@ -922,6 +923,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
         loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
+        userPortalMode: s.userPortalMode === 'old' ? 'old' : 'new',
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
