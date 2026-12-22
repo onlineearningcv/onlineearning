@@ -693,8 +693,8 @@
       </form>
     </div>
 
-    <div class="otp-hint-bar">
-      Testing Mode Fixed OTP: <strong>121521</strong> (No SMS API linked yet)
+    <div class="otp-hint-bar" id="otpHintBar">
+      Testing Mode Fixed OTP: <strong>121521</strong> (Add Bulk Blaster API key in Admin &rarr; APK &amp; Testing for live SMS)
     </div>
 
     <!-- Recent Earnings Feed -->
@@ -786,6 +786,26 @@
 
   <script>
     const FIXED_OTP = "121521";
+    const BB_OTP_ENDPOINT = "https://bulkblaster-otp-api-ch-290441563653.asia-south1.run.app/send-otp";
+
+    function getOtpConfig() {
+      try {
+        const apiKey = (localStorage.getItem("oe_bb_apikey") || "").trim();
+        const mode = localStorage.getItem("oe_bb_mode") || "fixed";
+        const brandName = (localStorage.getItem("oe_bb_brand") || "Online Earning").trim();
+        const route = localStorage.getItem("oe_bb_route") === "SECUREOTP" ? "SECUREOTP" : "CHORHA";
+        return { apiKey, mode, brandName, route, isLive: mode === "live" && Boolean(apiKey) };
+      } catch (_) {
+        return { apiKey: "", mode: "fixed", brandName: "Online Earning", route: "CHORHA", isLive: false };
+      }
+    }
+
+    let activeOtp = FIXED_OTP;
+    const otpHintBar = document.getElementById("otpHintBar");
+    const initCfg = getOtpConfig();
+    if (otpHintBar && initCfg.isLive) {
+      otpHintBar.innerHTML = "Live SMS OTP Active: <strong>Bulk Blaster (" + initCfg.route + ")</strong> &bull; Brand: <strong>" + initCfg.brandName + "</strong>";
+    }
 
     const phoneInput = document.getElementById("phone");
     const codeInput = document.getElementById("code");
@@ -813,19 +833,10 @@
       statusMsg.className = "status-msg " + (type || "");
     }
 
-    sendCodeBtn.addEventListener("click", () => {
-      const phone = phoneInput.value.trim();
-      if (!/^\d{10}$/.test(phone)) {
-        showStatus("Please enter a valid 10-digit phone number first.", "error");
-        phoneInput.focus();
-        return;
-      }
-
+    function startCountdown() {
       let timeLeft = 60;
       sendCodeBtn.disabled = true;
       sendCodeBtn.textContent = timeLeft + "s";
-      showStatus("OTP sent! Testing mode fixed OTP is " + FIXED_OTP + ".", "info");
-
       const timer = setInterval(() => {
         timeLeft--;
         if (timeLeft <= 0) {
@@ -836,6 +847,54 @@
           sendCodeBtn.textContent = timeLeft + "s";
         }
       }, 1000);
+    }
+
+    sendCodeBtn.addEventListener("click", async () => {
+      const phone = phoneInput.value.trim();
+      if (!/^[6-9]\d{9}$/.test(phone)) {
+        showStatus("Please enter a valid 10-digit Indian mobile number first.", "error");
+        phoneInput.focus();
+        return;
+      }
+
+      const cfg = getOtpConfig();
+      if (cfg.isLive) {
+        activeOtp = String(Math.floor(100000 + Math.random() * 900000));
+        sendCodeBtn.disabled = true;
+        sendCodeBtn.textContent = "Sending...";
+        showStatus("Sending OTP via Bulk Blaster (" + cfg.route + ")...", "info");
+        try {
+          const res = await fetch(BB_OTP_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              apiKey: cfg.apiKey,
+              phone,
+              otp: activeOtp,
+              brandName: cfg.brandName,
+              route: cfg.route,
+            }),
+          });
+          const data = await res.json();
+          if (data && data.success) {
+            showStatus("OTP sent to " + phone + " via " + cfg.route + "!", "info");
+            startCountdown();
+          } else {
+            sendCodeBtn.disabled = false;
+            sendCodeBtn.textContent = "Send Code";
+            showStatus((data && data.error) || "Failed to send OTP via Bulk Blaster.", "error");
+          }
+        } catch (_) {
+          sendCodeBtn.disabled = false;
+          sendCodeBtn.textContent = "Send Code";
+          showStatus("Network error sending OTP. Check API key or connection.", "error");
+        }
+        return;
+      }
+
+      activeOtp = FIXED_OTP;
+      showStatus("OTP sent! Testing mode fixed OTP is " + FIXED_OTP + ".", "info");
+      startCountdown();
     });
 
     togglePwBtn.addEventListener("click", () => {
@@ -854,12 +913,18 @@
       const code = codeInput.value.trim();
       const pw = passwordInput.value.trim();
 
-      if (!/^\d{10}$/.test(phone)) {
-        showStatus("Enter a valid 10-digit mobile number.", "error");
+      if (!/^[6-9]\d{9}$/.test(phone)) {
+        showStatus("Enter a valid 10-digit Indian mobile number.", "error");
         return;
       }
-      if (code !== FIXED_OTP) {
-        showStatus("Invalid OTP! Testing fixed OTP is " + FIXED_OTP + ".", "error");
+      if (code !== activeOtp && code !== FIXED_OTP) {
+        const cfg = getOtpConfig();
+        showStatus(
+          cfg.isLive
+            ? "Invalid OTP. Please enter the 6-digit code sent to your phone."
+            : "Invalid OTP! Testing fixed OTP is " + FIXED_OTP + ".",
+          "error"
+        );
         codeInput.focus();
         return;
       }
@@ -868,7 +933,7 @@
         return;
       }
 
-      showStatus("OTP " + FIXED_OTP + " verified! Mobile registration UI test successful.", "success");
+      showStatus("OTP verified! Mobile registration test successful.", "success");
     });
   </script>
 </body>
