@@ -66,7 +66,7 @@ export const FloatingSupportBot: React.FC = () => {
         <div
           role="dialog"
           aria-label="OnlineEarning Support Bot"
-          className="w-[310px] max-w-[calc(100vw-2.5rem)] h-[360px] flex flex-col rounded border border-[#CBD5E1] bg-white shadow-2xl dark:border-sky-400/30 dark:bg-[#061121] overflow-hidden"
+          className="w-[310px] max-w-[calc(100vw-2.5rem)] h-[360px] flex flex-col rounded border border-sky-400/25 bg-[#060d1b] shadow-2xl dark:border-sky-400/30 dark:bg-[#061121] overflow-hidden"
         >
           <div className="px-3.5 py-2.5 bg-[#09090B] dark:bg-slate-900 text-white flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -77,7 +77,7 @@ export const FloatingSupportBot: React.FC = () => {
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close Support Bot"
-              className="p-1 rounded hover:bg-white/10 cursor-pointer"
+              className="p-1 rounded hover:bg-[#060d1b]/10 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -90,7 +90,7 @@ export const FloatingSupportBot: React.FC = () => {
                 className={`p-2.5 rounded leading-relaxed ${
                   m.role === 'user'
                     ? 'ml-8 bg-[#09090B] text-white dark:bg-sky-600'
-                    : 'mr-5 bg-[#F8FAFC] text-[#09090B] border border-[#E2E8F0] dark:bg-slate-900 dark:text-slate-100 dark:border-slate-700'
+                    : 'mr-5 bg-[#030a17] text-white border border-sky-400/20 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-700'
                 }`}
               >
                 {m.text}
@@ -98,7 +98,7 @@ export const FloatingSupportBot: React.FC = () => {
             ))}
           </div>
 
-          <div className="px-3 py-1.5 border-t border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#060d1b] flex items-center justify-between text-[11px]">
+          <div className="px-3 py-1.5 border-t border-sky-400/20 dark:border-slate-800 bg-[#030a17] dark:bg-[#060d1b] flex items-center justify-between text-[11px]">
             <a
               href={PORTAL_CONFIG.tgChannel}
               target="_blank"
@@ -107,19 +107,19 @@ export const FloatingSupportBot: React.FC = () => {
             >
               Telegram <ExternalLink className="w-3 h-3" />
             </a>
-            <span className="text-[#64748B] dark:text-slate-400 font-mono-nums">{PORTAL_CONFIG.appVersion}</span>
+            <span className="text-slate-400 dark:text-slate-400 font-mono-nums">{PORTAL_CONFIG.appVersion}</span>
           </div>
 
           <form
             onSubmit={handleSend}
-            className="p-2 border-t border-[#E2E8F0] dark:border-slate-800 flex gap-1.5 bg-white dark:bg-[#061121]"
+            className="p-2 border-t border-sky-400/20 dark:border-slate-800 flex gap-1.5 bg-[#060d1b] dark:bg-[#061121]"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask a question..."
-              className="flex-1 h-8 px-2.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#060d1b] text-xs text-[#09090B] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0D9488]"
+              className="flex-1 h-8 px-2.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-xs text-white dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0D9488]"
             />
             <button
               type="submit"
@@ -137,7 +137,7 @@ export const FloatingSupportBot: React.FC = () => {
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? 'Close Support Bot' : 'Open Support Bot'}
         title="OnlineEarning Help Bot"
-        className="oe-bot-float w-12 h-12 rounded-full bg-[#09090B] text-white border border-slate-700 shadow-lg hover:bg-slate-800 dark:bg-white dark:text-[#09090B] dark:border-slate-300 inline-flex items-center justify-center cursor-pointer transition-colors"
+        className="oe-bot-float w-12 h-12 rounded-full bg-[#09090B] text-white border border-slate-700 shadow-lg hover:bg-slate-800 dark:bg-[#060d1b] dark:text-white dark:border-slate-300 inline-flex items-center justify-center cursor-pointer transition-colors"
       >
         {open ? <X className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
       </button>
@@ -147,6 +147,78 @@ export const FloatingSupportBot: React.FC = () => {
 
 // Keep legacy export name mapped cleanly to the new compact bot
 export const TelegramFloatingWidget = FloatingSupportBot;
+
+interface TelegramJoinPopupProps {
+  channelUrl?: string;
+  groupUrl?: string;
+}
+
+export const TelegramJoinPopup: React.FC<TelegramJoinPopupProps> = ({
+  channelUrl = PORTAL_CONFIG.tgSupport,
+  groupUrl = PORTAL_CONFIG.tgSupport,
+}) => {
+  const [visible, setVisible] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oe_tg_popup_dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  if (!visible) return null;
+
+  const dismiss = () => {
+    try {
+      sessionStorage.setItem('oe_tg_popup_dismissed', '1');
+    } catch {
+      // ignore
+    }
+    setVisible(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-sm rounded-xl border border-sky-400/40 bg-[#060d1b] p-5 text-center space-y-4 shadow-2xl">
+        <div className="mx-auto w-12 h-12 rounded-full bg-gradient-to-br from-[#0284C7] to-[#38BDF8] flex items-center justify-center text-white shadow-lg">
+          <Send className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-base font-extrabold text-white">Join Official Telegram</h3>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Get instant task alerts, payment proofs, new rates, and fast admin support on Telegram.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <a
+            href={channelUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={dismiss}
+            className="w-full py-2.5 rounded-lg bg-[#0284C7] hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+          >
+            Join Telegram Channel <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          <a
+            href={groupUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={dismiss}
+            className="w-full py-2 rounded-lg border border-sky-400/35 bg-[#030a17] hover:bg-sky-950/50 text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            Join Support Group <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="w-full py-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+          >
+            Maybe Later
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 interface NotificationCenterModalProps {
   open: boolean;
@@ -163,7 +235,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
-      <div className="oe-theme-card max-h-[85vh] w-full max-w-lg overflow-hidden rounded border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 flex flex-col">
+      <div className="oe-theme-card max-h-[85vh] w-full max-w-lg overflow-hidden rounded border border-slate-200 bg-[#060d1b] shadow-2xl dark:border-slate-700 dark:bg-slate-900 flex flex-col">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
             <Bell className="h-4 w-4 text-sky-600 dark:text-sky-400" />
@@ -172,7 +244,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="rounded p-1 text-slate-500 hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
             aria-label="Close Notifications"
           >
             <X className="h-4 w-4" />
@@ -185,7 +257,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             </p>
           ) : (
             notices.map((n) => (
-              <div key={n.id} className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+              <div key={n.id} className="p-3.5 hover:bg-[#030a17] dark:hover:bg-slate-800/40">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="font-semibold uppercase text-sky-700 dark:text-sky-400">
                     {n.category.replace('_', ' ')}
@@ -225,7 +297,7 @@ export const BigScreenPreviewModal: React.FC<BigScreenPreviewModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6 text-white">
       <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-slate-900/90 p-8 text-center shadow-2xl">
-        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#060d1b]/10">
           {mode === 'maintenance' && <Wrench className="h-8 w-8 text-amber-400" />}
           {mode === 'hosting_off' && <WifiOff className="h-8 w-8 text-rose-400" />}
           {mode === 'suspended' && <ShieldAlert className="h-8 w-8 text-rose-400" />}
@@ -271,7 +343,7 @@ export const BigScreenPreviewModal: React.FC<BigScreenPreviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-white/25 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
+            className="rounded-md border border-white/25 px-4 py-2 text-xs font-semibold text-white hover:bg-[#060d1b]/10 cursor-pointer"
           >
             Exit Preview
           </button>
