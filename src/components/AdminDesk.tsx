@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
+import { adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
 import type { SiteLookMode } from '../data/themes';
 import { formatINR } from '../store/portalStore';
 import type {
@@ -289,6 +290,20 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [activeSub, setActiveSub] = useState<TaskSubmission | null>(null);
   const [drawerCredit, setDrawerCredit] = useState<string>('');
   const [drawerRemark, setDrawerRemark] = useState<string>('');
+  const [phonePickerOpen, setPhonePickerOpen] = useState(false);
+  const [selectedReviewPhone, setSelectedReviewPhone] = useState('Redmi Note 7');
+  const [customReviewPhone, setCustomReviewPhone] = useState('');
+  const [savingReviewPhone, setSavingReviewPhone] = useState(false);
+  const REVIEW_PHONE_PRESETS = [
+    'Redmi Note 7',
+    'Redmi Note 8',
+    'Redmi Note 9',
+    'Redmi Note 10',
+    'Realme Narzo',
+    'Samsung Galaxy',
+    'Vivo / Oppo',
+    'Other / Custom',
+  ];
   const [drawerRejectReason, setDrawerRejectReason] = useState<string>(REJECTION_REASONS[0]);
 
   // Registered Users Multi-Inspect & Warning modal
@@ -511,6 +526,17 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     setActiveSub(sub);
     setDrawerCredit(String(sub.creditedAmount ?? sub.amount));
     setDrawerRemark(sub.adminRemark || '');
+    setPhonePickerOpen(false);
+    if (sub.reviewPhone && REVIEW_PHONE_PRESETS.includes(sub.reviewPhone)) {
+      setSelectedReviewPhone(sub.reviewPhone);
+      setCustomReviewPhone('');
+    } else if (sub.reviewPhone) {
+      setSelectedReviewPhone('Other / Custom');
+      setCustomReviewPhone(sub.reviewPhone);
+    } else {
+      setSelectedReviewPhone('Redmi Note 7');
+      setCustomReviewPhone('');
+    }
   };
 
   const toggleUserSelection = (uid: string) => {
@@ -1620,6 +1646,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         {sub.submittedPassword && (
                           <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
                             Pass: {sub.submittedPassword}
+                          </div>
+                        )}
+                        {sub.reviewPhone && (sub.status === 'Approved' || sub.status === 'Pending') && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
+                            📱 {sub.reviewPhone}
                           </div>
                         )}
                         <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
@@ -3491,6 +3522,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-800">
                 Submitted: {activeSub.submittedAt}
                 {activeSub.reviewedAt ? ` • Reviewed: ${activeSub.reviewedAt}` : ''}
+                {activeSub.reviewPhone ? ` • Phone: ${activeSub.reviewPhone}` : ''}
               </div>
             </div>
 
@@ -3515,7 +3547,82 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               >
                 <AlertTriangle className="w-3.5 h-3.5" /> Warn User
               </button>
+              {(activeSub.status === 'Approved' || activeSub.status === 'Pending') && (
+                <button
+                  type="button"
+                  onClick={() => setPhonePickerOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  📱 Review Success • Choose Phone
+                </button>
+              )}
             </div>
+
+            {(activeSub.status === 'Approved' || activeSub.status === 'Pending') && phonePickerOpen && (
+              <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/30 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-300">
+                    Review Success — Assign / Choose Phone
+                  </span>
+                  {activeSub.reviewPhone && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/40">
+                      Saved: {activeSub.reviewPhone}
+                    </span>
+                  )}
+                </div>
+                <select
+                  value={selectedReviewPhone}
+                  onChange={(e) => setSelectedReviewPhone(e.target.value)}
+                  className="w-full px-3 py-2 rounded border border-emerald-400/40 bg-[#060d1b] text-white text-xs font-semibold"
+                >
+                  {REVIEW_PHONE_PRESETS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                {selectedReviewPhone === 'Other / Custom' && (
+                  <input
+                    type="text"
+                    value={customReviewPhone}
+                    onChange={(e) => setCustomReviewPhone(e.target.value)}
+                    placeholder="Enter phone model (e.g. Redmi Note 12)"
+                    className="w-full px-3 py-2 rounded border border-emerald-400/40 bg-[#060d1b] text-white text-xs"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={savingReviewPhone}
+                  onClick={async () => {
+                    const phoneName =
+                      selectedReviewPhone === 'Other / Custom'
+                        ? customReviewPhone.trim()
+                        : selectedReviewPhone;
+                    if (!phoneName) {
+                      onToast('Please enter a phone name first.');
+                      return;
+                    }
+                    setSavingReviewPhone(true);
+                    try {
+                      await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName);
+                      setActiveSub({
+                        ...activeSub,
+                        reviewPhone: phoneName,
+                      });
+                      setPhonePickerOpen(false);
+                      onToast(`Review Success phone saved: ${phoneName}`);
+                    } catch {
+                      onToast('Could not save phone name.');
+                    } finally {
+                      setSavingReviewPhone(false);
+                    }
+                  }}
+                  className="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {savingReviewPhone ? 'Saving...' : 'Submit Phone'}
+                </button>
+              </div>
+            )}
 
             {activeSub.status === 'Pending' && (
               <div className="space-y-3 pt-3 border-t border-sky-400/25 dark:border-slate-800">
