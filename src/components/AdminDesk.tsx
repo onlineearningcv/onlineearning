@@ -296,6 +296,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [selectedReviewPhone, setSelectedReviewPhone] = useState('Redmi Note 7');
   const [customReviewPhone, setCustomReviewPhone] = useState('');
   const [savingReviewPhone, setSavingReviewPhone] = useState(false);
+  const [revealDrawerEmail, setRevealDrawerEmail] = useState(false);
+  const [revealDrawerPw, setRevealDrawerPw] = useState(false);
+  const [pendingVerifyMode, setPendingVerifyMode] = useState<'web' | 'phone'>('web');
   const REVIEW_PHONE_PRESETS = [
     'Redmi Note 7',
     'Redmi Note 8',
@@ -531,9 +534,32 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onToast(`${label} copied`);
   };
 
+  const maskEmail = (raw?: string) => {
+    if (!raw) return '—';
+    const str = String(raw).trim();
+    const atIdx = str.indexOf('@');
+    if (atIdx <= 0) {
+      return str.length <= 4 ? str : `${str.slice(0, 4)}${'*'.repeat(Math.max(4, str.length - 4))}`;
+    }
+    const local = str.slice(0, atIdx);
+    const domain = str.slice(atIdx);
+    if (local.length <= 4) return `${local}${'*'.repeat(4)}${domain}`;
+    return `${local.slice(0, 4)}${'*'.repeat(local.length - 4)}${domain}`;
+  };
+
   const openSubDrawer = (sub: TaskSubmission) => {
     setActiveSub(sub);
-    setDrawerCredit(String(sub.creditedAmount ?? sub.amount));
+    setRevealDrawerEmail(false);
+    setRevealDrawerPw(false);
+    setPendingVerifyMode(sub.reviewPhone ? 'phone' : 'web');
+    // Default Pending Gmail task approval credit to task minimum reward (e.g. ₹14), not highest (₹35)
+    if (sub.status === 'Pending' && sub.taskCode === 'smart_gmail') {
+      const taskDef = state.tasks.find((t) => t.code === 'smart_gmail');
+      const minAmt = taskDef?.minReward && taskDef.minReward > 0 ? taskDef.minReward : 14;
+      setDrawerCredit(String(minAmt));
+    } else {
+      setDrawerCredit(String(sub.creditedAmount ?? sub.amount));
+    }
     setDrawerRemark(sub.adminRemark || '');
     setPhonePickerOpen(false);
     if (sub.reviewPhone && REVIEW_PHONE_PRESETS.includes(sub.reviewPhone)) {
@@ -1732,11 +1758,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         </div>
                         <div className="mt-2 font-bold text-xs truncate">{sub.userName}</div>
                         <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 font-mono">
-                          {sub.submittedEmail || sub.proofSummary}
+                          {sub.submittedEmail ? maskEmail(sub.submittedEmail) : sub.proofSummary}
                         </div>
                         {sub.submittedPassword && (
                           <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
-                            Pass: {sub.submittedPassword}
+                            Pass: ••••••••
                           </div>
                         )}
                         {sub.reviewPhone && (sub.status === 'Approved' || sub.status === 'Pending') && (
@@ -3601,23 +3627,51 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Submitted Email:</span>
-                <span className="flex items-center gap-1 font-mono font-semibold">
-                  {activeSub.submittedEmail || '—'}
+                <span className="flex items-center gap-1.5 font-mono font-semibold">
+                  {activeSub.submittedEmail
+                    ? revealDrawerEmail
+                      ? activeSub.submittedEmail
+                      : maskEmail(activeSub.submittedEmail)
+                    : '—'}
                   {activeSub.submittedEmail && (
-                    <button type="button" onClick={() => copyText(activeSub.submittedEmail || '', 'Email')} className="cursor-pointer">
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setRevealDrawerEmail((v) => !v)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                        title={revealDrawerEmail ? 'Hide email' : 'Show full email'}
+                      >
+                        {revealDrawerEmail ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button type="button" onClick={() => copyText(activeSub.submittedEmail || '', 'Email')} className="cursor-pointer">
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </>
                   )}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Submitted Password:</span>
-                <span className="flex items-center gap-1 font-mono font-semibold">
-                  {activeSub.submittedPassword || '—'}
+                <span className="flex items-center gap-1.5 font-mono font-semibold">
+                  {activeSub.submittedPassword
+                    ? revealDrawerPw
+                      ? activeSub.submittedPassword
+                      : '••••••••'
+                    : '—'}
                   {activeSub.submittedPassword && (
-                    <button type="button" onClick={() => copyText(activeSub.submittedPassword || '', 'Password')} className="cursor-pointer">
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setRevealDrawerPw((v) => !v)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                        title={revealDrawerPw ? 'Hide password' : 'Show password'}
+                      >
+                        {revealDrawerPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button type="button" onClick={() => copyText(activeSub.submittedPassword || '', 'Password')} className="cursor-pointer">
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </>
                   )}
                 </span>
               </div>
@@ -3779,8 +3833,75 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
             {activeSub.status === 'Pending' && (
               <div className="space-y-3 pt-3 border-t border-sky-400/25 dark:border-slate-800">
+                <div className="space-y-2 rounded-lg border border-sky-400/25 bg-[#030a17] p-3">
+                  <span className="text-xs font-bold text-sky-300 block">
+                    Verify Type (Approve As):
+                  </span>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <label
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border cursor-pointer font-semibold ${
+                        pendingVerifyMode === 'web'
+                          ? 'border-sky-400 bg-sky-600/25 text-white'
+                          : 'border-slate-700 bg-[#060d1b] text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={pendingVerifyMode === 'web'}
+                        onChange={() => setPendingVerifyMode('web')}
+                        className="accent-sky-500 cursor-pointer"
+                      />
+                      💻 Web Verified
+                    </label>
+                    <label
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border cursor-pointer font-semibold ${
+                        pendingVerifyMode === 'phone'
+                          ? 'border-emerald-400 bg-emerald-600/25 text-white'
+                          : 'border-slate-700 bg-[#060d1b] text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={pendingVerifyMode === 'phone'}
+                        onChange={() => setPendingVerifyMode('phone')}
+                        className="accent-emerald-500 cursor-pointer"
+                      />
+                      📱 Phone Verified
+                    </label>
+                  </div>
+                  {pendingVerifyMode === 'phone' && (
+                    <div className="space-y-2 pt-1">
+                      <select
+                        value={selectedReviewPhone}
+                        onChange={(e) => setSelectedReviewPhone(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded border border-emerald-400/40 bg-[#060d1b] text-white text-xs font-semibold"
+                      >
+                        {REVIEW_PHONE_PRESETS.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedReviewPhone === 'Other / Custom' && (
+                        <input
+                          type="text"
+                          value={customReviewPhone}
+                          onChange={(e) => setCustomReviewPhone(e.target.value)}
+                          placeholder="Enter phone model (e.g. Redmi Note 12)"
+                          className="w-full px-3 py-1.5 rounded border border-emerald-400/40 bg-[#060d1b] text-white text-xs"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <label className="block space-y-1">
-                  <span className="font-semibold">Credit Amount (₹)</span>
+                  <span className="font-semibold">
+                    Credit Amount (₹){' '}
+                    {activeSub.taskCode === 'smart_gmail' && (
+                      <span className="text-[10px] font-normal text-emerald-300">(Default min ₹14)</span>
+                    )}
+                  </span>
                   <input
                     type="number"
                     value={drawerCredit}
@@ -3797,19 +3918,57 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     className="w-full px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
                 </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onApproveSubmission(activeSub.id, {
-                      creditedAmount: Number(drawerCredit) || activeSub.amount,
-                      adminRemark: drawerRemark || 'Verified & credited',
-                    });
-                    setActiveSub(null);
-                  }}
-                  className="w-full py-2 rounded bg-emerald-600 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" /> Approve &amp; Credit Wallet
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const phoneName =
+                        pendingVerifyMode === 'phone'
+                          ? selectedReviewPhone === 'Other / Custom'
+                            ? customReviewPhone.trim()
+                            : selectedReviewPhone
+                          : '';
+                      if (pendingVerifyMode === 'phone' && !phoneName) {
+                        onToast('Please enter a phone model first.');
+                        return;
+                      }
+                      onApproveSubmission(activeSub.id, {
+                        creditedAmount: Number(drawerCredit) || activeSub.amount,
+                        adminRemark: drawerRemark || 'Verified & credited',
+                      });
+                      if (pendingVerifyMode === 'phone' && phoneName) {
+                        try {
+                          await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName, 'success');
+                        } catch {
+                          // non-blocking
+                        }
+                      }
+                      setActiveSub(null);
+                    }}
+                    className="w-full py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" /> Approve &amp; Credit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const phoneName =
+                        selectedReviewPhone === 'Other / Custom'
+                          ? customReviewPhone.trim()
+                          : selectedReviewPhone;
+                      try {
+                        await adminSaveSubmissionPhoneDoc(activeSub.id, phoneName || 'Redmi Note 7', 'fail');
+                      } catch {
+                        // non-blocking
+                      }
+                      onRejectSubmission(activeSub.id, drawerRemark || `Phone Fail (${phoneName || 'Redmi Note 7'})`);
+                      setActiveSub(null);
+                    }}
+                    className="w-full py-2 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    ❌ Phone Reject
+                  </button>
+                </div>
 
                 <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <label className="block space-y-1">
