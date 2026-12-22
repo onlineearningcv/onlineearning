@@ -91,6 +91,8 @@ export interface TaskSubmission {
   reviewedAt?: string;
   reviewedBy?: string;
   note?: string;
+  reviewPhone?: string;
+  reviewPhoneAt?: string;
 }
 
 export type WithdrawalMethod = 'UPI' | 'Bank' | 'Voucher' | 'Recharge';
