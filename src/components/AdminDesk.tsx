@@ -201,6 +201,76 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       window.location.href = '/old-portal/index.html';
     }, 650);
   };
+  // Bulk Blaster OTP API Settings (stored locally in admin browser — never hardcoded)
+  const [bbApiKey, setBbApiKey] = useState<string>(() => {
+    try { return localStorage.getItem('oe_bb_apikey') || ''; } catch { return ''; }
+  });
+  const [bbBrand, setBbBrand] = useState<string>(() => {
+    try { return localStorage.getItem('oe_bb_brand') || 'Online Earning'; } catch { return 'Online Earning'; }
+  });
+  const [bbRoute, setBbRoute] = useState<'CHORHA' | 'SECUREOTP'>(() => {
+    try { return localStorage.getItem('oe_bb_route') === 'SECUREOTP' ? 'SECUREOTP' : 'CHORHA'; } catch { return 'CHORHA'; }
+  });
+  const [bbMode, setBbMode] = useState<'fixed' | 'live'>(() => {
+    try { return localStorage.getItem('oe_bb_mode') === 'live' ? 'live' : 'fixed'; } catch { return 'fixed'; }
+  });
+  const [bbShowKey, setBbShowKey] = useState(false);
+  const [bbTestPhone, setBbTestPhone] = useState('');
+  const [bbTestLoading, setBbTestLoading] = useState(false);
+  const [bbTestResp, setBbTestResp] = useState<string>('');
+  const [bbIframeKey, setBbIframeKey] = useState(0);
+  const saveBbSettings = () => {
+    try {
+      localStorage.setItem('oe_bb_apikey', bbApiKey.trim());
+      localStorage.setItem('oe_bb_brand', bbBrand.trim() || 'Online Earning');
+      localStorage.setItem('oe_bb_route', bbRoute);
+      localStorage.setItem('oe_bb_mode', bbMode);
+      setBbIframeKey((k) => k + 1);
+      onToast(
+        bbMode === 'live' && bbApiKey.trim()
+          ? `Saved! Live Bulk Blaster OTP (${bbRoute}) active.`
+          : 'Saved! Testing fixed OTP (121521) active.'
+      );
+    } catch {
+      onToast('Could not save settings in browser storage.');
+    }
+  };
+  const sendBbTestOtp = async () => {
+    const phone = bbTestPhone.replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      setBbTestResp('Error: Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (bbMode !== 'live' || !bbApiKey.trim()) {
+      setBbTestResp(`Testing Mode: Simulated OTP 121521 for ${phone} (no API key needed).`);
+      onToast('Testing OTP: 121521');
+      return;
+    }
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    setBbTestLoading(true);
+    setBbTestResp(`Sending OTP via Bulk Blaster (${bbRoute})...`);
+    try {
+      const res = await fetch('https://bulkblaster-otp-api-ch-290441563653.asia-south1.run.app/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: bbApiKey.trim(),
+          phone,
+          otp,
+          brandName: bbBrand.trim() || 'Online Earning',
+          route: bbRoute,
+        }),
+      });
+      const data = await res.json();
+      setBbTestResp(JSON.stringify({ status: res.status, otp_generated: otp, response: data }, null, 2));
+      if (data.success) onToast(`OTP sent to ${phone} via ${bbRoute}!`);
+      else onToast(data.error || 'OTP API returned error.');
+    } catch (err) {
+      setBbTestResp(`Network Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBbTestLoading(false);
+    }
+  };
   const [openTree, setOpenTree] = useState<AccordionKey>('submissions');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -3166,6 +3236,135 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       </a>
                     </div>
                   </div>
+
+                  {/* Bulk Blaster Brand Name OTP API Card */}
+                  <div className="rounded-xl bg-[#071528] border border-purple-400/30 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                        Bulk Blaster OTP API
+                      </h2>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          bbMode === 'live' && bbApiKey.trim()
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                        }`}
+                      >
+                        {bbMode === 'live' && bbApiKey.trim() ? `LIVE • ${bbRoute}` : 'FIXED OTP • 121521'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Endpoint: <span className="font-mono text-sky-300 break-all">bulkblaster-otp-api-ch-290441563653.asia-south1.run.app/send-otp</span>
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBbMode('fixed')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                          bbMode === 'fixed'
+                            ? 'bg-amber-600/30 border-amber-400 text-amber-200'
+                            : 'bg-slate-900 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        Fixed OTP (121521)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBbMode('live')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                          bbMode === 'live'
+                            ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200'
+                            : 'bg-slate-900 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        Live Bulk Blaster
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div>
+                        <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                          Bulk Blaster API Key (saved locally in browser)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type={bbShowKey ? 'text' : 'password'}
+                            value={bbApiKey}
+                            onChange={(e) => setBbApiKey(e.target.value)}
+                            placeholder="Paste your apiKey from Bulk Blaster dashboard"
+                            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-none focus:border-sky-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setBbShowKey((v) => !v)}
+                            className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                            title={bbShowKey ? 'Hide key' : 'Show key'}
+                          >
+                            {bbShowKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-slate-300 font-semibold mb-1">Brand Name</label>
+                          <input
+                            type="text"
+                            value={bbBrand}
+                            onChange={(e) => setBbBrand(e.target.value)}
+                            maxLength={30}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-300 font-semibold mb-1">Sender Route</label>
+                          <select
+                            value={bbRoute}
+                            onChange={(e) => setBbRoute(e.target.value === 'SECUREOTP' ? 'SECUREOTP' : 'CHORHA')}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-400"
+                          >
+                            <option value="CHORHA">CHORHA (DLT Primary)</option>
+                            <option value="SECUREOTP">SecureOTP (Route 2)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={saveBbSettings}
+                        className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Save OTP Settings &amp; Sync Preview
+                      </button>
+
+                      <div className="pt-2 border-t border-slate-800 space-y-2">
+                        <div className="flex gap-2">
+                          <input
+                            type="tel"
+                            value={bbTestPhone}
+                            onChange={(e) => setBbTestPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                            placeholder="10-digit test mobile no."
+                            maxLength={10}
+                            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={bbTestLoading}
+                            onClick={sendBbTestOtp}
+                            className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                          >
+                            {bbTestLoading ? 'Sending...' : 'Test OTP'}
+                          </button>
+                        </div>
+                        {bbTestResp && (
+                          <pre className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-emerald-300 font-mono whitespace-pre-wrap break-all max-h-40 overflow-auto">
+                            {bbTestResp}
+                          </pre>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="lg:col-span-7 flex flex-col items-center">
@@ -3182,6 +3381,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       </a>
                     </div>
                     <iframe
+                      key={bbIframeKey}
                       title="Online Earning Mobile App Register UI Preview"
                       src="/apk-register-preview.html"
                       className="w-full h-[680px] rounded-[20px] bg-white border-0"
