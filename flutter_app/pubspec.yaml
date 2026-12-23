@@ -1,7 +1,7 @@
 name: online_earning_app
 description: Online Earning — Native Flutter Android App (Direct Firebase, No WebView)
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+4
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -20,6 +20,14 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/logo.png"
+  adaptive_icon_background: "#030a17"
+  adaptive_icon_foreground: "assets/logo.png"
 
 flutter:
   uses-material-design: true
