@@ -51,26 +51,10 @@ jobs:
           fi
           if grep -q "minSdk = " android/app/build.gradle.kts 2>/dev/null; then
             sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle.kts
-            python3 - <<'PY'
-p = "android/app/build.gradle.kts"
-s = open(p).read()
-if "isCoreLibraryDesugaringEnabled" not in s:
-    s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true")
-if "desugar_jdk_libs" not in s:
-    s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-open(p, "w").write(s)
-PY
+            python3 -c 'p="android/app/build.gradle.kts"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true") if "isCoreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
           elif grep -q "minSdk " android/app/build.gradle 2>/dev/null; then
             sed -i 's/minSdk .*/minSdk 23/' android/app/build.gradle
-            python3 - <<'PY'
-p = "android/app/build.gradle"
-s = open(p).read()
-if "coreLibraryDesugaringEnabled" not in s:
-    s = s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true")
-if "desugar_jdk_libs" not in s:
-    s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
-open(p, "w").write(s)
-PY
+            python3 -c 'p="android/app/build.gradle"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true") if "coreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring \"com.android.tools:desugar_jdk_libs:2.1.4\"\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
           fi
 
       - name: Build Native Flutter Admin Release APK
