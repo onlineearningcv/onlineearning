@@ -3051,7 +3051,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                                               {sub.taskTitle || sub.taskCode}
                                             </div>
                                             <div className="text-[11px] text-slate-300 font-mono truncate">
-                                              Submitted: {sub.submittedEmail} • {sub.submittedAt || '—'}
+                                              Submitted: {maskEmail(sub.submittedEmail)} • {sub.submittedAt || '—'}
                                             </div>
                                           </div>
                                           <div className="flex items-center gap-2 shrink-0">
@@ -3311,7 +3311,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           <tr key={s.id}>
                             <td className="py-2 pr-3 font-mono">{s.id}</td>
                             <td className="py-2 pr-3">{s.userName}</td>
-                            <td className="py-2 pr-3">{s.submittedEmail || s.taskTitle}</td>
+                            <td className="py-2 pr-3">{s.submittedEmail ? maskEmail(s.submittedEmail) : s.taskTitle}</td>
                             <td className="py-2 pr-3 tabular-nums font-bold">{formatINR(s.creditedAmount ?? s.amount)}</td>
                             <td className="py-2 font-bold">{s.status}</td>
                           </tr>
@@ -3363,7 +3363,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download User APK (v1.4.0)
+                    <Download className="w-4 h-4" /> Download User APK (v1.5.0)
                   </a>
                   <a
                     href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
@@ -3371,7 +3371,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download Admin APK (OE Admin)
+                    <Download className="w-4 h-4" /> Download Admin APK (v1.1.0)
                   </a>
                   <a
                     href="/apk-register-preview.html"
@@ -4345,7 +4345,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         </div>
                         {s.submittedEmail && (
                           <div className="flex items-center justify-between gap-2 text-[11px] text-sky-300">
-                            <span className="truncate">{s.submittedEmail}</span>
+                            <span className="truncate font-mono">{maskEmail(s.submittedEmail)}</span>
                             <button
                               type="button"
                               onClick={() => copyText(s.submittedEmail || '', 'Submitted Gmail')}
@@ -4357,7 +4357,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         )}
                         {s.submittedPassword && (
                           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 font-mono">
-                            <span className="truncate">Pass: {s.submittedPassword}</span>
+                            <span className="truncate">Pass: ••••••••</span>
                             <button
                               type="button"
                               onClick={() => copyText(s.submittedPassword || '', 'Password')}
