@@ -300,7 +300,8 @@ export default function App() {
   };
 
   const handleToggleDarkLight = () => {
-    setActiveTheme((prev) => (prev === 'light-clean' ? 'emerald-fintech' : 'light-clean'));
+    // Permanent dark theme — light-clean theme removed per user design requirement
+    setActiveTheme('default');
   };
 
   const handleToggleSiteLook = async () => {
@@ -601,6 +602,8 @@ export default function App() {
     taskTitle: string;
     proofSummary: string;
     amount: number;
+    submittedEmail?: string;
+    submittedPassword?: string;
   }) => {
     if (!hydratedUser) return;
     const subId = await createSubmissionDoc(hydratedUser, payload);
