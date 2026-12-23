@@ -871,18 +871,25 @@ export default function App() {
     !hydratedUser?.phone &&
     (view === 'dashboard' || view === 'admin');
 
+  const redirectOldAuth = view === 'auth' && settings.loginStyle === 'old';
+  const redirectOldDashboard =
+    view === 'dashboard' && Boolean(hydratedUser) && !isAdmin && settings.userPortalMode === 'old';
+
+  useEffect(() => {
+    if (redirectOldAuth || redirectOldDashboard) {
+      window.location.replace('/old-portal/index.html');
+    }
+  }, [redirectOldAuth, redirectOldDashboard]);
+
   return (
     <>
-      {view === 'auth' && settings.loginStyle === 'old' && (() => {
-        window.location.href = '/old-portal/index.html';
-        return (
-          <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
-            <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
-            <span>Opening Old Portal Login Window...</span>
-          </div>
-        );
-      })()}
-      {view === 'auth' && settings.loginStyle !== 'old' && (
+      {redirectOldAuth && (
+        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+          <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
+          <span>Opening Old Portal Login Window...</span>
+        </div>
+      )}
+      {view === 'auth' && !redirectOldAuth && (
         <AuthPortal
           initialMode={authMode}
           onBack={() => navigateWithHistory('landing')}
@@ -894,16 +901,13 @@ export default function App() {
         />
       )}
 
-      {view === 'dashboard' && hydratedUser && !isAdmin && settings.userPortalMode === 'old' && (() => {
-        window.location.href = '/old-portal/index.html';
-        return (
-          <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
-            <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
-            <span>Opening Old User Portal...</span>
-          </div>
-        );
-      })()}
-      {view === 'dashboard' && hydratedUser && (isAdmin || settings.userPortalMode !== 'old') && (
+      {redirectOldDashboard && (
+        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+          <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
+          <span>Opening Old User Portal...</span>
+        </div>
+      )}
+      {view === 'dashboard' && hydratedUser && !redirectOldDashboard && (
         <Dashboard
           user={hydratedUser}
           settings={settings}

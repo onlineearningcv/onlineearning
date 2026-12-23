@@ -2663,6 +2663,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     </span>
                   </div>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-400">
+                    Need to test or view the Old Portal directly?
+                  </span>
+                  <a
+                    href="/old-portal/index.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-bold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Open Old Portal Preview
+                  </a>
+                </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
@@ -3363,7 +3376,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download User APK (v1.5.1)
+                    <Download className="w-4 h-4" /> Download User APK (v1.5.2)
                   </a>
                   <a
                     href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
@@ -3371,7 +3384,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download Admin APK (v1.2.0)
+                    <Download className="w-4 h-4" /> Download Admin APK (v1.2.1)
                   </a>
                   <a
                     href="/apk-register-preview.html"
@@ -4407,24 +4420,30 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     No withdrawal requests found for this user.
                   </div>
                 ) : (
-                  <div className="space-y-1 max-h-40 overflow-y-auto">
+                  <div className="space-y-1 max-h-56 overflow-y-auto">
                     {uWds.map((w) => (
-                      <div key={w.id} className="p-2 rounded border border-slate-800 bg-[#030a17] flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-bold text-white">{w.method}</span>
-                          <span className="text-slate-400 ml-2 font-mono">{w.destination || '—'}</span>
+                      <div key={w.id} className="p-2.5 rounded border border-slate-800 bg-[#030a17] space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-bold text-white">{w.method}</span>
+                            <span className="text-slate-300 ml-2 font-mono">{w.destination || '—'}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold tabular-nums text-amber-300">{formatINR(w.amount)}</span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              w.status === 'Paid'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : w.status === 'Rejected'
+                                ? 'bg-rose-500/20 text-rose-300'
+                                : 'bg-amber-500/20 text-amber-300'
+                            }`}>
+                              {w.status}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold tabular-nums text-amber-300">{formatINR(w.amount)}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            w.status === 'Paid'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : w.status === 'Rejected'
-                              ? 'bg-rose-500/20 text-rose-300'
-                              : 'bg-amber-500/20 text-amber-300'
-                          }`}>
-                            {w.status}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                          <span>#{w.id.slice(-8)} • {w.requestedAt || 'Legacy Date'}</span>
+                          {w.note && <span className="text-amber-300/90">{w.note}</span>}
                         </div>
                       </div>
                     ))}

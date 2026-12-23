@@ -727,47 +727,111 @@ export function subscribeSubmissions(
   );
 }
 
+function mapWithdrawalRecord(id: string, x: Record<string, unknown>): WithdrawalRecord {
+  const rawStatus = String(x.status || 'Pending').toLowerCase();
+  const normStatus = (
+    rawStatus === 'paid' || rawStatus === 'approved' || rawStatus === 'completed' || rawStatus === 'success'
+      ? 'Paid'
+      : rawStatus === 'rejected' || rawStatus === 'failed' || rawStatus === 'declined'
+      ? 'Rejected'
+      : 'Pending'
+  ) as WithdrawalRecord['status'];
+
+  const pm =
+    x.paymentMethod && typeof x.paymentMethod === 'object'
+      ? (x.paymentMethod as Record<string, unknown>)
+      : {};
+  const bank =
+    x.bankDetails && typeof x.bankDetails === 'object'
+      ? (x.bankDetails as Record<string, unknown>)
+      : {};
+
+  const rawMethod = String(x.method || pm.type || 'UPI').trim().toLowerCase();
+  const method: WithdrawalMethod =
+    rawMethod === 'bank'
+      ? 'Bank'
+      : rawMethod === 'voucher' || rawMethod === 'redeem'
+      ? 'Voucher'
+      : rawMethod === 'recharge'
+      ? 'Recharge'
+      : 'UPI';
+
+  const destination = String(
+    x.destination ||
+      x.upiId ||
+      pm.upiId ||
+      pm.accountNumber ||
+      bank.accountNumber ||
+      x.details ||
+      x.accountNumber ||
+      ''
+  );
+
+  const noteParts: string[] = [];
+  if (x.note) noteParts.push(String(x.note));
+  else if (x.remark) noteParts.push(String(x.remark));
+  if (x.utr && String(x.utr).trim() && String(x.utr).toLowerCase() !== 'no utr found') {
+    noteParts.push(`UTR: ${String(x.utr)}`);
+  }
+  if (x.redeemCode && String(x.redeemCode).trim()) {
+    noteParts.push(`Code: ${String(x.redeemCode)}`);
+  }
+
+  return {
+    id,
+    userId: String(x.userId || x.uid || ''),
+    userName: String(x.userName || ''),
+    method,
+    destination,
+    amount: Number(x.amount || 0),
+    status: normStatus,
+    requestedAt: formatTimestamp(x.requestedAt ?? x.createdAt),
+    note: noteParts.length ? noteParts.join(' • ') : undefined,
+  };
+}
+
 export function subscribeWithdrawals(
   uid: string,
   isAdmin: boolean,
   onData: (items: WithdrawalRecord[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'withdrawals'), limit(200))
-    : query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(100));
+    ? query(collection(db, 'withdrawals'), limit(500))
+    : query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(150));
+
+  let fsItems: WithdrawalRecord[] = [];
+  let rtdbItems: WithdrawalRecord[] = [];
+
+  const emitMerged = () => {
+    const byId = new Map<string, WithdrawalRecord>();
+    for (const r of rtdbItems) byId.set(r.id, r);
+    for (const f of fsItems) byId.set(f.id, f);
+    const merged = Array.from(byId.values());
+    merged.sort((a, b) => b.id.localeCompare(a.id));
+    onData(merged);
+  };
+
+  // Fallback fetch of legacy RTDB withdrawals (if Old Portal or migration wrote there)
+  const rtdbUrl = isAdmin
+    ? 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/withdrawals.json'
+    : `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/withdrawals.json?orderBy=${encodeURIComponent('"userId"')}&equalTo=${encodeURIComponent(`"${uid}"`)}`;
+  fetch(rtdbUrl)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && typeof data === 'object' && !('error' in data)) {
+        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>).map(
+          ([id, val]) => mapWithdrawalRecord(id, val || {})
+        );
+        emitMerged();
+      }
+    })
+    .catch(() => {});
 
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs.map((d) => {
-        const x = d.data();
-        const rawStatus = String(x.status || 'Pending').toLowerCase();
-        const normStatus = (
-          rawStatus === 'paid' || rawStatus === 'approved' || rawStatus === 'completed'
-            ? 'Paid'
-            : rawStatus === 'rejected' || rawStatus === 'failed'
-            ? 'Rejected'
-            : 'Pending'
-        ) as WithdrawalRecord['status'];
-        const rawReq = x.requestedAt || x.createdAt || '';
-        const reqStr =
-          typeof rawReq === 'number'
-            ? new Date(rawReq).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-            : String(rawReq || '');
-        return {
-          id: d.id,
-          userId: String(x.userId || ''),
-          userName: String(x.userName || ''),
-          method: (x.method || 'UPI') as WithdrawalMethod,
-          destination: String(x.destination || x.upiId || x.details || x.accountNumber || ''),
-          amount: Number(x.amount || 0),
-          status: normStatus,
-          requestedAt: reqStr,
-          note: x.note ? String(x.note) : undefined,
-        };
-      });
-      items.sort((a, b) => b.id.localeCompare(a.id));
-      onData(items);
+      fsItems = snap.docs.map((d) => mapWithdrawalRecord(d.id, d.data()));
+      emitMerged();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
   );
@@ -1548,24 +1612,38 @@ export async function adminDeleteNoticeDoc(id: string) {
 
 export async function adminSaveSettingsDoc(settings: AppSettings) {
   const siteLook = 'govt';
+  const loginStyle = settings.loginStyle === 'old' ? 'old' : 'new';
+  const userPortalMode = settings.userPortalMode === 'old' ? 'old' : 'new';
   const batch = writeBatch(db);
-  batch.set(doc(db, 'settings', 'portal'), {
-    appVersion: clampStr(settings.appVersion, 24),
-    versionDate: clampStr(settings.versionDate, 40),
-    withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
-    maintenanceMode: Boolean(settings.maintenanceMode),
-    minWithdrawal: Number(settings.minWithdrawal || 100),
-    referralBonus: Number(settings.referralBonus || 5),
-    siteLook,
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(db, 'config', 'settings'), {
-    siteLook,
-    appVersion: clampStr(settings.appVersion, 24),
-    withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
-    maintenanceMode: Boolean(settings.maintenanceMode),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'settings', 'portal'),
+    {
+      appVersion: clampStr(settings.appVersion, 24),
+      versionDate: clampStr(settings.versionDate, 40),
+      withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
+      maintenanceMode: Boolean(settings.maintenanceMode),
+      minWithdrawal: Number(settings.minWithdrawal || 100),
+      referralBonus: Number(settings.referralBonus || 5),
+      siteLook,
+      loginStyle,
+      userPortalMode,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, 'config', 'settings'),
+    {
+      siteLook,
+      loginStyle,
+      userPortalMode,
+      appVersion: clampStr(settings.appVersion, 24),
+      withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
+      maintenanceMode: Boolean(settings.maintenanceMode),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
   try {
     await batch.commit();
   } catch (err) {

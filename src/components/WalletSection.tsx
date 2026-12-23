@@ -586,7 +586,10 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
                   <tr key={w.id} className="hover:bg-[#030a17] dark:hover:bg-[#092646]/40">
                     <td className="px-4 py-3 font-mono-nums text-xs text-slate-400 dark:text-slate-400 whitespace-nowrap">{w.id}</td>
                     <td className="px-4 py-3 font-semibold text-white dark:text-white whitespace-nowrap">{w.method}</td>
-                    <td className="px-4 py-3 font-mono-nums text-xs text-slate-200 dark:text-slate-300 max-w-[260px] truncate">{w.destination}</td>
+                    <td className="px-4 py-3 font-mono-nums text-xs text-slate-200 dark:text-slate-300 max-w-[260px] truncate">
+                      <div>{w.destination || '—'}</div>
+                      {w.note && <div className="text-[11px] text-amber-300/90 truncate">{w.note}</div>}
+                    </td>
                     <td className="px-4 py-3 text-right font-mono-nums font-bold text-white dark:text-white">₹{w.amount.toFixed(2)}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span

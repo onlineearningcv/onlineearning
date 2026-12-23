@@ -149,7 +149,60 @@ String inferTaskCode(Map<String, dynamic> s) {
 
 num subAmount(Map<String, dynamic> s) => (s['creditedAmount'] ?? s['amount'] ?? s['reward'] ?? 0) as num;
 String subProof(Map<String, dynamic> s) => (s['proofSummary'] ?? s['proof'] ?? '').toString();
-String wdDest(Map<String, dynamic> w) => (w['destination'] ?? w['upiId'] ?? w['details'] ?? w['accountNumber'] ?? '—').toString();
+
+String fmtDateValue(dynamic raw) {
+  if (raw == null) return '';
+  int ms = 0;
+  if (raw is Timestamp) {
+    ms = raw.millisecondsSinceEpoch;
+  } else if (raw is num) {
+    ms = raw < 1000000000000 ? (raw * 1000).toInt() : raw.toInt();
+  } else {
+    final s = raw.toString().trim();
+    if (s.isEmpty) return '';
+    final asInt = int.tryParse(s);
+    if (asInt != null) {
+      ms = asInt < 1000000000000 ? asInt * 1000 : asInt;
+    } else {
+      final dt = DateTime.tryParse(s);
+      if (dt != null) ms = dt.millisecondsSinceEpoch;
+      else return s;
+    }
+  }
+  if (ms <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final ampm = dt.hour >= 12 ? 'pm' : 'am';
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, $h12:${dt.minute.toString().padLeft(2, '0')} $ampm';
+}
+
+String wdMethod(Map<String, dynamic> w) {
+  final pm = w['paymentMethod'] is Map ? Map<String, dynamic>.from(w['paymentMethod']) : const <String, dynamic>{};
+  final raw = (w['method'] ?? pm['type'] ?? 'UPI').toString().trim().toLowerCase();
+  if (raw == 'bank') return 'Bank';
+  if (raw == 'voucher' || raw == 'redeem') return 'Voucher';
+  if (raw == 'recharge') return 'Recharge';
+  return 'UPI';
+}
+
+String wdDest(Map<String, dynamic> w) {
+  final pm = w['paymentMethod'] is Map ? Map<String, dynamic>.from(w['paymentMethod']) : const <String, dynamic>{};
+  final bank = w['bankDetails'] is Map ? Map<String, dynamic>.from(w['bankDetails']) : const <String, dynamic>{};
+  final v = w['destination'] ?? w['upiId'] ?? pm['upiId'] ?? pm['accountNumber'] ?? bank['accountNumber'] ?? w['details'] ?? w['accountNumber'] ?? '';
+  return v.toString().trim().isEmpty ? '—' : v.toString();
+}
+
+String wdNote(Map<String, dynamic> w) {
+  final parts = <String>[];
+  final base = (w['note'] ?? w['remark'] ?? w['adminRemark'] ?? '').toString().trim();
+  if (base.isNotEmpty) parts.add(base);
+  final utr = (w['utr'] ?? '').toString().trim();
+  if (utr.isNotEmpty && utr.toLowerCase() != 'no utr found') parts.add('UTR: $utr');
+  final rc = (w['redeemCode'] ?? '').toString().trim();
+  if (rc.isNotEmpty) parts.add('Code: $rc');
+  return parts.join(' • ');
+}
 
 class OnlineEarningAdminApp extends StatelessWidget {
   final SecurityGuardResult securityCheck;
@@ -396,15 +449,48 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
     _bindLiveStreams();
   }
 
+  List<Map<String, dynamic>> _rtdbWithdrawals = [];
+  List<Map<String, dynamic>> _fsWithdrawals = [];
+
+  void _emitMergedWithdrawals() {
+    final map = <String, Map<String, dynamic>>{};
+    for (final r in _rtdbWithdrawals) {
+      map[(r['id'] ?? '').toString()] = r;
+    }
+    for (final f in _fsWithdrawals) {
+      map[(f['id'] ?? '').toString()] = f;
+    }
+    final list = map.values.toList()..sort(sortCreatedDesc);
+    if (mounted) setState(() => _withdrawals = list);
+  }
+
+  Future<void> _fetchRtdbWithdrawals() async {
+    try {
+      final token = await widget.adminUser.getIdToken();
+      final uri = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}');
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return;
+      final data = jsonDecode(res.body);
+      if (data is Map && !data.containsKey('error')) {
+        _rtdbWithdrawals = data.entries
+            .where((e) => e.value is Map)
+            .map((e) => <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString()})
+            .toList();
+        _emitMergedWithdrawals();
+      }
+    } catch (_) {}
+  }
+
   void _bindLiveStreams() {
+    _fetchRtdbWithdrawals();
     final db = FirebaseFirestore.instance;
     _subs.add(db.collection('submissions').limit(400).snapshots().listen((snap) {
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
       if (mounted) setState(() => _submissions = list);
     }));
-    _subs.add(db.collection('withdrawals').limit(400).snapshots().listen((snap) {
-      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
-      if (mounted) setState(() => _withdrawals = list);
+    _subs.add(db.collection('withdrawals').limit(500).snapshots().listen((snap) {
+      _fsWithdrawals = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+      _emitMergedWithdrawals();
     }));
     _subs.add(db.collection('users').limit(400).snapshots().listen((snap) {
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
@@ -1671,7 +1757,7 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                           children: [
                             Row(
                               children: [
-                                Expanded(child: Text('${w['userName'] ?? 'User'} • ${w['method'] ?? 'UPI'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+                                Expanded(child: Text('${w['userName'] ?? 'User'} • ${wdMethod(w)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
                                 Text(fmtINR(amt), style: TextStyle(fontWeight: FontWeight.w900, color: color, fontSize: 16)),
                               ],
                             ),
@@ -1688,9 +1774,9 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                                 ),
                               ],
                             ),
-                            Text('Status: $st • ${w['requestedAt'] ?? w['paidAt'] ?? ''}', style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700)),
-                            if ((w['note'] ?? '').toString().isNotEmpty)
-                              Text('Note: ${w['note']}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                            Text('Status: $st • ${fmtDateValue(w['requestedAt'] ?? w['paidAt'] ?? w['createdAt'])}', style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700)),
+                            if (wdNote(w).isNotEmpty)
+                              Text('Note: ${wdNote(w)}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
                             const SizedBox(height: 8),
                             Row(
                               children: [
@@ -2106,8 +2192,8 @@ class _FullInspectUserScreenState extends State<FullInspectUserScreen> {
               ...userWds.map((w) => ListTile(
                     dense: true,
                     tileColor: kCardDark,
-                    title: Text('${w['method'] ?? 'UPI'} • ${wdDest(w)}'),
-                    subtitle: Text('${normWdStatus(w['status'])} • ${w['requestedAt'] ?? ''}'),
+                    title: Text('${wdMethod(w)} • ${wdDest(w)}'),
+                    subtitle: Text('${normWdStatus(w['status'])} • ${fmtDateValue(w['requestedAt'] ?? w['createdAt'])}${wdNote(w).isNotEmpty ? " • ${wdNote(w)}" : ""}'),
                     trailing: Text(fmtINR((w['amount'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900, color: kEmerald)),
                   )),
               const SizedBox(height: 16),
@@ -2653,7 +2739,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.1');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.2');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 

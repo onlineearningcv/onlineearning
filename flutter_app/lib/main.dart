@@ -15,7 +15,7 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.1';
+const String kAppVersion = 'v1.5.2';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/OnlineEarningOfficial';
@@ -85,6 +85,96 @@ String normWithdrawStatus(dynamic raw) {
   if (s == 'paid' || s == 'approved' || s == 'completed' || s == 'success') return 'Paid';
   if (s == 'rejected' || s == 'failed' || s == 'declined') return 'Rejected';
   return 'Pending';
+}
+
+String fmtDateValue(dynamic raw) {
+  if (raw == null) return '';
+  int ms = 0;
+  if (raw is Timestamp) {
+    ms = raw.millisecondsSinceEpoch;
+  } else if (raw is num) {
+    ms = raw < 1000000000000 ? (raw * 1000).toInt() : raw.toInt();
+  } else {
+    final s = raw.toString().trim();
+    if (s.isEmpty) return '';
+    final asInt = int.tryParse(s);
+    if (asInt != null) {
+      ms = asInt < 1000000000000 ? asInt * 1000 : asInt;
+    } else {
+      final dt = DateTime.tryParse(s);
+      if (dt != null) ms = dt.millisecondsSinceEpoch;
+      else return s;
+    }
+  }
+  if (ms <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final ampm = dt.hour >= 12 ? 'pm' : 'am';
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, $h12:${dt.minute.toString().padLeft(2, '0')} $ampm';
+}
+
+String wdMethod(Map<String, dynamic> w) {
+  final pm = w['paymentMethod'] is Map ? Map<String, dynamic>.from(w['paymentMethod']) : const <String, dynamic>{};
+  final raw = (w['method'] ?? pm['type'] ?? 'UPI').toString().trim().toLowerCase();
+  if (raw == 'bank') return 'Bank';
+  if (raw == 'voucher' || raw == 'redeem') return 'Voucher';
+  if (raw == 'recharge') return 'Recharge';
+  return 'UPI';
+}
+
+String wdDest(Map<String, dynamic> w) {
+  final pm = w['paymentMethod'] is Map ? Map<String, dynamic>.from(w['paymentMethod']) : const <String, dynamic>{};
+  final bank = w['bankDetails'] is Map ? Map<String, dynamic>.from(w['bankDetails']) : const <String, dynamic>{};
+  final v = w['destination'] ?? w['upiId'] ?? pm['upiId'] ?? pm['accountNumber'] ?? bank['accountNumber'] ?? w['details'] ?? w['accountNumber'] ?? '';
+  return v.toString().trim().isEmpty ? '—' : v.toString();
+}
+
+String wdNote(Map<String, dynamic> w) {
+  final parts = <String>[];
+  final base = (w['note'] ?? w['remark'] ?? w['adminRemark'] ?? '').toString().trim();
+  if (base.isNotEmpty) parts.add(base);
+  final utr = (w['utr'] ?? '').toString().trim();
+  if (utr.isNotEmpty && utr.toLowerCase() != 'no utr found') parts.add('UTR: $utr');
+  final rc = (w['redeemCode'] ?? '').toString().trim();
+  if (rc.isNotEmpty) parts.add('Code: $rc');
+  return parts.join(' • ');
+}
+
+List<Map<String, dynamic>> mergeWithdrawals(List<Map<String, dynamic>> fsDocs, List<Map<String, dynamic>> rtdbDocs) {
+  final map = <String, Map<String, dynamic>>{};
+  for (final r in rtdbDocs) {
+    final id = (r['id'] ?? '').toString();
+    if (id.isNotEmpty) map[id] = r;
+  }
+  for (final f in fsDocs) {
+    final id = (f['id'] ?? '').toString();
+    if (id.isNotEmpty) map[id] = f;
+  }
+  final out = map.values.toList()..sort(sortCreatedDesc);
+  return out;
+}
+
+Future<List<Map<String, dynamic>>> fetchRtdbUserWithdrawals(String uid) async {
+  try {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    final qp = <String, String>{
+      'orderBy': '"userId"',
+      'equalTo': '"$uid"',
+      if (token != null && token.isNotEmpty) 'auth': token,
+    };
+    final uri = Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals.json').replace(queryParameters: qp);
+    final res = await http.get(uri).timeout(const Duration(seconds: 7));
+    if (res.statusCode != 200) return const [];
+    final data = jsonDecode(res.body);
+    if (data is! Map || data.containsKey('error')) return const [];
+    return data.entries
+        .where((e) => e.value is Map)
+        .map((e) => <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString()})
+        .toList();
+  } catch (_) {
+    return const [];
+  }
 }
 
 String normSubStatus(dynamic raw) {
@@ -2237,13 +2327,26 @@ class _WalletTab extends StatefulWidget {
 
 class _WalletTabState extends State<_WalletTab> {
   String _filter = 'All';
+  List<Map<String, dynamic>> _rtdbDocs = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRtdb();
+  }
+
+  Future<void> _loadRtdb() async {
+    final rows = await fetchRtdbUserWithdrawals(widget.uid);
+    if (mounted && rows.isNotEmpty) setState(() => _rtdbDocs = rows);
+  }
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('withdrawals').where('userId', isEqualTo: widget.uid).snapshots(),
       builder: (context, snap) {
-        final rawDocs = (snap.data?.docs ?? []).map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+        final fsDocs = (snap.data?.docs ?? []).map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+        final rawDocs = mergeWithdrawals(fsDocs, _rtdbDocs);
         final allCount = rawDocs.length;
         final pendingList = rawDocs.where((w) => normWithdrawStatus(w['status']) == 'Pending').toList();
         final paidList = rawDocs.where((w) => normWithdrawStatus(w['status']) == 'Paid').toList();
@@ -2338,11 +2441,11 @@ class _WalletTabState extends State<_WalletTab> {
               ...visible.map((w) {
                 final st = normWithdrawStatus(w['status']);
                 final amt = (w['amount'] ?? 0) as num;
-                final method = (w['method'] ?? 'UPI').toString();
-                final dest = (w['destination'] ?? w['upiId'] ?? w['details'] ?? w['accountNumber'] ?? '—').toString();
-                final reqAt = (w['requestedAt'] ?? w['createdAt'] ?? '').toString();
-                final paidAt = (w['paidAt'] ?? '').toString();
-                final note = (w['note'] ?? w['adminRemark'] ?? '').toString();
+                final method = wdMethod(w);
+                final dest = wdDest(w);
+                final reqAt = fmtDateValue(w['requestedAt'] ?? w['createdAt']);
+                final paidAt = fmtDateValue(w['paidAt'] ?? w['reviewedAt']);
+                final note = wdNote(w);
                 final stColor = st == 'Paid' ? kGreenPrimary : st == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706);
                 final stBg = st == 'Paid' ? const Color(0xFFDCFCE7) : st == 'Rejected' ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7);
 
@@ -2525,6 +2628,7 @@ class _MyTab extends StatelessWidget {
                 final st = normWithdrawStatus(w['status']);
                 final amt = (w['amount'] ?? 0) as num;
                 final stColor = st == 'Paid' ? kGreenPrimary : st == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+                final note = wdNote(w);
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.all(13),
@@ -2536,10 +2640,10 @@ class _MyTab extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${w['method'] ?? 'UPI'} • ${w['destination'] ?? w['upiId'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13), overflow: TextOverflow.ellipsis),
-                            Text((w['requestedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
-                            if ((w['note'] ?? w['adminRemark'] ?? '').toString().isNotEmpty)
-                              Text('Note: ${w['note'] ?? w['adminRemark']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF92400E))),
+                            Text('${wdMethod(w)} • ${wdDest(w)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13), overflow: TextOverflow.ellipsis),
+                            Text(fmtDateValue(w['requestedAt'] ?? w['createdAt']), style: const TextStyle(fontSize: 11, color: kTextMuted)),
+                            if (note.isNotEmpty)
+                              Text('Note: $note', style: const TextStyle(fontSize: 10.5, color: Color(0xFF92400E))),
                           ],
                         ),
                       ),

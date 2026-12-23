@@ -892,7 +892,7 @@ function updateBrowserUrl(path, replace = false) {
   try {
     // Single URL Architecture: Always keep browser address bar at clean root "/" while preserving ?ref=
     const search = window.location.search || "";
-    if (window.location.pathname !== "/") {
+    if (window.location.pathname !== "/" && !window.location.pathname.startsWith("/old-portal")) {
       window.history.replaceState(null, "", "/" + search);
     }
   } catch (_) {}
@@ -17012,7 +17012,7 @@ window.openAuthPortal = function (tab = "login") {
   document.getElementById("view-auth")?.classList.remove("hidden");
   if (typeof window.showAuthTab === "function") window.showAuthTab(tab);
   try {
-    history.pushState({ view: "auth", tab }, "", tab === "signup" ? "/register" : "/login");
+    if (!window.location.pathname.startsWith("/old-portal")) history.pushState({ view: "auth", tab }, "", tab === "signup" ? "/register" : "/login");
   } catch (_) {}
 };
 
