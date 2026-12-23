@@ -1556,6 +1556,70 @@ class _MyTab extends StatelessWidget {
         _tile(Icons.account_balance_wallet, 'Withdraw / Recharge (${fmtINR(balance)})', onWithdraw),
         _tile(Icons.support_agent, 'Complaints & Replies', onComplaints),
         _tile(Icons.system_update, 'Check App Update ($kAppVersion)', onCheckUpdate),
+        const SizedBox(height: 16),
+        const Text('Withdrawal History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kTextDark)),
+        const SizedBox(height: 8),
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('withdrawals').where('userId', isEqualTo: uid).snapshots(),
+          builder: (context, snap) {
+            final docs = snap.data?.docs ?? [];
+            if (docs.isEmpty) {
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: const Text('No withdrawals yet.', style: TextStyle(color: kTextMuted, fontSize: 12.5)),
+              );
+            }
+            return Column(
+              children: docs.map((d) {
+                final w = d.data();
+                final st = (w['status'] ?? 'Pending').toString();
+                final amt = (w['amount'] ?? 0) as num;
+                final stColor = st.toLowerCase() == 'paid' || st.toLowerCase() == 'approved'
+                    ? kGreenPrimary
+                    : st.toLowerCase() == 'rejected'
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFFD97706);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${w['method'] ?? 'UPI'} • ${w['destination'] ?? ''}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              (w['requestedAt'] ?? '').toString(),
+                              style: const TextStyle(fontSize: 11, color: kTextMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                          const SizedBox(height: 2),
+                          Text(st, style: TextStyle(fontSize: 11, color: stColor, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
         const SizedBox(height: 18),
         SizedBox(
           height: 50,
