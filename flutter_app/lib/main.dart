@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -11,9 +12,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.4.0';
+const String kAppVersion = 'v1.5.0';
+const String kExpectedPackage = 'cv.onlineearning.app';
+const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
+const String kTgChannel = 'https://t.me/OnlineEarningOfficial';
+const String kTgSupport = 'https://t.me/OnlineEarningSupport';
+const String kTutorialUrl = 'https://youtube.com/shorts/UIsW3hKA3OY?si=kJV1taCwo5oWXk2u';
 
 const Color kGreenDark = Color(0xFF14532D);
 const Color kGreenPrimary = Color(0xFF16A34A);
@@ -29,25 +36,42 @@ Future<void> main() async {
     persistenceEnabled: true,
     cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
   );
-  runApp(const OnlineEarningUserApp());
+  final check = await SecurityGuard.verifyIntegrity(expectedPackage: kExpectedPackage);
+  runApp(OnlineEarningUserApp(securityCheck: check));
 }
 
 String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
 
+String maskEmail(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return '—';
+  final s = raw.trim();
+  final idx = s.indexOf('@');
+  if (idx <= 0) return s.length <= 4 ? s : '${s.substring(0, 4)}****';
+  final local = s.substring(0, idx);
+  final dom = s.substring(idx);
+  if (local.length <= 4) return '$local****$dom';
+  return '${local.substring(0, 4)}${'*' * (local.length - 4)}$dom';
+}
+
 String nowFormatted() {
   final now = DateTime.now();
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-  ];
-  final hour12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
   final ampm = now.hour >= 12 ? 'pm' : 'am';
-  final min = now.minute.toString().padLeft(2, '0');
-  return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $hour12:$min $ampm';
+  return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $h12:${now.minute.toString().padLeft(2, '0')} $ampm';
+}
+
+int sortCreatedDesc(Map<String, dynamic> a, Map<String, dynamic> b) {
+  final ta = a['createdAt'];
+  final tb = b['createdAt'];
+  final ma = ta is Timestamp ? ta.millisecondsSinceEpoch : 0;
+  final mb = tb is Timestamp ? tb.millisecondsSinceEpoch : 0;
+  if (ma != mb) return mb.compareTo(ma);
+  return (b['id'] ?? '').toString().compareTo((a['id'] ?? '').toString());
 }
 
 // ============================================================================
-// REALISTIC RANDOM GMAIL IDENTITY GENERATOR (Name, DOB, Gmail, Password)
+// REALISTIC RANDOM INDIAN IDENTITY GENERATOR (Fixed 2000 DOB — Old Task System)
 // ============================================================================
 class GeneratedGmailIdentity {
   final String firstName;
@@ -64,37 +88,61 @@ class GeneratedGmailIdentity {
     required this.password,
   });
 
+  String get fullName => '$firstName $lastName';
+
+  Map<String, String> toJson() => {
+        'firstName': firstName,
+        'lastName': lastName,
+        'dob': dob,
+        'email': email,
+        'password': password,
+      };
+
+  static GeneratedGmailIdentity? fromJson(Map<String, dynamic> m) {
+    final fn = (m['firstName'] ?? '').toString();
+    final ln = (m['lastName'] ?? '').toString();
+    final dob = (m['dob'] ?? '').toString();
+    final em = (m['email'] ?? '').toString();
+    final pw = (m['password'] ?? '').toString();
+    if (fn.isEmpty || em.isEmpty || pw.isEmpty) return null;
+    return GeneratedGmailIdentity(firstName: fn, lastName: ln, dob: dob, email: em, password: pw);
+  }
+
   static GeneratedGmailIdentity generate() {
     const firstNames = [
-      'Aarav', 'Rahul', 'Amit', 'Rohit', 'Vikash', 'Ankit', 'Suman', 'Pooja',
-      'Priya', 'Neha', 'Kiran', 'Ravi', 'Deepak', 'Suresh', 'Rani', 'Riya',
+      'Aarav', 'Rohan', 'Priya', 'Sneha', 'Vikram', 'Ananya', 'Karan', 'Neha',
+      'Siddharth', 'Pooja', 'Aditya', 'Kavita', 'Rahul', 'Meera', 'Arjun', 'Divya',
+      'Manish', 'Ritu', 'Deepak', 'Nisha', 'Harsh', 'Komal', 'Varun', 'Sakshi',
     ];
     const lastNames = [
-      'Kumar', 'Sharma', 'Verma', 'Singh', 'Yadav', 'Gupta', 'Patel', 'Das',
-      'Mishra', 'Roy', 'Sinha', 'Pandey',
+      'Sharma', 'Verma', 'Patel', 'Singh', 'Gupta', 'Yadav', 'Joshi', 'Mehta',
+      'Nair', 'Kulkarni', 'Chauhan', 'Malhotra', 'Bansal', 'Mishra', 'Dubey', 'Kapoor',
     ];
     final rnd = Random.secure();
     final fn = firstNames[rnd.nextInt(firstNames.length)];
     final ln = lastNames[rnd.nextInt(lastNames.length)];
     final day = (1 + rnd.nextInt(28)).toString().padLeft(2, '0');
     final month = (1 + rnd.nextInt(12)).toString().padLeft(2, '0');
-    final year = 1995 + rnd.nextInt(10); // 1995-2004 (always 18+)
-    final digits = 1000 + rnd.nextInt(8999);
-    final email = '${fn.toLowerCase()}${ln.toLowerCase()}$digits@gmail.com';
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
-    final pw = List.generate(12, (_) => chars[rnd.nextInt(chars.length)]).join();
+    final suffix = 100 + rnd.nextInt(899);
+    final randCode = 10 + rnd.nextInt(89);
+    const syms = ['@', '#', '!'];
+    final sym = syms[rnd.nextInt(syms.length)];
+    final email = '${fn.toLowerCase()}.${ln.toLowerCase()}$suffix@gmail.com';
+    final lnPart = ln.length >= 3 ? ln.substring(0, 3) : ln;
+    final fnPart = fn.length >= 4 ? fn.substring(0, 4) : fn;
     return GeneratedGmailIdentity(
       firstName: fn,
       lastName: ln,
-      dob: '$day/$month/$year',
+      dob: '$day/$month/2000',
       email: email,
-      password: pw,
+      password: '$fnPart$sym$lnPart${randCode}0',
     );
   }
 }
 
 class OnlineEarningUserApp extends StatelessWidget {
-  const OnlineEarningUserApp({super.key});
+  final SecurityGuardResult securityCheck;
+  const OnlineEarningUserApp({super.key, required this.securityCheck});
 
   @override
   Widget build(BuildContext context) {
@@ -105,13 +153,51 @@ class OnlineEarningUserApp extends StatelessWidget {
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: kGreenPrimary, primary: kGreenPrimary),
         scaffoldBackgroundColor: kBgLight,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: kGreenDark,
-          foregroundColor: Colors.white,
-          elevation: 0,
+        appBarTheme: const AppBarTheme(backgroundColor: kGreenDark, foregroundColor: Colors.white, elevation: 0),
+      ),
+      home: securityCheck.safe ? const AuthGate() : TamperBlockedScreen(reason: securityCheck.reason),
+    );
+  }
+}
+
+class TamperBlockedScreen extends StatelessWidget {
+  final String reason;
+  const TamperBlockedScreen({super.key, required this.reason});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B1120),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const CircleAvatar(
+                radius: 40,
+                backgroundColor: Color(0xFF7F1D1D),
+                child: Icon(Icons.gpp_bad, size: 46, color: Color(0xFFFCA5A5)),
+              ),
+              const SizedBox(height: 20),
+              const Text('Security Alert', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white)),
+              const SizedBox(height: 10),
+              Text(
+                'Modified, cloned, or unsafe environment detected.\n($reason)\n\nPlease install the official Online Earning app only.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13.5, color: Colors.white70, height: 1.5),
+              ),
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                onPressed: () => launchUrl(Uri.parse(OnlineEarningFirebaseOptions.apkDownloadUrl), mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.download),
+                label: const Text('Download Official App'),
+              ),
+            ],
+          ),
         ),
       ),
-      home: const AuthGate(),
     );
   }
 }
@@ -132,13 +218,7 @@ class AuthGate extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ClipOval(
-                    child: Image.asset(
-                      'assets/logo.png',
-                      width: 72,
-                      height: 72,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 48, color: kGreenPrimary),
-                    ),
+                    child: Image.asset('assets/logo.png', width: 72, height: 72, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 48, color: kGreenPrimary)),
                   ),
                   const SizedBox(height: 16),
                   const CircularProgressIndicator(color: kGreenPrimary),
@@ -156,7 +236,7 @@ class AuthGate extends StatelessWidget {
 }
 
 // ============================================================================
-// 1. CLEAN NO-SCROLL LOGIN SCREEN (User Only — Persistent Session)
+// 1. CLEAN NO-SCROLL LOGIN SCREEN (Persistent Session)
 // ============================================================================
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -231,77 +311,88 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => Padding(
           padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Create Account', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 12),
-              TextField(controller: nameCtrl, decoration: _inputDec('Full Name', Icons.person_outline)),
-              const SizedBox(height: 10),
-              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: _inputDec('Phone (10 digits)', Icons.phone_android)),
-              const SizedBox(height: 10),
-              TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: _inputDec('Gmail Address', Icons.mail_outline)),
-              const SizedBox(height: 10),
-              TextField(controller: passCtrl, obscureText: true, decoration: _inputDec('Password (min 6)', Icons.lock_outline)),
-              const SizedBox(height: 10),
-              TextField(controller: refCtrl, decoration: _inputDec('Referral Code', Icons.card_giftcard)),
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
-              ],
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final em = emailCtrl.text.trim();
-                          final pw = passCtrl.text;
-                          if (!em.contains('@') || pw.length < 6) {
-                            setS(() => err = 'Valid email & min 6-char password required.');
-                            return;
-                          }
-                          setS(() {
-                            busy = true;
-                            err = null;
-                          });
-                          try {
-                            final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: em, password: pw);
-                            final name = nameCtrl.text.trim().isEmpty ? em.split('@').first : nameCtrl.text.trim();
-                            await cred.user?.updateDisplayName(name);
-                            await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-                              'id': cred.user!.uid,
-                              'appId': em,
-                              'name': name,
-                              'email': em,
-                              'phone': phoneCtrl.text.trim(),
-                              'status': 'active',
-                              'role': 'user',
-                              'balance': 0,
-                              'pendingHold': 0,
-                              'totalEarned': 0,
-                              'referralCode': 'OE${100 + (DateTime.now().millisecond % 899)}',
-                              'referredBy': refCtrl.text.trim(),
-                              'verifiedGmails': 0,
-                              'activeReferrals': 0,
-                              'joinedAt': nowFormatted(),
-                              'createdAt': FieldValue.serverTimestamp(),
-                              'updatedAt': FieldValue.serverTimestamp(),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Create Account', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 12),
+                TextField(controller: nameCtrl, decoration: _inputDec('Full Name', Icons.person_outline)),
+                const SizedBox(height: 10),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: _inputDec('Phone (10 digits)', Icons.phone_android)),
+                const SizedBox(height: 10),
+                TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: _inputDec('Gmail Address', Icons.mail_outline)),
+                const SizedBox(height: 10),
+                TextField(controller: passCtrl, obscureText: true, decoration: _inputDec('Password (min 6)', Icons.lock_outline)),
+                const SizedBox(height: 10),
+                TextField(controller: refCtrl, decoration: _inputDec('Referral Code', Icons.card_giftcard)),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
+                ],
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final em = emailCtrl.text.trim();
+                            final pw = passCtrl.text;
+                            final ph = phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+                            if (!em.contains('@') || pw.length < 6) {
+                              setS(() => err = 'Valid email & min 6-char password required.');
+                              return;
+                            }
+                            if (ph.isNotEmpty && ph.length != 10) {
+                              setS(() => err = 'Enter a valid 10-digit mobile number.');
+                              return;
+                            }
+                            setS(() {
+                              busy = true;
+                              err = null;
                             });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                          } on FirebaseAuthException catch (e) {
-                            setS(() => err = e.message ?? 'Signup failed.');
-                          } finally {
-                            setS(() => busy = false);
-                          }
-                        },
-                  child: Text(busy ? 'Creating...' : 'Create Account', style: const TextStyle(fontWeight: FontWeight.w800)),
+                            try {
+                              final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: em, password: pw);
+                              final name = nameCtrl.text.trim().isEmpty ? em.split('@').first : nameCtrl.text.trim();
+                              await cred.user?.updateDisplayName(name);
+                              await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
+                                'id': cred.user!.uid,
+                                'appId': em,
+                                'name': name,
+                                'email': em,
+                                'phone': ph,
+                                'status': 'active',
+                                'role': 'user',
+                                'balance': 0,
+                                'pendingHold': 0,
+                                'totalEarned': 0,
+                                'referralCode': 'OE${100 + (Random.secure().nextInt(899))}',
+                                'referredBy': refCtrl.text.trim(),
+                                'verifiedGmails': 0,
+                                'activeReferrals': 0,
+                                'whatsappShares': 0,
+                                'specialLoginBoxes': [],
+                                'joinedAt': nowFormatted(),
+                                'createdAt': FieldValue.serverTimestamp(),
+                                'updatedAt': FieldValue.serverTimestamp(),
+                              });
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            } on FirebaseAuthException catch (e) {
+                              setS(() => err = e.message ?? 'Signup failed.');
+                            } catch (e) {
+                              setS(() => err = e.toString());
+                            } finally {
+                              setS(() => busy = false);
+                            }
+                          },
+                    child: Text(busy ? 'Creating...' : 'Create Account', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -315,10 +406,7 @@ class _LoginScreenState extends State<LoginScreen> {
         fillColor: const Color(0xFFF3F4F6),
         contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: kGreenPrimary, width: 1.5),
-        ),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kGreenPrimary, width: 1.5)),
       );
 
   @override
@@ -347,13 +435,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   boxShadow: [BoxShadow(color: kGreenPrimary.withValues(alpha: 0.22), blurRadius: 20, offset: const Offset(0, 8))],
                 ),
                 child: ClipOval(
-                  child: Image.asset(
-                    'assets/logo.png',
-                    width: 84,
-                    height: 84,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(Icons.account_balance_wallet, size: 54, color: kGreenPrimary),
-                  ),
+                  child: Image.asset('assets/logo.png', width: 84, height: 84, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.account_balance_wallet, size: 54, color: kGreenPrimary)),
                 ),
               ),
               const SizedBox(height: 14),
@@ -377,10 +459,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   fillColor: const Color(0xFFF3F4F6),
                   contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: kGreenPrimary, width: 1.5),
-                  ),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kGreenPrimary, width: 1.5)),
                 ),
               ),
               if (_error != null) ...[
@@ -419,7 +498,7 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 // ============================================================================
-// 2. USER APP SHELL (NO ADMIN FEATURES!) + STRICT FORCE UPDATE GATE AFTER LOGIN
+// 2. USER APP SHELL + STRICT FORCE UPDATE GATE + OFFLINE CACHE
 // ============================================================================
 class MainHomeShell extends StatefulWidget {
   final User user;
@@ -432,14 +511,12 @@ class MainHomeShell extends StatefulWidget {
 class _MainHomeShellState extends State<MainHomeShell> {
   int _tab = 0;
 
-  // Offline cached values
   num _cachedBalance = 0;
   num _cachedEarned = 0;
   String _cachedName = 'Member';
   String _cachedPhone = '';
   String _cachedRef = 'OE100';
 
-  // Strict Force Update Gate (blocks app when Firebase version != kAppVersion)
   bool _updateBlocked = false;
   String _remoteVersion = kAppVersion;
   String _remoteNotes = 'New update is required to continue using Online Earning.';
@@ -478,23 +555,22 @@ class _MainHomeShellState extends State<MainHomeShell> {
 
   Future<void> _checkStrictUpdate({bool manual = false}) async {
     try {
-      final res = await http.get(
-        Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json'),
-      );
+      final res = await http
+          .get(Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json'))
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return;
       final raw = jsonDecode(res.body);
-      final ver = raw is Map
-          ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim()
-          : (raw?.toString() ?? '').trim();
+      final ver = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
       final notes = raw is Map
           ? (raw['notes'] ?? raw['message'] ?? 'A new version is required. Please update now to continue.').toString()
           : 'A new version is required. Please update now to continue.';
-      final apkUrl = (raw is Map && (raw['apkUrl'] ?? '').toString().startsWith('http'))
-          ? raw['apkUrl'].toString()
+      final candidateUrl = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
+      // Security: allow ONLY official GitHub release URLs for OTA APK downloads
+      final apkUrl = candidateUrl.startsWith(kTrustedReleasePrefix)
+          ? candidateUrl
           : OnlineEarningFirebaseOptions.apkDownloadUrl;
 
       if (ver.isEmpty || ver == 'null') return;
-
       if (ver != kAppVersion) {
         if (mounted) {
           setState(() {
@@ -520,39 +596,37 @@ class _MainHomeShellState extends State<MainHomeShell> {
       _downloadStatus = 'Starting download...';
     });
     try {
-      OtaUpdate()
-          .execute(_remoteApkUrl, destinationFilename: 'OnlineEarning.apk')
-          .listen(
-            (OtaEvent event) {
-              if (!mounted) return;
-              if (event.status == OtaStatus.DOWNLOADING) {
-                final p = double.tryParse(event.value ?? '0') ?? 0;
-                setState(() {
-                  _downloadProgress = p;
-                  _downloadStatus = 'Downloading ${p.toStringAsFixed(0)}%...';
-                });
-              } else if (event.status == OtaStatus.INSTALLING) {
-                setState(() {
-                  _downloadProgress = 100;
-                  _downloadStatus = 'Opening Android installer...';
-                });
-              } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR ||
-                  event.status == OtaStatus.DOWNLOAD_ERROR ||
-                  event.status == OtaStatus.INTERNAL_ERROR ||
-                  event.status == OtaStatus.CHECKSUM_ERROR) {
-                setState(() {
-                  _downloading = false;
-                  _downloadStatus = 'Opening browser download...';
-                });
-                launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
-              }
-            },
-            onError: (_) {
-              if (!mounted) return;
-              setState(() => _downloading = false);
-              launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
-            },
-          );
+      OtaUpdate().execute(_remoteApkUrl, destinationFilename: 'OnlineEarning.apk').listen(
+        (OtaEvent event) {
+          if (!mounted) return;
+          if (event.status == OtaStatus.DOWNLOADING) {
+            final p = double.tryParse(event.value ?? '0') ?? 0;
+            setState(() {
+              _downloadProgress = p;
+              _downloadStatus = 'Downloading ${p.toStringAsFixed(0)}%...';
+            });
+          } else if (event.status == OtaStatus.INSTALLING) {
+            setState(() {
+              _downloadProgress = 100;
+              _downloadStatus = 'Opening Android installer...';
+            });
+          } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR ||
+              event.status == OtaStatus.DOWNLOAD_ERROR ||
+              event.status == OtaStatus.INTERNAL_ERROR ||
+              event.status == OtaStatus.CHECKSUM_ERROR) {
+            setState(() {
+              _downloading = false;
+              _downloadStatus = 'Opening browser download...';
+            });
+            launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
+          }
+        },
+        onError: (_) {
+          if (!mounted) return;
+          setState(() => _downloading = false);
+          launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
+        },
+      );
     } catch (_) {
       setState(() => _downloading = false);
       launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
@@ -565,7 +639,6 @@ class _MainHomeShellState extends State<MainHomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    // HARD BLOCK: App cannot be used until APK version matches Firebase RTDB version
     if (_updateBlocked) {
       return PopScope(
         canPop: false,
@@ -577,34 +650,18 @@ class _MainHomeShellState extends State<MainHomeShell> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const CircleAvatar(
-                    radius: 40,
-                    backgroundColor: Color(0xFFDCFCE7),
-                    child: Icon(Icons.system_update, size: 44, color: kGreenDark),
-                  ),
+                  const CircleAvatar(radius: 40, backgroundColor: Color(0xFFDCFCE7), child: Icon(Icons.system_update, size: 44, color: kGreenDark)),
                   const SizedBox(height: 20),
                   const Text('Update Required', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kTextDark)),
                   const SizedBox(height: 8),
-                  Text(
-                    'Installed: $kAppVersion  →  Latest: $_remoteVersion',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kGreenPrimary),
-                  ),
+                  Text('Installed: $kAppVersion  →  Latest: $_remoteVersion', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kGreenPrimary)),
                   const SizedBox(height: 12),
-                  Text(
-                    _remoteNotes,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13.5, color: kTextMuted),
-                  ),
+                  Text(_remoteNotes, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, color: kTextMuted)),
                   const SizedBox(height: 28),
                   if (_downloading) ...[
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: LinearProgressIndicator(
-                        value: _downloadProgress > 0 ? _downloadProgress / 100.0 : null,
-                        minHeight: 12,
-                        backgroundColor: const Color(0xFFE5E7EB),
-                        color: kGreenPrimary,
-                      ),
+                      child: LinearProgressIndicator(value: _downloadProgress > 0 ? _downloadProgress / 100.0 : null, minHeight: 12, backgroundColor: const Color(0xFFE5E7EB), color: kGreenPrimary),
                     ),
                     const SizedBox(height: 10),
                     Text(_downloadStatus, style: const TextStyle(fontWeight: FontWeight.w800, color: kGreenDark)),
@@ -613,11 +670,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
                       width: double.infinity,
                       height: 52,
                       child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kGreenPrimary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-                        ),
+                        style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28))),
                         onPressed: _startOtaDownload,
                         icon: const Icon(Icons.download),
                         label: const Text('Update Now', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
@@ -649,6 +702,12 @@ class _MainHomeShellState extends State<MainHomeShell> {
         final phone = u != null ? (u['phone'] ?? u['mobile'] ?? '').toString() : _cachedPhone;
         final refCode = u != null ? (u['referralCode'] ?? _cachedRef).toString() : _cachedRef;
         final status = (u?['status'] ?? 'active').toString();
+        final adminWarning = (u?['adminWarning'] ?? '').toString();
+        final warningDismissed = u?['adminWarningDismissed'] == true;
+        final waShares = (u?['whatsappShares'] ?? 0) is num ? ((u?['whatsappShares'] ?? 0) as num).toInt() : 0;
+        final specialBoxes = u?['specialLoginBoxes'] is List
+            ? List.from(u!['specialLoginBoxes']).map((e) => int.tryParse(e.toString()) ?? -1).where((n) => n >= 1 && n <= 100).toList()
+            : <int>[];
 
         if (u != null && !isOffline) {
           _saveOfflineCache(balance, totalEarned, name, phone, refCode);
@@ -661,11 +720,24 @@ class _MainHomeShellState extends State<MainHomeShell> {
             totalEarned: totalEarned,
             isOffline: isOffline,
             uid: widget.user.uid,
+            userEmail: email,
+            waShares: waShares,
+            specialBoxes: specialBoxes,
+            adminWarning: warningDismissed ? '' : adminWarning,
+            onDismissWarning: () {
+              FirebaseFirestore.instance.collection('users').doc(widget.user.uid).update({'adminWarningDismissed': true}).catchError((_) {});
+            },
             onNavigate: (i) => setState(() => _tab = i),
             onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
             onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
           ),
-          _TasksTab(uid: widget.user.uid, userName: name, userEmail: email),
+          _TasksTab(
+            uid: widget.user.uid,
+            userName: name,
+            userEmail: email,
+            waShares: waShares,
+            specialBoxes: specialBoxes,
+          ),
           _InviteTab(uid: widget.user.uid, refCode: refCode),
           const _NewsTab(),
           _MyTab(
@@ -675,6 +747,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
             phone: phone,
             status: status,
             balance: balance,
+            userData: u ?? {},
             onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
             onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
             onCheckUpdate: () => _checkStrictUpdate(manual: true),
@@ -748,11 +821,28 @@ class _MainHomeShellState extends State<MainHomeShell> {
                     label: Text(m),
                     selected: method == m,
                     selectedColor: const Color(0xFFDCFCE7),
-                    onSelected: (_) => setS(() => method = m),
+                    onSelected: (_) {
+                      setS(() {
+                        method = m;
+                        if (m == 'UPI') destCtrl.text = (saved['upiId'] ?? '').toString();
+                        if (m == 'Bank') {
+                          final acc = (saved['bankAccount'] ?? '').toString();
+                          final ifsc = (saved['bankIfsc'] ?? '').toString();
+                          destCtrl.text = acc.isNotEmpty ? '$acc / $ifsc' : '';
+                        }
+                        if (m == 'Voucher') destCtrl.text = (saved['voucherEmail'] ?? widget.user.email ?? '').toString();
+                        if (m == 'Recharge') destCtrl.text = (u['phone'] ?? '').toString();
+                      });
+                    },
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                children: [100, 200, 300, 500, 1000].map((v) => ActionChip(label: Text('₹$v'), onPressed: () => setS(() => amtCtrl.text = '$v'))).toList(),
+              ),
+              const SizedBox(height: 10),
               TextField(
                 controller: destCtrl,
                 decoration: InputDecoration(
@@ -761,18 +851,18 @@ class _MainHomeShellState extends State<MainHomeShell> {
                       : method == 'Bank'
                           ? 'Account No & IFSC'
                           : method == 'Recharge'
-                              ? 'Mobile Number & Operator'
+                              ? 'Mobile Number & Operator (e.g. Jio)'
                               : 'Voucher Email',
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextField(
                 controller: amtCtrl,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(labelText: 'Amount (₹100 - ₹1000)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               SizedBox(
                 height: 48,
                 child: ElevatedButton(
@@ -785,8 +875,8 @@ class _MainHomeShellState extends State<MainHomeShell> {
                             _snack('Amount must be ₹100–₹1000.');
                             return;
                           }
-                          if (destCtrl.text.trim().isEmpty) {
-                            _snack('Enter payout details.');
+                          if (destCtrl.text.trim().length < 3) {
+                            _snack('Enter valid payout details.');
                             return;
                           }
                           setS(() => busy = true);
@@ -813,7 +903,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
                               tx.update(uRef, {'balance': (cur - amt).toDouble(), 'updatedAt': FieldValue.serverTimestamp()});
                             });
                             if (ctx.mounted) Navigator.pop(ctx);
-                            _snack('$method request submitted!');
+                            _snack('$method request submitted! Check My → Withdrawal History.');
                           } catch (e) {
                             _snack(e.toString().replaceAll('Exception: ', ''));
                           } finally {
@@ -831,13 +921,18 @@ class _MainHomeShellState extends State<MainHomeShell> {
   }
 }
 
-// ===== HOME TAB =====
+// ===== HOME TAB (With Auto-Recommended Task Card!) =====
 class _HomeTab extends StatelessWidget {
   final String name;
   final num balance;
   final num totalEarned;
   final bool isOffline;
   final String uid;
+  final String userEmail;
+  final int waShares;
+  final List<int> specialBoxes;
+  final String adminWarning;
+  final VoidCallback onDismissWarning;
   final ValueChanged<int> onNavigate;
   final VoidCallback onWithdraw;
   final VoidCallback onComplaints;
@@ -848,6 +943,11 @@ class _HomeTab extends StatelessWidget {
     required this.totalEarned,
     required this.isOffline,
     required this.uid,
+    required this.userEmail,
+    required this.waShares,
+    required this.specialBoxes,
+    required this.adminWarning,
+    required this.onDismissWarning,
     required this.onNavigate,
     required this.onWithdraw,
     required this.onComplaints,
@@ -860,14 +960,29 @@ class _HomeTab extends StatelessWidget {
       children: [
         if (isOffline)
           Container(
-            margin: const EdgeInsets.only(bottom: 12),
+            margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(12)),
             child: const Row(
               children: [
                 Icon(Icons.cloud_off, size: 16, color: Color(0xFF92400E)),
                 SizedBox(width: 8),
-                Expanded(child: Text('Offline mode — showing saved balance.', style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), fontWeight: FontWeight.w600))),
+                Expanded(child: Text('Offline mode — showing saved balance. Auto-syncs when online.', style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), fontWeight: FontWeight.w600))),
+              ],
+            ),
+          ),
+        if (adminWarning.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFF59E0B))),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706)),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Admin Notice: $adminWarning', style: const TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.w700))),
+                InkWell(onTap: onDismissWarning, child: const Icon(Icons.close, size: 18, color: Color(0xFF92400E))),
               ],
             ),
           ),
@@ -876,6 +991,7 @@ class _HomeTab extends StatelessWidget {
           decoration: BoxDecoration(
             gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary, kGreenBright]),
             borderRadius: BorderRadius.circular(22),
+            boxShadow: [BoxShadow(color: kGreenPrimary.withValues(alpha: 0.25), blurRadius: 16, offset: const Offset(0, 8))],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -909,7 +1025,7 @@ class _HomeTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         GridView.count(
           crossAxisCount: 4,
           shrinkWrap: true,
@@ -924,7 +1040,58 @@ class _HomeTab extends StatelessWidget {
             _quickIcon(Icons.support_agent, 'Complain', onComplaints),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        // Auto-Recommended Best Task Banner
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('tasks').limit(50).snapshots(),
+          builder: (context, taskSnap) {
+            final activeTasks = (taskSnap.data?.docs ?? []).map((d) => d.data()).where((t) => t['active'] != false).toList();
+            if (activeTasks.isEmpty) return const SizedBox.shrink();
+            activeTasks.sort((a, b) => ((b['maxReward'] ?? 0) as num).compareTo((a['maxReward'] ?? 0) as num));
+            final best = activeTasks.first;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF86EFAC)),
+              ),
+              child: InkWell(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => TaskDetailScreen(
+                      task: best,
+                      uid: uid,
+                      userName: name,
+                      userEmail: userEmail,
+                      waShares: waShares,
+                      specialBoxes: specialBoxes,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const CircleAvatar(backgroundColor: Color(0xFFDCFCE7), child: Icon(Icons.auto_awesome, color: kGreenDark)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('AUTO RECOMMENDED FOR YOU', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: kGreenPrimary, letterSpacing: 0.6)),
+                          Text((best['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                          Text('Earn ${(best['rewardLabel'] ?? '₹14+')} • Tap to start now', style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.arrow_forward_ios, size: 15, color: kGreenPrimary),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
@@ -977,129 +1144,343 @@ class _HomeTab extends StatelessWidget {
       );
 }
 
-// ===== TASKS TAB + TASK DETAIL WITH AUTO-GENERATED GMAIL DETAILS =====
+// ============================================================================
+// TASKS TAB — FULL OLD TASK SYSTEM + AUTO-RECOMMENDED + HINDI/ENGLISH GUIDE
+// ============================================================================
 class _TasksTab extends StatefulWidget {
   final String uid;
   final String userName;
   final String userEmail;
-  const _TasksTab({required this.uid, required this.userName, required this.userEmail});
+  final int waShares;
+  final List<int> specialBoxes;
+  const _TasksTab({
+    required this.uid,
+    required this.userName,
+    required this.userEmail,
+    required this.waShares,
+    required this.specialBoxes,
+  });
 
   @override
   State<_TasksTab> createState() => _TasksTabState();
 }
 
 class _TasksTabState extends State<_TasksTab> {
-  bool _showHistory = false;
+  int _view = 0; // 0 = Available, 1 = Guide, 2 = My Submissions
+  String _cat = 'all';
+  bool _hindi = true;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
           child: Row(
             children: [
-              Expanded(child: ChoiceChip(label: const Center(child: Text('Available Tasks')), selected: !_showHistory, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _showHistory = false))),
-              const SizedBox(width: 10),
-              Expanded(child: ChoiceChip(label: const Center(child: Text('My Submissions')), selected: _showHistory, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _showHistory = true))),
+              Expanded(child: ChoiceChip(label: const Center(child: Text('Tasks', style: TextStyle(fontSize: 12))), selected: _view == 0, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _view = 0))),
+              const SizedBox(width: 6),
+              Expanded(child: ChoiceChip(label: const Center(child: Text('Guide', style: TextStyle(fontSize: 12))), selected: _view == 1, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _view = 1))),
+              const SizedBox(width: 6),
+              Expanded(child: ChoiceChip(label: const Center(child: Text('History', style: TextStyle(fontSize: 12))), selected: _view == 2, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _view = 2))),
             ],
           ),
         ),
+        if (_view == 0)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                {'k': 'all', 'l': 'All'},
+                {'k': 'recommended', 'l': '⭐ Recommended'},
+                {'k': 'smart_gmail', 'l': 'Gmail'},
+                {'k': 'whatsapp_share', 'l': 'WhatsApp'},
+                {'k': 'special_login', 'l': 'Special 100'},
+                {'k': 'telegram_join', 'l': 'Telegram'},
+                {'k': 'survey_link', 'l': 'Survey'},
+              ].map((c) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: Text(c['l']!, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    selected: _cat == c['k'],
+                    selectedColor: const Color(0xFFDCFCE7),
+                    onSelected: (_) => setState(() => _cat = c['k']!),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
         Expanded(
-          child: _showHistory
-              ? StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
-                  builder: (context, snap) {
-                    final docs = snap.data?.docs ?? [];
-                    if (docs.isEmpty) return const Center(child: Text('No submissions yet.', style: TextStyle(color: kTextMuted)));
-                    return ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
-                      itemBuilder: (ctx, i) {
-                        final s = docs[i].data();
-                        final st = (s['status'] ?? 'Pending').toString();
-                        final amt = (s['creditedAmount'] ?? s['amount'] ?? 0) as num;
-                        final color = st.toLowerCase() == 'approved' ? kGreenPrimary : st.toLowerCase() == 'rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706);
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text((s['taskTitle'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                                    Text((s['submittedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
-                                  ],
-                                ),
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900)),
-                                  Text(st, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
-                )
-              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
-                  builder: (context, snap) {
-                    final docs = (snap.data?.docs ?? []).where((d) => d.data()['active'] != false).toList();
-                    if (docs.isEmpty) return const Center(child: Text('No active tasks right now.', style: TextStyle(color: kTextMuted)));
-                    return ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
-                      itemBuilder: (ctx, i) {
-                        final d = docs[i].data();
-                        return Card(
-                          elevation: 0,
-                          color: Colors.white,
-                          margin: const EdgeInsets.only(bottom: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                            leading: const CircleAvatar(backgroundColor: Color(0xFFDCFCE7), child: Icon(Icons.task_alt, color: kGreenDark)),
-                            title: Text((d['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                            subtitle: Text((d['shortDesc'] ?? 'Tap to open & complete task').toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text((d['rewardLabel'] ?? '₹14').toString(), style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 13)),
-                                const Icon(Icons.chevron_right, size: 18, color: kTextMuted),
-                              ],
-                            ),
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => TaskDetailScreen(task: d, uid: widget.uid, userName: widget.userName, userEmail: widget.userEmail),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
+          child: _view == 1
+              ? _buildGuide()
+              : _view == 2
+                  ? _buildHistory()
+                  : _buildTaskList(),
         ),
       ],
     );
   }
+
+  Widget _buildTaskList() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
+      builder: (context, subSnap) {
+        final mySubs = (subSnap.data?.docs ?? []).map((d) => d.data()).toList();
+        final submittedCodes = mySubs.where((s) => (s['status'] ?? '') == 'Pending').map((s) => (s['taskCode'] ?? '').toString()).toSet();
+
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
+          builder: (context, snap) {
+            final all = (snap.data?.docs ?? []).map((d) => d.data()).where((d) => d['active'] != false).toList();
+            // Auto-recommendation scoring: prefer Gmail + high reward + not currently pending
+            int score(Map<String, dynamic> t) {
+              int s = ((t['maxReward'] ?? t['minReward'] ?? 10) as num).toInt();
+              final code = (t['code'] ?? '').toString();
+              if (code == 'smart_gmail') s += 40;
+              if (code == 'whatsapp_share') s += 20;
+              if (!submittedCodes.contains(code)) s += 15;
+              return s;
+            }
+
+            all.sort((a, b) => score(b).compareTo(score(a)));
+            final filtered = all.where((t) {
+              if (_cat == 'all') return true;
+              if (_cat == 'recommended') return score(t) >= 35;
+              return (t['code'] ?? '').toString() == _cat;
+            }).toList();
+
+            if (filtered.isEmpty) return const Center(child: Text('No active tasks in this category.', style: TextStyle(color: kTextMuted)));
+
+            return ListView.builder(
+              padding: const EdgeInsets.all(14),
+              itemCount: filtered.length,
+              itemBuilder: (ctx, i) {
+                final d = filtered[i];
+                final code = (d['code'] ?? '').toString();
+                final isBest = i == 0 && _cat != 'smart_gmail';
+                final badgeText = isBest
+                    ? '⭐ Recommended'
+                    : code == 'smart_gmail'
+                        ? 'Best Payout'
+                        : code == 'whatsapp_share'
+                            ? 'Progress ${widget.waShares}/100'
+                            : code == 'special_login'
+                                ? 'Boxes ${widget.specialBoxes.length}/100'
+                                : 'Quick Task';
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: isBest ? const Color(0xFF86EFAC) : Colors.transparent),
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFFDCFCE7),
+                      child: Icon(
+                        code == 'smart_gmail'
+                            ? Icons.mail_outline
+                            : code == 'whatsapp_share'
+                                ? Icons.share
+                                : code == 'special_login'
+                                    ? Icons.grid_view
+                                    : Icons.task_alt,
+                        color: kGreenDark,
+                      ),
+                    ),
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          code == 'whatsapp_share'
+                              ? 'WhatsApp ${widget.waShares}/100'
+                              : badgeText,
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: kGreenPrimary),
+                        ),
+                        Text((d['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                      ],
+                    ),
+                    subtitle: Text((d['shortDesc'] ?? 'Tap to open task & submit').toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text((d['rewardLabel'] ?? '₹14').toString(), style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 13)),
+                        const Icon(Icons.chevron_right, size: 18, color: kTextMuted),
+                      ],
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => TaskDetailScreen(
+                          task: d,
+                          uid: widget.uid,
+                          userName: widget.userName,
+                          userEmail: widget.userEmail,
+                          waShares: widget.waShares,
+                          specialBoxes: widget.specialBoxes,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildGuide() {
+    final steps = _hindi
+        ? [
+            'Fresh Gmail Task kholen — auto-generated Name, DOB (Fixed 2000), Gmail & Password milenge.',
+            'Chrome Incognito tab me naya Gmail banayein taaki duplicate issue na aaye.',
+            'Charo fields (Name, DOB, Gmail, Password) Copy karein — sab copy hone par Submit unlock hoga.',
+            '2-Step Verification aur personal recovery phone off rakhein.',
+            'Sahi @gmail.com address confirm karke Submit karein (₹14–₹35 reward).',
+            'WhatsApp Share me +1 ya +5 batch (6s cooldown) se 25/50/100 milestone claim karein.',
+            'Wallet balance ₹100+ hone par UPI, Bank, Voucher ya Recharge request daalein.',
+          ]
+        : [
+            'Open Fresh Gmail Task to get auto-generated Name, DOB (2000), Gmail, and Password.',
+            'Create each Gmail inside an Incognito browser tab to avoid duplicate errors.',
+            'Copy all 4 fields — the submit button unlocks automatically once all 4 are copied.',
+            'Keep 2-Step Verification and personal recovery phone turned off.',
+            'Confirm the exact @gmail.com address and submit for review (₹14–₹35).',
+            'Use WhatsApp Share (+1 or +5 batch with 6s cooldown) to claim 25/50/100 milestones.',
+            'Withdraw ₹100+ anytime via UPI, Bank Transfer, Voucher, or Mobile Recharge.',
+          ];
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(_hindi ? '7 आसान चरण' : '7 Easy Steps', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            Row(
+              children: [
+                ChoiceChip(label: const Text('हिंदी'), selected: _hindi, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _hindi = true)),
+                const SizedBox(width: 6),
+                ChoiceChip(label: const Text('EN'), selected: !_hindi, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _hindi = false)),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ...steps.asMap().entries.map(
+              (e) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CircleAvatar(radius: 12, backgroundColor: const Color(0xFFDCFCE7), child: Text('${e.key + 1}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: kGreenDark))),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(e.value, style: const TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ),
+            ),
+        const SizedBox(height: 10),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(backgroundColor: kGreenDark, foregroundColor: Colors.white),
+          onPressed: () => launchUrl(Uri.parse(kTutorialUrl), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.play_circle_outline),
+          label: const Text('Watch Video Tutorial'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHistory() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
+      builder: (context, snap) {
+        final list = (snap.data?.docs ?? []).map((d) => d.data()).toList()..sort(sortCreatedDesc);
+        if (list.isEmpty) return const Center(child: Text('No submissions yet.', style: TextStyle(color: kTextMuted)));
+        return ListView.builder(
+          padding: const EdgeInsets.all(14),
+          itemCount: list.length,
+          itemBuilder: (ctx, i) {
+            final s = list[i];
+            final st = (s['status'] ?? 'Pending').toString();
+            final amt = (s['creditedAmount'] ?? s['amount'] ?? 0) as num;
+            final remark = (s['adminRemark'] ?? '').toString();
+            final phoneTag = (s['reviewPhone'] ?? '').toString();
+            final phoneFail = s['reviewPhoneStatus'] == 'fail';
+            final color = st.toLowerCase() == 'approved' ? kGreenPrimary : st.toLowerCase() == 'rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text((s['taskTitle'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
+                      Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900)),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(s['submittedEmail'] != null ? maskEmail(s['submittedEmail'].toString()) : (s['proofSummary'] ?? '').toString(), style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
+                      Text(st, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text((s['submittedAt'] ?? '').toString(), style: const TextStyle(fontSize: 10.5, color: kTextMuted)),
+                  if (phoneTag.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      phoneFail ? '❌ Phone Fail ($phoneTag)' : '✅ Mobile Verified ($phoneTag)',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: phoneFail ? const Color(0xFFDC2626) : kGreenPrimary),
+                    ),
+                  ],
+                  if (remark.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text('Remark: $remark', style: const TextStyle(fontSize: 11, color: Color(0xFF92400E), fontWeight: FontWeight.w600)),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
+// ============================================================================
+// FULL TASK DETAIL SCREEN (Old System: Copy-Gate Gmail, WhatsApp +5, 100-Box!)
+// ============================================================================
 class TaskDetailScreen extends StatefulWidget {
   final Map<String, dynamic> task;
   final String uid;
   final String userName;
   final String userEmail;
-  const TaskDetailScreen({super.key, required this.task, required this.uid, required this.userName, required this.userEmail});
+  final int waShares;
+  final List<int> specialBoxes;
+  const TaskDetailScreen({
+    super.key,
+    required this.task,
+    required this.uid,
+    required this.userName,
+    required this.userEmail,
+    required this.waShares,
+    required this.specialBoxes,
+  });
 
   @override
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
@@ -1107,20 +1488,81 @@ class TaskDetailScreen extends StatefulWidget {
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final _emailCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
   final _proofCtrl = TextEditingController();
-  late GeneratedGmailIdentity _gen;
+  GeneratedGmailIdentity _gen = GeneratedGmailIdentity.generate();
+  final Set<String> _copied = {};
   bool _busy = false;
+  int _waCooldown = 0;
+  Timer? _cooldownTimer;
+  Set<String> _existingEmails = {};
 
   @override
   void initState() {
     super.initState();
-    _gen = GeneratedGmailIdentity.generate();
+    _loadSavedIdentity();
+    _loadExistingEmails();
   }
 
-  void _copy(String val, String label) {
-    Clipboard.setData(ClipboardData(text: val));
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label copied!'), behavior: SnackBarBehavior.floating));
+  Future<void> _loadSavedIdentity() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('oe_active_gmail_identity');
+    if (raw != null) {
+      try {
+        final parsed = GeneratedGmailIdentity.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        if (parsed != null && mounted) {
+          setState(() => _gen = parsed);
+          return;
+        }
+      } catch (_) {}
+    }
+    _persistIdentity(_gen);
+  }
+
+  Future<void> _persistIdentity(GeneratedGmailIdentity id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('oe_active_gmail_identity', jsonEncode(id.toJson()));
+  }
+
+  Future<void> _loadExistingEmails() async {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).get();
+      final s = <String>{};
+      for (final d in snap.docs) {
+        final x = d.data();
+        if (x['status'] != 'Rejected') {
+          final em = (x['submittedEmail'] ?? '').toString().trim().toLowerCase();
+          if (em.isNotEmpty) s.add(em);
+        }
+      }
+      if (mounted) setState(() => _existingEmails = s);
+    } catch (_) {}
+  }
+
+  void _copyField(String key, String value, String label) {
+    Clipboard.setData(ClipboardData(text: value));
+    setState(() => _copied.add(key));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label copied (${_copied.length}/4)'), behavior: SnackBarBehavior.floating, duration: const Duration(milliseconds: 1100)));
+  }
+
+  void _startCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _waCooldown = 6);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => _waCooldown = max(0, _waCooldown - 1));
+      if (_waCooldown == 0) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    _emailCtrl.dispose();
+    _proofCtrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -1130,8 +1572,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final rewardLabel = (widget.task['rewardLabel'] ?? '₹14').toString();
     final minReward = (widget.task['minReward'] ?? 14) as num;
     final desc = (widget.task['shortDesc'] ?? '').toString();
-    final steps = (widget.task['steps'] is List) ? List.from(widget.task['steps']).map((e) => e.toString()).toList() : <String>[];
-    final isGmailTask = code == 'smart_gmail' || title.toLowerCase().contains('gmail');
+    final steps = widget.task['steps'] is List ? List.from(widget.task['steps']).map((e) => e.toString()).toList() : <String>[];
+
+    final isGmail = code == 'smart_gmail';
+    final isWa = code == 'whatsapp_share';
+    final isSpecial = code == 'special_login';
+    final isTg = code == 'telegram_join';
+
+    final allCopied = _copied.length >= 4;
+    final candidateGmail = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
+    final isDup = isGmail && _existingEmails.contains(candidateGmail);
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -1139,116 +1589,326 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Container(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900))),
+                    Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900))),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(12)),
-                      child: Text(rewardLabel, style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900)),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(10)),
+                      child: Text(rewardLabel, style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 12.5)),
                     ),
                   ],
                 ),
-                if (desc.isNotEmpty) ...[const SizedBox(height: 8), Text(desc, style: const TextStyle(fontSize: 13, color: kTextMuted))],
+                if (desc.isNotEmpty) ...[const SizedBox(height: 6), Text(desc, style: const TextStyle(fontSize: 12.5, color: kTextMuted))],
                 if (steps.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  const Text('Steps:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                  const SizedBox(height: 6),
-                  ...steps.asMap().entries.map(
-                        (e) => Padding(
-                          padding: const EdgeInsets.only(bottom: 5),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('${e.key + 1}. ', style: const TextStyle(fontWeight: FontWeight.w800, color: kGreenPrimary)),
-                              Expanded(child: Text(e.value, style: const TextStyle(fontSize: 13))),
-                            ],
-                          ),
-                        ),
-                      ),
+                  const SizedBox(height: 10),
+                  ...steps.asMap().entries.map((e) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('${e.key + 1}. ${e.value}', style: const TextStyle(fontSize: 12.5)),
+                      )),
                 ],
               ],
             ),
           ),
 
-          // AUTO-GENERATED GMAIL CREATION DETAILS (Name, DOB, Gmail, Password)
-          if (isGmailTask) ...[
+          // === 1. SMART GMAIL (OLD TASK SYSTEM: 4-Field Copy Gate + Dup Check) ===
+          if (isGmail) ...[
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFF86EFAC)),
-              ),
+              decoration: BoxDecoration(color: const Color(0xFFF0FDF4), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF86EFAC))),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Gmail Creation Details', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900, color: kGreenDark)),
+                      Text('Step 1: Copy All (${_copied.length}/4)', style: const TextStyle(fontWeight: FontWeight.w900, color: kGreenDark, fontSize: 14)),
                       TextButton.icon(
-                        onPressed: () => setState(() => _gen = GeneratedGmailIdentity.generate()),
+                        onPressed: () {
+                          final fresh = GeneratedGmailIdentity.generate();
+                          setState(() {
+                            _gen = fresh;
+                            _copied.clear();
+                            _emailCtrl.clear();
+                          });
+                          _persistIdentity(fresh);
+                        },
                         icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('New', style: TextStyle(fontWeight: FontWeight.w800)),
+                        label: const Text('New'),
                       ),
                     ],
                   ),
-                  _genRow('First Name', _gen.firstName),
-                  _genRow('Last Name', _gen.lastName),
-                  _genRow('Date of Birth', _gen.dob),
-                  _genRow('Gmail ID', _gen.email),
-                  _genRow('Password', _gen.password),
-                  const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: kGreenDark, foregroundColor: Colors.white),
-                    onPressed: () {
-                      _emailCtrl.text = _gen.email;
-                      _passCtrl.text = _gen.password;
-                      _proofCtrl.text = '${_gen.firstName} ${_gen.lastName} | DOB: ${_gen.dob}';
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Filled into submit form below!')));
-                    },
-                    icon: const Icon(Icons.auto_fix_high, size: 16),
-                    label: const Text('Use in Submit Form Below', style: TextStyle(fontWeight: FontWeight.w800)),
+                  _genRow('name', 'Indian Name', _gen.fullName),
+                  _genRow('dob', 'DOB (2000)', _gen.dob),
+                  _genRow('email', 'Gmail ID', _gen.email),
+                  _genRow('password', 'Password', _gen.password),
+                  if (isDup)
+                    Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFCA5A5))),
+                      child: const Text('Duplicate Gmail detected! Generate new details.', style: TextStyle(fontSize: 12, color: Color(0xFFDC2626), fontWeight: FontWeight.w700)),
+                    ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _emailCtrl,
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: Colors.white,
+                      labelText: 'Confirm Created Gmail',
+                      hintText: _gen.email,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: allCopied && !isDup ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
+                      onPressed: (!allCopied || isDup || _busy)
+                          ? null
+                          : () async {
+                              final proof = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
+                              if (!RegExp(r'^[a-z0-9.]{6,30}@gmail\.com$').hasMatch(proof)) {
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid @gmail.com address.')));
+                                return;
+                              }
+                              setState(() => _busy = true);
+                              try {
+                                final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                                await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                                  'id': id,
+                                  'userId': widget.uid,
+                                  'userName': widget.userName,
+                                  'userEmail': widget.userEmail,
+                                  'taskCode': 'smart_gmail',
+                                  'taskTitle': title,
+                                  'proofSummary': proof,
+                                  'submittedEmail': proof,
+                                  'submittedPassword': _gen.password,
+                                  'amount': max(14, minReward).clamp(14, 500),
+                                  'status': 'Pending',
+                                  'submittedAt': nowFormatted(),
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                });
+                                final nextId = GeneratedGmailIdentity.generate();
+                                await _persistIdentity(nextId);
+                                if (context.mounted) {
+                                  Navigator.pop(context);
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gmail submitted for verification!')));
+                                }
+                              } catch (e) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+                              } finally {
+                                if (mounted) setState(() => _busy = false);
+                              }
+                            },
+                      child: Text(
+                        _busy
+                            ? 'Submitting...'
+                            : allCopied
+                                ? 'Submit Gmail for Verification'
+                                : 'Copy All 4 Fields (${_copied.length}/4)',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
           ],
 
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Submit Proof', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 12),
-                TextField(controller: _emailCtrl, decoration: InputDecoration(labelText: 'Submitted Gmail / Email', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
-                const SizedBox(height: 10),
-                TextField(controller: _passCtrl, decoration: InputDecoration(labelText: 'Password (if task requires)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
-                const SizedBox(height: 10),
-                TextField(controller: _proofCtrl, maxLines: 2, decoration: InputDecoration(labelText: 'Proof summary / Name & DOB', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 50,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+          // === 2. WHATSAPP SHARE (Old System: +1/+5 with 6s Cooldown & Milestones) ===
+          if (isWa) ...[
+            const SizedBox(height: 14),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(),
+              builder: (context, snap) {
+                final shares = ((snap.data?.data()?['whatsappShares'] ?? widget.waShares) as num).toInt();
+                final claimAmt = shares >= 100 ? 100 : shares >= 50 ? 50 : shares >= 25 ? 25 : 0;
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('Progress: $shares / 100 Shares', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(value: (shares / 100).clamp(0, 1), minHeight: 10, color: kGreenPrimary, backgroundColor: const Color(0xFFE5E7EB)),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                              onPressed: () {
+                                final next = min(100, shares + 1);
+                                FirebaseFirestore.instance.collection('users').doc(widget.uid).update({'whatsappShares': next});
+                                launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent("Join Online Earning & complete daily micro tasks!")}'), mode: LaunchMode.externalApplication);
+                              },
+                              child: const Text('Share (+1)'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: kGreenDark, foregroundColor: Colors.white),
+                              onPressed: _waCooldown > 0
+                                  ? null
+                                  : () {
+                                      final next = min(100, shares + 5);
+                                      FirebaseFirestore.instance.collection('users').doc(widget.uid).update({'whatsappShares': next});
+                                      _startCooldown();
+                                    },
+                              child: Text(_waCooldown > 0 ? 'Wait ${_waCooldown}s' : 'Batch (+5)'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: claimAmt > 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
+                        onPressed: claimAmt == 0 || _busy
+                            ? null
+                            : () async {
+                                setState(() => _busy = true);
+                                final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                                await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                                  'id': id,
+                                  'userId': widget.uid,
+                                  'userName': widget.userName,
+                                  'userEmail': widget.userEmail,
+                                  'taskCode': 'whatsapp_share',
+                                  'taskTitle': title,
+                                  'proofSummary': '$shares Shares Milestone',
+                                  'amount': claimAmt,
+                                  'status': 'Pending',
+                                  'submittedAt': nowFormatted(),
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                });
+                                if (context.mounted) {
+                                  Navigator.pop(context);
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claimed ₹$claimAmt milestone for review!')));
+                                }
+                              },
+                        child: Text(claimAmt > 0 ? 'Claim ₹$claimAmt Milestone Reward' : 'Reach 25 Shares to Claim'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+
+          // === 3. SPECIAL LOGIN 100-BOX DESK ===
+          if (isSpecial) ...[
+            const SizedBox(height: 14),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(),
+              builder: (context, snap) {
+                final raw = snap.data?.data()?['specialLoginBoxes'];
+                final boxes = raw is List ? List.from(raw).map((e) => int.tryParse(e.toString()) ?? -1).where((n) => n >= 1 && n <= 100).toSet() : widget.specialBoxes.toSet();
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('100-Box Progress: ${boxes.length}/100 (Est. ₹${boxes.length * 2})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
+                      const SizedBox(height: 10),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 5, crossAxisSpacing: 6, mainAxisSpacing: 6, childAspectRatio: 1.3),
+                        itemCount: 100,
+                        itemBuilder: (ctx, idx) {
+                          final numVal = idx + 1;
+                          final active = boxes.contains(numVal);
+                          return InkWell(
+                            onTap: () {
+                              final next = Set<int>.from(boxes);
+                              if (active) {
+                                next.remove(numVal);
+                              } else {
+                                next.add(numVal);
+                              }
+                              final sorted = next.toList()..sort();
+                              FirebaseFirestore.instance.collection('users').doc(widget.uid).update({'specialLoginBoxes': sorted});
+                            },
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active ? kGreenPrimary : const Color(0xFFF3F4F6),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text('$numVal', style: TextStyle(fontWeight: FontWeight.w800, color: active ? Colors.white : kTextDark, fontSize: 12)),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+
+          // === 4. TELEGRAM / SURVEY / GENERIC TASKS ===
+          if (!isGmail && !isWa && !isSpecial) ...[
+            if (isTg) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                      onPressed: () => launchUrl(Uri.parse(kTgChannel), mode: LaunchMode.externalApplication),
+                      child: const Text('Join Channel'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => launchUrl(Uri.parse(kTgSupport), mode: LaunchMode.externalApplication),
+                      child: const Text('Support Group'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _proofCtrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: isTg ? 'Your Telegram Username (@name)' : 'Completion Proof / Code',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
                     onPressed: _busy
                         ? null
                         : () async {
-                            final summary = _proofCtrl.text.trim().isNotEmpty ? _proofCtrl.text.trim() : _emailCtrl.text.trim();
-                            if (summary.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter proof details.')));
-                              return;
-                            }
+                            if (_proofCtrl.text.trim().isEmpty) return;
                             setState(() => _busy = true);
                             final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                             await FirebaseFirestore.instance.collection('submissions').doc(id).set({
@@ -1258,10 +1918,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               'userEmail': widget.userEmail,
                               'taskCode': code,
                               'taskTitle': title,
-                              'proofSummary': summary,
-                              if (_emailCtrl.text.trim().isNotEmpty) 'submittedEmail': _emailCtrl.text.trim(),
-                              if (_passCtrl.text.trim().isNotEmpty) 'submittedPassword': _passCtrl.text.trim(),
-                              'amount': minReward.clamp(14, 500),
+                              'proofSummary': _proofCtrl.text.trim(),
+                              'amount': minReward.clamp(1, 500),
                               'status': 'Pending',
                               'submittedAt': nowFormatted(),
                               'createdAt': FieldValue.serverTimestamp(),
@@ -1269,38 +1927,49 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             });
                             if (context.mounted) {
                               Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task submitted for verification!')));
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted!')));
                             }
                           },
-                    child: Text(_busy ? 'Submitting...' : 'Submit Task Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    child: Text(_busy ? 'Submitting...' : 'Submit Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _genRow(String label, String value) => Container(
-        margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
-        child: Row(
-          children: [
-            SizedBox(width: 92, child: Text(label, style: const TextStyle(fontSize: 11.5, color: kTextMuted, fontWeight: FontWeight.w700))),
-            Expanded(child: Text(value, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kTextDark))),
-            InkWell(
-              onTap: () => _copy(value, label),
-              child: const Padding(
-                padding: EdgeInsets.all(4),
-                child: Icon(Icons.copy, size: 17, color: kGreenPrimary),
-              ),
+  Widget _genRow(String key, String label, String value) {
+    final done = _copied.contains(key);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: done ? const Color(0xFFDCFCE7) : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: done ? kGreenPrimary : const Color(0xFFE5E7EB)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(width: 82, child: Text(label, style: const TextStyle(fontSize: 11, color: kTextMuted, fontWeight: FontWeight.w700))),
+          Expanded(child: Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kTextDark), overflow: TextOverflow.ellipsis)),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: done ? kGreenPrimary : kGreenDark,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(68, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
-          ],
-        ),
-      );
+            onPressed: () => _copyField(key, value, label),
+            icon: Icon(done ? Icons.check : Icons.copy, size: 14),
+            label: Text(done ? 'Done' : 'Copy', style: const TextStyle(fontSize: 11)),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ===== COMPLAINTS SCREEN =====
@@ -1317,6 +1986,13 @@ class _ComplaintsScreenState extends State<ComplaintsScreen> {
   final _subjCtrl = TextEditingController();
   final _msgCtrl = TextEditingController();
   bool _busy = false;
+
+  @override
+  void dispose() {
+    _subjCtrl.dispose();
+    _msgCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1344,22 +2020,23 @@ class _ComplaintsScreenState extends State<ComplaintsScreen> {
                       : () async {
                           if (_subjCtrl.text.trim().isEmpty || _msgCtrl.text.trim().isEmpty) return;
                           setState(() => _busy = true);
-                          final id = 'TKT-${DateTime.now().millisecondsSinceEpoch}';
-                          await FirebaseFirestore.instance.collection('complaints').doc(id).set({
-                            'id': id,
-                            'userId': widget.uid,
-                            'userName': widget.userName,
-                            'category': 'App Complaint',
-                            'subject': _subjCtrl.text.trim(),
-                            'message': _msgCtrl.text.trim(),
-                            'status': 'Open',
-                            'createdAt': nowFormatted(),
-                          });
-                          _subjCtrl.clear();
-                          _msgCtrl.clear();
-                          setState(() => _busy = false);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Complaint submitted!')));
+                          try {
+                            final id = 'TKT-${DateTime.now().millisecondsSinceEpoch}';
+                            await FirebaseFirestore.instance.collection('complaints').doc(id).set({
+                              'id': id,
+                              'userId': widget.uid,
+                              'userName': widget.userName,
+                              'category': 'App Complaint',
+                              'subject': _subjCtrl.text.trim(),
+                              'message': _msgCtrl.text.trim(),
+                              'status': 'Open',
+                              'createdAt': nowFormatted(),
+                            });
+                            _subjCtrl.clear();
+                            _msgCtrl.clear();
+                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Complaint submitted!')));
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
                           }
                         },
                   child: Text(_busy ? 'Sending...' : 'Submit Complaint', style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -1373,13 +2050,12 @@ class _ComplaintsScreenState extends State<ComplaintsScreen> {
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: FirebaseFirestore.instance.collection('complaints').where('userId', isEqualTo: widget.uid).snapshots(),
             builder: (context, snap) {
-              final docs = snap.data?.docs ?? [];
-              if (docs.isEmpty) {
+              final list = (snap.data?.docs ?? []).map((d) => d.data()).toList()..sort(sortCreatedDesc);
+              if (list.isEmpty) {
                 return Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: const Text('No complaints yet.', style: TextStyle(color: kTextMuted)));
               }
               return Column(
-                children: docs.map((d) {
-                  final c = d.data();
+                children: list.map((c) {
                   final resolved = (c['status'] ?? 'Open').toString().toLowerCase() == 'resolved';
                   final reply = (c['reply'] ?? '').toString();
                   return Container(
@@ -1439,7 +2115,7 @@ class _InviteTab extends StatelessWidget {
             children: [
               const Icon(Icons.card_giftcard, color: Colors.white, size: 44),
               const SizedBox(height: 8),
-              const Text('Invite Friends & Earn', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+              const Text('Invite Friends & Earn ₹5', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
               const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -1459,8 +2135,41 @@ class _InviteTab extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70)),
+                onPressed: () => launchUrl(
+                  Uri.parse('https://wa.me/?text=${Uri.encodeComponent("Join Online Earning App & earn daily! Use referral code: $refCode")}'),
+                  mode: LaunchMode.externalApplication,
+                ),
+                icon: const Icon(Icons.share, size: 16),
+                label: const Text('Share on WhatsApp'),
+              ),
             ],
           ),
+        ),
+        const SizedBox(height: 16),
+        const Text('My Referrals', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: uid).snapshots(),
+          builder: (context, snap) {
+            final docs = snap.data?.docs ?? [];
+            if (docs.isEmpty) {
+              return Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: const Text('No referrals yet.', style: TextStyle(color: kTextMuted)));
+            }
+            return Column(
+              children: docs
+                  .map((d) => ListTile(
+                        tileColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        title: Text((d.data()['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text((d.data()['joinedAt'] ?? '').toString()),
+                        trailing: Text('+${fmtINR((d.data()['bonusAmount'] ?? 0) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900)),
+                      ))
+                  .toList(),
+            );
+          },
         ),
       ],
     );
@@ -1476,13 +2185,13 @@ class _NewsTab extends StatelessWidget {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('notices').limit(40).snapshots(),
       builder: (context, snap) {
-        final docs = snap.data?.docs ?? [];
-        if (docs.isEmpty) return const Center(child: Text('No notices yet.', style: TextStyle(color: kTextMuted)));
+        final list = (snap.data?.docs ?? []).map((d) => d.data()).toList()..sort(sortCreatedDesc);
+        if (list.isEmpty) return const Center(child: Text('No notices yet.', style: TextStyle(color: kTextMuted)));
         return ListView.builder(
           padding: const EdgeInsets.all(16),
-          itemCount: docs.length,
+          itemCount: list.length,
           itemBuilder: (ctx, i) {
-            final n = docs[i].data();
+            final n = list[i];
             return Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(16),
@@ -1503,7 +2212,7 @@ class _NewsTab extends StatelessWidget {
   }
 }
 
-// ===== MY PROFILE TAB =====
+// ===== MY PROFILE TAB + WITHDRAWAL HISTORY (Sorted Newest First!) =====
 class _MyTab extends StatelessWidget {
   final String uid;
   final String name;
@@ -1511,6 +2220,7 @@ class _MyTab extends StatelessWidget {
   final String phone;
   final String status;
   final num balance;
+  final Map<String, dynamic> userData;
   final VoidCallback onWithdraw;
   final VoidCallback onComplaints;
   final VoidCallback onCheckUpdate;
@@ -1522,6 +2232,7 @@ class _MyTab extends StatelessWidget {
     required this.phone,
     required this.status,
     required this.balance,
+    required this.userData,
     required this.onWithdraw,
     required this.onComplaints,
     required this.onCheckUpdate,
@@ -1562,8 +2273,8 @@ class _MyTab extends StatelessWidget {
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('withdrawals').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
-            final docs = snap.data?.docs ?? [];
-            if (docs.isEmpty) {
+            final list = (snap.data?.docs ?? []).map((d) => d.data()).toList()..sort(sortCreatedDesc);
+            if (list.isEmpty) {
               return Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
@@ -1571,8 +2282,7 @@ class _MyTab extends StatelessWidget {
               );
             }
             return Column(
-              children: docs.map((d) {
-                final w = d.data();
+              children: list.map((w) {
                 final st = (w['status'] ?? 'Pending').toString();
                 final amt = (w['amount'] ?? 0) as num;
                 final stColor = st.toLowerCase() == 'paid' || st.toLowerCase() == 'approved'
@@ -1591,16 +2301,10 @@ class _MyTab extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '${w['method'] ?? 'UPI'} • ${w['destination'] ?? ''}',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              (w['requestedAt'] ?? '').toString(),
-                              style: const TextStyle(fontSize: 11, color: kTextMuted),
-                            ),
+                            Text('${w['method'] ?? 'UPI'} • ${w['destination'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13), overflow: TextOverflow.ellipsis),
+                            Text((w['requestedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
+                            if ((w['note'] ?? '').toString().isNotEmpty)
+                              Text('Note: ${w['note']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF92400E))),
                           ],
                         ),
                       ),
@@ -1609,7 +2313,6 @@ class _MyTab extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-                          const SizedBox(height: 2),
                           Text(st, style: TextStyle(fontSize: 11, color: stColor, fontWeight: FontWeight.w800)),
                         ],
                       ),
