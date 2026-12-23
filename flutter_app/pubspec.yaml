@@ -1,7 +1,7 @@
 name: online_earning_app
-description: Online Earning — Native Flutter Android App (Direct Firebase, No WebView)
+description: Online Earning — Native Flutter User App (No Admin, Direct Firebase)
 publish_to: 'none'
-version: 1.3.0+4
+version: 1.4.0+5
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
