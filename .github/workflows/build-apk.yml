@@ -6,6 +6,7 @@ on:
     branches: [ main ]
     paths:
       - 'flutter_app/**'
+      - 'scripts/harden_android.py'
       - '.github/workflows/build-apk.yml'
 
 permissions:
@@ -30,7 +31,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare Flutter Android project & generate real app logo icon
+      - name: Prepare Flutter Android project & generate app icon
         working-directory: flutter_app
         run: |
           mkdir -p assets
@@ -39,28 +40,14 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Configure Android app label, icon & internet permission
+      - name: Harden Android project (R8, ProGuard, anti-mod MainActivity, HTTPS-only)
         working-directory: flutter_app
-        run: |
-          sed -i 's/android:label="[^"]*"/android:label="Online Earning"/' android/app/src/main/AndroidManifest.xml
-          if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          fi
-          if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          fi
-          if grep -q "minSdk = " android/app/build.gradle.kts 2>/dev/null; then
-            sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle.kts
-            python3 -c 'p="android/app/build.gradle.kts"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true") if "isCoreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
-          elif grep -q "minSdk " android/app/build.gradle 2>/dev/null; then
-            sed -i 's/minSdk .*/minSdk 23/' android/app/build.gradle
-            python3 -c 'p="android/app/build.gradle"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true") if "coreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring \"com.android.tools:desugar_jdk_libs:2.1.4\"\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
-          fi
+        run: python3 ../scripts/harden_android.py "Online Earning" "cv.onlineearning.app" 0
 
-      - name: Build Native Flutter Release APK (arm64 + armv7 AOT)
+      - name: Build Obfuscated Native Flutter Release APK
         working-directory: flutter_app
         run: |
-          flutter build apk --release
+          flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
 
@@ -76,7 +63,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: 100% Native Flutter Android APK v1.3.0 — Real Online Earning home-screen logo, NO-scroll Login screen, Offline Balance Cache + auto-sync, Task Detail View, Complaints History, Mobile Recharge payout, and built-in Admin Panel.
+          body: Online Earning User APK v1.5.0 — Full Old Task System (4-field copy-gate Gmail, WhatsApp +5 cooldown, Special 100-Box), Auto-Recommended Tasks, Hindi/English Guide, Withdrawal History, Complaints, Offline Cache, Force OTA Update, and Anti-Mod Security (R8 + Dart obfuscation + runtime integrity checks).
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
