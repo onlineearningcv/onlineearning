@@ -69,6 +69,8 @@ interface DashboardProps {
     taskTitle: string;
     proofSummary: string;
     amount: number;
+    submittedEmail?: string;
+    submittedPassword?: string;
   }) => void;
   onToggleSpecialBox: (boxNum: number) => void;
   onSubmitSpecialRequest: (
