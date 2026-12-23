@@ -21,5 +21,5 @@ class AdminFirebaseOptions {
 
   static const String adminEmail = 'sunnyroy121521@gmail.com';
   static const String expectedPackage = 'cv.onlineearning.admin';
-  static const String appVersion = 'v1.1.0';
+  static const String appVersion = 'v1.2.0';
 }

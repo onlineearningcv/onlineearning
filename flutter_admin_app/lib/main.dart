@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -11,14 +12,16 @@ import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'security_guard.dart';
 
-// Executive Navy + Emerald Dark Theme for Admin APK
+// Executive Dark Navy + Emerald + Sky Command Center Palette matching AdminDesk.tsx
 const Color kBgDark = Color(0xFF030A17);
 const Color kCardDark = Color(0xFF081426);
+const Color kCardSubtle = Color(0xFF050E1D);
 const Color kBorderBlue = Color(0xFF1E3A5F);
 const Color kEmerald = Color(0xFF10B981);
 const Color kSky = Color(0xFF38BDF8);
 const Color kAmber = Color(0xFFF59E0B);
 const Color kRose = Color(0xFFF43F5E);
+const Color kIndigo = Color(0xFF6366F1);
 
 const List<String> kPhonePresets = [
   'Redmi Note 7',
@@ -29,6 +32,29 @@ const List<String> kPhonePresets = [
   'Samsung Galaxy',
   'Vivo / Oppo',
   'Other / Custom',
+];
+
+const List<String> kRejectReasons = [
+  'Details provided are invalid or fake',
+  'Gmail already used / duplicate submission',
+  'Wrong password — login failed during verification',
+  'DOB or Recovery does not match requirements',
+  'Screenshots not clear or edited',
+  'Task steps incomplete',
+  'Suspended due to policy violation',
+  'Multiple accounts from same device',
+  'WhatsApp share count insufficient',
+  'Special login box verification failed',
+  'Account disabled by Google',
+  'Temporary mail / non-Gmail address submitted',
+  'Phone verification failed (OTP / security check)',
+  'Incorrect task code or proof',
+  'Low quality / spam submission',
+  'Self-referral detected',
+  'UPI / Payout details mismatched',
+  'Expired offer window',
+  'Re-submit with clear details',
+  'Rejected by admin audit',
 ];
 
 Future<void> main() async {
@@ -63,14 +89,67 @@ String nowFormatted() {
   return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $h12:${now.minute.toString().padLeft(2, '0')} $ampm';
 }
 
+String todayShort() {
+  final now = DateTime.now();
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}';
+}
+
+int parseMillis(dynamic v) {
+  if (v is Timestamp) return v.millisecondsSinceEpoch;
+  if (v is num) return v.toInt();
+  if (v is String) {
+    final asInt = int.tryParse(v.trim());
+    if (asInt != null) return asInt;
+    final dt = DateTime.tryParse(v.trim());
+    if (dt != null) return dt.millisecondsSinceEpoch;
+  }
+  return 0;
+}
+
 int sortCreatedDesc(Map<String, dynamic> a, Map<String, dynamic> b) {
-  final ta = a['createdAt'];
-  final tb = b['createdAt'];
-  final ma = ta is Timestamp ? ta.millisecondsSinceEpoch : 0;
-  final mb = tb is Timestamp ? tb.millisecondsSinceEpoch : 0;
+  final ma = parseMillis(a['createdAt'] ?? a['timestamp'] ?? a['updatedAt']);
+  final mb = parseMillis(b['createdAt'] ?? b['timestamp'] ?? b['updatedAt']);
   if (ma != mb) return mb.compareTo(ma);
   return (b['id'] ?? '').toString().compareTo((a['id'] ?? '').toString());
 }
+
+// Case-insensitive status normalizers matching src/services/firestoreSync.ts
+String normSubStatus(dynamic raw) {
+  final s = (raw ?? 'Pending').toString().trim().toLowerCase();
+  if (s == 'approved') return 'Approved';
+  if (s == 'rejected' || s == 'failed') return 'Rejected';
+  return 'Pending';
+}
+
+String normWdStatus(dynamic raw) {
+  final s = (raw ?? 'Pending').toString().trim().toLowerCase();
+  if (s == 'paid' || s == 'approved' || s == 'completed' || s == 'success') return 'Paid';
+  if (s == 'rejected' || s == 'failed' || s == 'declined') return 'Rejected';
+  return 'Pending';
+}
+
+String normUserStatus(dynamic raw) {
+  final s = (raw ?? 'active').toString().trim().toLowerCase();
+  if (s == 'suspended') return 'suspended';
+  if (s == 'pending_review' || s == 'pending') return 'pending_review';
+  return 'active';
+}
+
+String inferTaskCode(Map<String, dynamic> s) {
+  final code = (s['taskCode'] ?? '').toString().trim().toLowerCase();
+  if (code.isNotEmpty) return code;
+  final title = (s['taskTitle'] ?? '').toString().toLowerCase();
+  if (title.contains('gmail')) return 'smart_gmail';
+  if (title.contains('whatsapp')) return 'whatsapp_share';
+  if (title.contains('special') || title.contains('login')) return 'special_login';
+  if (title.contains('telegram')) return 'telegram_join';
+  return 'custom';
+}
+
+num subAmount(Map<String, dynamic> s) => (s['creditedAmount'] ?? s['amount'] ?? s['reward'] ?? 0) as num;
+String subProof(Map<String, dynamic> s) => (s['proofSummary'] ?? s['proof'] ?? '').toString();
+String wdDest(Map<String, dynamic> w) => (w['destination'] ?? w['upiId'] ?? w['details'] ?? w['accountNumber'] ?? '—').toString();
 
 class OnlineEarningAdminApp extends StatelessWidget {
   final SecurityGuardResult securityCheck;
@@ -85,6 +164,7 @@ class OnlineEarningAdminApp extends StatelessWidget {
         scaffoldBackgroundColor: kBgDark,
         colorScheme: const ColorScheme.dark(primary: kEmerald, secondary: kSky, surface: kCardDark),
         appBarTheme: const AppBarTheme(backgroundColor: kCardDark, foregroundColor: Colors.white, elevation: 0),
+        cardColor: kCardDark,
       ),
       home: securityCheck.safe ? const AdminAuthGate() : _AdminTamperScreen(reason: securityCheck.reason),
     );
@@ -139,7 +219,7 @@ class AdminAuthGate extends StatelessWidget {
 }
 
 // ============================================================================
-// ADMIN LOGIN (NO-scroll, Admin email only, persistent session)
+// ADMIN LOGIN (NO-scroll clean dark executive look, persistent session)
 // ============================================================================
 class AdminLoginScreen extends StatefulWidget {
   final String? wrongAccountEmail;
@@ -262,7 +342,24 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 }
 
 // ============================================================================
-// ADMIN COMMAND SHELL + FORCE UPDATE GATE
+// SECTION IDENTIFIERS FOR EXECUTIVE DRAWER & BOTTOM BAR
+// ============================================================================
+enum AdminSection {
+  overview,
+  verifications,
+  withdrawals,
+  users,
+  tasks,
+  flags,
+  warnings,
+  tickets,
+  notices,
+  recycleBin,
+  settings,
+}
+
+// ============================================================================
+// EXECUTIVE ADMIN COMMAND SHELL + FORCE UPDATE GATE + SHARED LIVE STREAMS
 // ============================================================================
 class AdminCommandShell extends StatefulWidget {
   final User adminUser;
@@ -273,7 +370,7 @@ class AdminCommandShell extends StatefulWidget {
 }
 
 class _AdminCommandShellState extends State<AdminCommandShell> {
-  int _tab = 0;
+  AdminSection _section = AdminSection.overview;
   bool _updateBlocked = false;
   String _remoteVer = AdminFirebaseOptions.appVersion;
   String _remoteNotes = 'New admin update required.';
@@ -282,10 +379,64 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
   double _progress = 0;
   String _dlStatus = '';
 
+  final List<StreamSubscription> _subs = [];
+  List<Map<String, dynamic>> _submissions = [];
+  List<Map<String, dynamic>> _withdrawals = [];
+  List<Map<String, dynamic>> _users = [];
+  List<Map<String, dynamic>> _tasks = [];
+  List<Map<String, dynamic>> _complaints = [];
+  List<Map<String, dynamic>> _notices = [];
+  List<Map<String, dynamic>> _recycleBin = [];
+  Map<String, dynamic> _portalSettings = {};
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkAdminUpdate());
+    _bindLiveStreams();
+  }
+
+  void _bindLiveStreams() {
+    final db = FirebaseFirestore.instance;
+    _subs.add(db.collection('submissions').limit(400).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _submissions = list);
+    }));
+    _subs.add(db.collection('withdrawals').limit(400).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _withdrawals = list);
+    }));
+    _subs.add(db.collection('users').limit(400).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _users = list);
+    }));
+    _subs.add(db.collection('tasks').limit(100).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+      if (mounted) setState(() => _tasks = list);
+    }));
+    _subs.add(db.collection('complaints').limit(200).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _complaints = list);
+    }));
+    _subs.add(db.collection('notices').limit(100).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _notices = list);
+    }));
+    _subs.add(db.collection('recycleBin').limit(150).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _recycleBin = list);
+    }));
+    _subs.add(db.collection('settings').doc('portal').snapshots().listen((snap) {
+      if (mounted && snap.exists) setState(() => _portalSettings = snap.data() ?? {});
+    }));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
   }
 
   Future<void> _checkAdminUpdate({bool manual = false}) async {
@@ -353,6 +504,48 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
     );
   }
 
+  int _bottomIndexFor(AdminSection s) {
+    switch (s) {
+      case AdminSection.overview:
+        return 0;
+      case AdminSection.verifications:
+        return 1;
+      case AdminSection.withdrawals:
+        return 2;
+      case AdminSection.users:
+        return 3;
+      default:
+        return 4;
+    }
+  }
+
+  String _sectionTitle(AdminSection s) {
+    switch (s) {
+      case AdminSection.overview:
+        return 'Overview & Hisab';
+      case AdminSection.verifications:
+        return 'Task Verifications';
+      case AdminSection.withdrawals:
+        return 'Payout Desk';
+      case AdminSection.users:
+        return 'Registered Users';
+      case AdminSection.tasks:
+        return 'Task Manager';
+      case AdminSection.flags:
+        return 'Flags & Duplicates Tree';
+      case AdminSection.warnings:
+        return 'User Warnings';
+      case AdminSection.tickets:
+        return 'Complaints & Replies';
+      case AdminSection.notices:
+        return 'Notice Board';
+      case AdminSection.recycleBin:
+        return 'Recycle Bin';
+      case AdminSection.settings:
+        return 'System Settings';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_updateBlocked) {
@@ -361,30 +554,31 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
         child: Scaffold(
           body: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(28),
+              padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.system_update, size: 64, color: kEmerald),
-                  const SizedBox(height: 16),
-                  const Text('Admin Update Required', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                  const Icon(Icons.system_update, size: 70, color: kEmerald),
+                  const SizedBox(height: 14),
+                  Text('Admin Update Required ($_remoteVer)', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
                   const SizedBox(height: 8),
-                  Text('${AdminFirebaseOptions.appVersion}  →  $_remoteVer', style: const TextStyle(color: kSky, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 10),
+                  Text('Installed: ${AdminFirebaseOptions.appVersion} -> Required: $_remoteVer', style: const TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 12),
                   Text(_remoteNotes, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 22),
                   if (_downloading) ...[
-                    LinearProgressIndicator(value: _progress > 0 ? _progress / 100 : null, color: kEmerald, minHeight: 10),
+                    LinearProgressIndicator(value: _progress / 100, minHeight: 10, borderRadius: BorderRadius.circular(10), color: kEmerald),
                     const SizedBox(height: 8),
                     Text(_dlStatus, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700)),
                   ] else
                     SizedBox(
                       width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton(
+                      height: 52,
+                      child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
                         onPressed: _startOta,
-                        child: const Text('Update Admin APK Now', style: TextStyle(fontWeight: FontWeight.w800)),
+                        icon: const Icon(Icons.download_for_offline),
+                        label: const Text('Update Admin APK Now', style: TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
                 ],
@@ -395,51 +589,1641 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
       );
     }
 
-    const pages = [
-      _AdminStatsTab(),
-      _AdminVerifyTab(),
-      _AdminPayoutsTab(),
-      _AdminUsersTab(),
-      _AdminTicketsTab(),
-    ];
+    final pendingSubsCount = _submissions.where((s) => normSubStatus(s['status']) == 'Pending').length;
+    final pendingWdCount = _withdrawals.where((w) => normWdStatus(w['status']) == 'Pending').length;
+    final openTicketsCount = _complaints.where((c) => (c['status'] ?? 'Open').toString().toLowerCase() != 'resolved').length;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('OE Admin Center', style: TextStyle(fontWeight: FontWeight.w900)),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_sectionTitle(_section), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            Text('Command Center • ${AdminFirebaseOptions.appVersion}', style: const TextStyle(fontSize: 10.5, color: kSky, fontWeight: FontWeight.w600)),
+          ],
+        ),
         actions: [
-          IconButton(icon: const Icon(Icons.system_update, color: kEmerald), onPressed: () => _checkAdminUpdate(manual: true)),
-          IconButton(icon: const Icon(Icons.logout, color: kRose), onPressed: () => FirebaseAuth.instance.signOut()),
+          if (pendingSubsCount > 0)
+            GestureDetector(
+              onTap: () => setState(() => _section = AdminSection.verifications),
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 13, horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(color: kAmber.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(12), border: Border.all(color: kAmber)),
+                alignment: Alignment.center,
+                child: Text('$pendingSubsCount Pending', style: const TextStyle(color: kAmber, fontSize: 10.5, fontWeight: FontWeight.w800)),
+              ),
+            ),
+          IconButton(icon: const Icon(Icons.system_update, color: kSky), tooltip: 'Check Update', onPressed: () => _checkAdminUpdate(manual: true)),
+          IconButton(icon: const Icon(Icons.logout, color: kRose), tooltip: 'Logout', onPressed: () => FirebaseAuth.instance.signOut()),
         ],
       ),
-      body: IndexedStack(index: _tab, children: pages),
+      drawer: _buildExecutiveDrawer(pendingSubsCount, pendingWdCount, openTicketsCount),
+      body: _buildBody(),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
+        selectedIndex: _bottomIndexFor(_section),
         backgroundColor: kCardDark,
-        indicatorColor: kEmerald.withValues(alpha: 0.25),
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard, color: kEmerald), label: 'Stats'),
-          NavigationDestination(icon: Icon(Icons.fact_check_outlined), selectedIcon: Icon(Icons.fact_check, color: kEmerald), label: 'Verify'),
-          NavigationDestination(icon: Icon(Icons.payments_outlined), selectedIcon: Icon(Icons.payments, color: kEmerald), label: 'Payouts'),
-          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people, color: kEmerald), label: 'Users'),
-          NavigationDestination(icon: Icon(Icons.support_agent_outlined), selectedIcon: Icon(Icons.support_agent, color: kEmerald), label: 'Tickets'),
+        indicatorColor: kEmerald.withValues(alpha: 0.22),
+        onDestinationSelected: (i) {
+          setState(() {
+            if (i == 0) _section = AdminSection.overview;
+            if (i == 1) _section = AdminSection.verifications;
+            if (i == 2) _section = AdminSection.withdrawals;
+            if (i == 3) _section = AdminSection.users;
+            if (i == 4) _section = AdminSection.tickets;
+          });
+        },
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard, color: kEmerald), label: 'Overview'),
+          NavigationDestination(
+            icon: Badge(isLabelVisible: pendingSubsCount > 0, label: Text('$pendingSubsCount'), child: const Icon(Icons.fact_check_outlined)),
+            selectedIcon: const Icon(Icons.fact_check, color: kEmerald),
+            label: 'Verify',
+          ),
+          NavigationDestination(
+            icon: Badge(isLabelVisible: pendingWdCount > 0, label: Text('$pendingWdCount'), child: const Icon(Icons.payments_outlined)),
+            selectedIcon: const Icon(Icons.payments, color: kEmerald),
+            label: 'Payouts',
+          ),
+          const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people, color: kEmerald), label: 'Users'),
+          NavigationDestination(
+            icon: Badge(isLabelVisible: openTicketsCount > 0, label: Text('$openTicketsCount'), child: const Icon(Icons.support_agent_outlined)),
+            selectedIcon: const Icon(Icons.support_agent, color: kEmerald),
+            label: 'Tickets',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExecutiveDrawer(int pendingSubs, int pendingWd, int openTickets) {
+    final warnedUsers = _users.where((u) => (u['adminWarning'] ?? '').toString().trim().isNotEmpty).length;
+    return Drawer(
+      backgroundColor: kCardSubtle,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
+              child: Row(
+                children: [
+                  ClipOval(child: Image.asset('assets/logo.png', width: 42, height: 42, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.admin_panel_settings, color: kEmerald, size: 34))),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('OnlineEarning Admin', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                        Text('Full Executive Suite • ${AdminFirebaseOptions.appVersion}', style: TextStyle(color: kEmerald, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _drawerTile(AdminSection.overview, Icons.dashboard, 'Overview & Hisab'),
+            _drawerTile(AdminSection.verifications, Icons.fact_check, 'Task Verifications', badge: pendingSubs, badgeColor: kAmber),
+            _drawerTile(AdminSection.withdrawals, Icons.payments, 'Withdrawal Payouts', badge: pendingWd, badgeColor: kSky),
+            _drawerTile(AdminSection.users, Icons.people, 'Registered Users (${_users.length})'),
+            _drawerTile(AdminSection.tasks, Icons.assignment, 'Task Manager (${_tasks.length})'),
+            const Divider(color: kBorderBlue, height: 18),
+            _drawerTile(AdminSection.flags, Icons.account_tree, 'Flags & Duplicates Tree', badgeColor: kRose),
+            _drawerTile(AdminSection.warnings, Icons.warning_amber, 'Warnings List', badge: warnedUsers, badgeColor: kAmber),
+            _drawerTile(AdminSection.tickets, Icons.support_agent, 'Complaints & Tickets', badge: openTickets, badgeColor: kAmber),
+            _drawerTile(AdminSection.notices, Icons.campaign, 'Notice Board (${_notices.length})'),
+            _drawerTile(AdminSection.recycleBin, Icons.delete_outline, 'Recycle Bin (${_recycleBin.length})'),
+            _drawerTile(AdminSection.settings, Icons.settings, 'Portal & APK Settings'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _drawerTile(AdminSection sec, IconData icon, String title, {int badge = 0, Color badgeColor = kEmerald}) {
+    final active = _section == sec;
+    return ListTile(
+      dense: true,
+      selected: active,
+      selectedTileColor: kEmerald.withValues(alpha: 0.16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      leading: Icon(icon, size: 20, color: active ? kEmerald : Colors.white70),
+      title: Text(title, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w800 : FontWeight.w600, color: active ? Colors.white : Colors.white70)),
+      trailing: badge > 0
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: badgeColor.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10), border: Border.all(color: badgeColor)),
+              child: Text('$badge', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: badgeColor)),
+            )
+          : null,
+      onTap: () {
+        Navigator.pop(context);
+        setState(() => _section = sec);
+      },
+    );
+  }
+
+  Widget _buildBody() {
+    switch (_section) {
+      case AdminSection.overview:
+        return _ExecutiveOverviewTab(
+          users: _users,
+          submissions: _submissions,
+          withdrawals: _withdrawals,
+          complaints: _complaints,
+          portalSettings: _portalSettings,
+          onNavigate: (s) => setState(() => _section = s),
+          onInspectUser: (u) => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => FullInspectUserScreen(user: u, allSubmissions: _submissions, allWithdrawals: _withdrawals),
+            ),
+          ),
+        );
+      case AdminSection.verifications:
+        return _VerificationsTab(submissions: _submissions, users: _users, withdrawals: _withdrawals);
+      case AdminSection.withdrawals:
+        return _WithdrawalsAdminTab(withdrawals: _withdrawals, users: _users, allSubmissions: _submissions);
+      case AdminSection.users:
+        return _UsersAdminTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
+      case AdminSection.tasks:
+        return _TaskManagerTab(tasks: _tasks);
+      case AdminSection.flags:
+        return _FlagsTreeTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
+      case AdminSection.warnings:
+        return _WarningsAdminTab(users: _users, allSubmissions: _submissions, allWithdrawals: _withdrawals);
+      case AdminSection.tickets:
+        return _TicketsAdminTab(complaints: _complaints);
+      case AdminSection.notices:
+        return _NoticesAdminTab(notices: _notices);
+      case AdminSection.recycleBin:
+        return _RecycleBinTab(items: _recycleBin);
+      case AdminSection.settings:
+        return _SettingsAdminTab(portalSettings: _portalSettings, users: _users, submissions: _submissions, withdrawals: _withdrawals);
+    }
+  }
+}
+
+// ============================================================================
+// 1. OVERVIEW & FINANCIAL HISAB + HOSTING/MAINTENANCE + QUICK NAVIGATION
+// ============================================================================
+class _ExecutiveOverviewTab extends StatelessWidget {
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> submissions;
+  final List<Map<String, dynamic>> withdrawals;
+  final List<Map<String, dynamic>> complaints;
+  final Map<String, dynamic> portalSettings;
+  final ValueChanged<AdminSection> onNavigate;
+  final ValueChanged<Map<String, dynamic>> onInspectUser;
+
+  const _ExecutiveOverviewTab({
+    required this.users,
+    required this.submissions,
+    required this.withdrawals,
+    required this.complaints,
+    required this.portalSettings,
+    required this.onNavigate,
+    required this.onInspectUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final approvedSubs = submissions.where((s) => normSubStatus(s['status']) == 'Approved').toList();
+    final pendingSubs = submissions.where((s) => normSubStatus(s['status']) == 'Pending').toList();
+    final rejectedSubs = submissions.where((s) => normSubStatus(s['status']) == 'Rejected').toList();
+    final paidWd = withdrawals.where((w) => normWdStatus(w['status']) == 'Paid').toList();
+    final pendingWd = withdrawals.where((w) => normWdStatus(w['status']) == 'Pending').toList();
+    final openTickets = complaints.where((c) => (c['status'] ?? 'Open').toString().toLowerCase() != 'resolved').length;
+
+    num paidOut = 0;
+    for (final w in paidWd) {
+      paidOut += (w['amount'] ?? 0) as num;
+    }
+    num gmailPaid = 0, waPaid = 0, socialPaid = 0, pendingQueueAmt = 0;
+    for (final s in approvedSubs) {
+      final c = inferTaskCode(s);
+      final amt = subAmount(s);
+      if (c == 'smart_gmail') gmailPaid += amt;
+      else if (c == 'whatsapp_share') waPaid += amt;
+      else socialPaid += amt;
+    }
+    for (final s in pendingSubs) {
+      pendingQueueAmt += subAmount(s);
+    }
+
+    final hostingOn = portalSettings['hostingEnabled'] != false;
+    final maintOn = portalSettings['maintenanceMode'] == true;
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        // Top Executive Stat Grid matching AdminDesk.tsx
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.55,
+          children: [
+            _kpiCard('Registered Users', '${users.length}', 'Active Portal Members', kSky, () => onNavigate(AdminSection.users)),
+            _kpiCard('Pending Tasks', '${pendingSubs.length}', 'Approved: ${approvedSubs.length} • Rej: ${rejectedSubs.length}', kAmber, () => onNavigate(AdminSection.verifications)),
+            _kpiCard('Pending Withdrawals', '${pendingWd.length}', 'Paid Out: ${fmtINR(paidOut)}', kEmerald, () => onNavigate(AdminSection.withdrawals)),
+            _kpiCard('Open Tickets', '$openTickets', 'Click to Reply & Resolve', kRose, () => onNavigate(AdminSection.tickets)),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Category-Wise Financial Hisab
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(16), border: Border.all(color: kBorderBlue)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.analytics, color: kEmerald, size: 18),
+                  SizedBox(width: 8),
+                  Text('Category-Wise Financial Hisab', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _hisabPill('Total Paid Out', fmtINR(paidOut), kEmerald),
+                  _hisabPill('Gmail Paid', fmtINR(gmailPaid), kSky),
+                  _hisabPill('WhatsApp Paid', fmtINR(waPaid), const Color(0xFF34D399)),
+                  _hisabPill('Social / Special', fmtINR(socialPaid), kIndigo),
+                  _hisabPill('Pending Queue', fmtINR(pendingQueueAmt), kAmber),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Quick Controls: Hosting + Maintenance + Broadcast
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(16), border: Border.all(color: kBorderBlue)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Live Command Controls', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: kSky)),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Website Hosting Active', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                subtitle: Text(hostingOn ? 'Portal is ONLINE' : 'Portal paused (OFF)', style: TextStyle(fontSize: 11, color: hostingOn ? kEmerald : kRose)),
+                value: hostingOn,
+                activeColor: kEmerald,
+                onChanged: (v) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'hostingEnabled': v, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true)),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Maintenance Mode', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                subtitle: Text(maintOn ? 'Users see Maintenance screen' : 'Normal operation', style: TextStyle(fontSize: 11, color: maintOn ? kAmber : Colors.white54)),
+                value: maintOn,
+                activeColor: kAmber,
+                onChanged: (v) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'maintenanceMode': v, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true)),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                    onPressed: () => onNavigate(AdminSection.tasks),
+                    icon: const Icon(Icons.add_task, size: 16),
+                    label: const Text('Create / Manage Tasks', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: kSky, foregroundColor: kBgDark),
+                    onPressed: () => onNavigate(AdminSection.notices),
+                    icon: const Icon(Icons.campaign, size: 16),
+                    label: const Text('Broadcast Notice', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: kRose, side: const BorderSide(color: kRose)),
+                    onPressed: () => onNavigate(AdminSection.flags),
+                    icon: const Icon(Icons.account_tree, size: 16),
+                    label: const Text('Duplicates Tree', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Latest Registered Users Preview
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Recent Members', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            TextButton(onPressed: () => onNavigate(AdminSection.users), child: const Text('See All ->')),
+          ],
+        ),
+        ...users.take(4).map((u) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                tileColor: kCardDark,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: kBorderBlue)),
+                leading: CircleAvatar(backgroundColor: kEmerald.withValues(alpha: 0.2), child: Text((u['name'] ?? 'M').toString().isNotEmpty ? (u['name'] ?? 'M').toString()[0].toUpperCase() : 'M', style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w900))),
+                title: Text((u['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                subtitle: Text('${u['email'] ?? '—'} • ${u['phone'] ?? 'No phone'}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                trailing: Text(fmtINR((u['balance'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900, color: kEmerald)),
+                onTap: () => onInspectUser(u),
+              ),
+            )),
+      ],
+    );
+  }
+
+  Widget _kpiCard(String title, String val, String sub, Color color, VoidCallback onTap) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.45))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 11.5, color: Colors.white70, fontWeight: FontWeight.w700)),
+              Text(val, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color)),
+              Text(sub, style: const TextStyle(fontSize: 10, color: Colors.white54), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+      );
+
+  Widget _hisabPill(String label, String value, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.4))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 10, color: Colors.white60)),
+            Text(value, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: color)),
+          ],
+        ),
+      );
+}
+
+// ============================================================================
+// 2. TASK VERIFICATIONS TAB (Fixed case-insensitive Approved/Rejected + Mobile/Web + Category + Masked Copy!)
+// ============================================================================
+class _VerificationsTab extends StatefulWidget {
+  final List<Map<String, dynamic>> submissions;
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> withdrawals;
+  const _VerificationsTab({required this.submissions, required this.users, required this.withdrawals});
+
+  @override
+  State<_VerificationsTab> createState() => _VerificationsTabState();
+}
+
+class _VerificationsTabState extends State<_VerificationsTab> {
+  String _status = 'All';
+  String _approvedSub = 'All Approved'; // All Approved | Mobile Verified | Web Verified
+  String _mobileOutcome = 'All'; // All | Success | Fail
+  String _cat = 'all';
+  String _search = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final allCount = widget.submissions.length;
+    final pendCount = widget.submissions.where((s) => normSubStatus(s['status']) == 'Pending').length;
+    final appCount = widget.submissions.where((s) => normSubStatus(s['status']) == 'Approved').length;
+    final rejCount = widget.submissions.where((s) => normSubStatus(s['status']) == 'Rejected').length;
+
+    final filtered = widget.submissions.where((s) {
+      final st = normSubStatus(s['status']);
+      if (_status != 'All' && st != _status) return false;
+      if (_status == 'Approved') {
+        final hasPhone = (s['reviewPhone'] ?? '').toString().trim().isNotEmpty;
+        final isFail = (s['reviewPhoneStatus'] ?? '').toString().toLowerCase() == 'fail';
+        if (_approvedSub == 'Mobile Verified') {
+          if (!hasPhone) return false;
+          if (_mobileOutcome == 'Success' && isFail) return false;
+          if (_mobileOutcome == 'Fail' && !isFail) return false;
+        } else if (_approvedSub == 'Web Verified') {
+          if (hasPhone) return false;
+        }
+      }
+      final code = inferTaskCode(s);
+      if (_cat != 'all' && code != _cat) return false;
+      if (_search.trim().isNotEmpty) {
+        final q = _search.trim().toLowerCase();
+        final blob = '${s['userName'] ?? ''} ${s['taskTitle'] ?? ''} ${s['submittedEmail'] ?? ''} ${subProof(s)} ${s['id'] ?? ''}'.toLowerCase();
+        if (!blob.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: TextField(
+            onChanged: (v) => setState(() => _search = v),
+            decoration: InputDecoration(
+              hintText: 'Search email, member name, ID...',
+              prefixIcon: const Icon(Icons.search, color: kSky, size: 19),
+              filled: true,
+              fillColor: kCardDark,
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kBorderBlue)),
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              _stChip('All', allCount, kSky),
+              const SizedBox(width: 6),
+              _stChip('Pending', pendCount, kAmber),
+              const SizedBox(width: 6),
+              _stChip('Approved', appCount, kEmerald),
+              const SizedBox(width: 6),
+              _stChip('Rejected', rejCount, kRose),
+            ],
+          ),
+        ),
+        if (_status == 'Approved') ...[
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: ['All Approved', 'Mobile Verified', 'Web Verified'].map((m) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(m, style: const TextStyle(fontSize: 11)),
+                    selected: _approvedSub == m,
+                    selectedColor: kSky.withValues(alpha: 0.28),
+                    onSelected: (_) => setState(() => _approvedSub = m),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          if (_approvedSub == 'Mobile Verified')
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: ['All', 'Success', 'Fail'].map((o) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(o == 'Success' ? '✅ Phone Success' : o == 'Fail' ? '❌ Phone Fail' : 'All Mobile', style: const TextStyle(fontSize: 11)),
+                      selected: _mobileOutcome == o,
+                      selectedColor: o == 'Fail' ? kRose.withValues(alpha: 0.3) : kEmerald.withValues(alpha: 0.3),
+                      onSelected: (_) => setState(() => _mobileOutcome = o),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+        ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Row(
+            children: const [
+              ('all', 'All Categories'),
+              ('smart_gmail', 'Gmail'),
+              ('whatsapp_share', 'WhatsApp'),
+              ('special_login', 'Special'),
+              ('telegram_join', 'Telegram'),
+            ].map((pair) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(pair.$2, style: const TextStyle(fontSize: 11)),
+                  selected: _cat == pair.$1,
+                  selectedColor: kEmerald.withValues(alpha: 0.28),
+                  onSelected: (_) => setState(() => _cat = pair.$1),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(child: Text('No $_status submissions match filters.', style: const TextStyle(color: Colors.white54)))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: filtered.length,
+                  itemBuilder: (ctx, i) {
+                    final s = filtered[i];
+                    final st = normSubStatus(s['status']);
+                    final subEm = (s['submittedEmail'] ?? '').toString();
+                    final amt = subAmount(s);
+                    final phoneTag = (s['reviewPhone'] ?? '').toString();
+                    final phoneFail = (s['reviewPhoneStatus'] ?? '').toString().toLowerCase() == 'fail';
+                    final color = st == 'Approved' ? kEmerald : st == 'Rejected' ? kRose : kAmber;
+
+                    return Card(
+                      color: kCardDark,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: color.withValues(alpha: 0.45))),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: ListTile(
+                        title: Row(
+                          children: [
+                            Expanded(child: Text((s['taskTitle'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
+                            Text(fmtINR(amt), style: TextStyle(fontWeight: FontWeight.w900, color: color, fontSize: 14)),
+                          ],
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 3),
+                            Text('${s['userName'] ?? 'User'} • ${subEm.isNotEmpty ? maskEmail(subEm) : subProof(s)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                _miniBadge(st, color),
+                                if (phoneTag.isNotEmpty)
+                                  _miniBadge(phoneFail ? '❌ $phoneTag' : '📱 $phoneTag', phoneFail ? kRose : kSky)
+                                else if (st == 'Approved')
+                                  _miniBadge('💻 Web Verified', kIndigo),
+                                Text((s['submittedAt'] ?? '').toString(), style: const TextStyle(fontSize: 10.5, color: Colors.white38)),
+                              ],
+                            ),
+                          ],
+                        ),
+                        trailing: const Icon(Icons.chevron_right, color: kSky),
+                        onTap: () => _openSubmissionSheet(s),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stChip(String label, int count, Color color) => ChoiceChip(
+        label: Text('$label ($count)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+        selected: _status == label,
+        selectedColor: color.withValues(alpha: 0.3),
+        onSelected: (_) => setState(() => _status = label),
+      );
+
+  Widget _miniBadge(String text, Color c) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8), border: Border.all(color: c.withValues(alpha: 0.5))),
+        child: Text(text, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: c)),
+      );
+
+  void _openSubmissionSheet(Map<String, dynamic> s) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kCardDark,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => _SubmissionVerifyModal(
+        s: s,
+        onFullInspect: () {
+          final uid = (s['userId'] ?? '').toString();
+          final matched = widget.users.firstWhere((u) => u['id'] == uid, orElse: () => {'id': uid, 'name': s['userName'] ?? 'Member', 'balance': 0});
+          Navigator.pop(ctx);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => FullInspectUserScreen(user: matched, allSubmissions: widget.submissions, allWithdrawals: widget.withdrawals),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SubmissionVerifyModal extends StatefulWidget {
+  final Map<String, dynamic> s;
+  final VoidCallback onFullInspect;
+  const _SubmissionVerifyModal({required this.s, required this.onFullInspect});
+
+  @override
+  State<_SubmissionVerifyModal> createState() => _SubmissionVerifyModalState();
+}
+
+class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
+  bool _showDetails = false;
+  bool _copiedEmail = false;
+  bool _copiedPass = false;
+  bool _copiedProof = false;
+  late TextEditingController _amtCtrl;
+  late TextEditingController _remarkCtrl;
+  String _selectedPhone = 'Redmi Note 7';
+  final _customPhoneCtrl = TextEditingController();
+  String _verifyType = 'web'; // 'web' | 'phone'
+  String _rejectReason = kRejectReasons.first;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final isGmail = inferTaskCode(widget.s) == 'smart_gmail';
+    final rawAmt = subAmount(widget.s);
+    // Gmail default min ₹14 enforced cleanly!
+    final initAmt = isGmail ? (rawAmt > 0 && rawAmt < 20 ? rawAmt : 14) : (rawAmt > 0 ? rawAmt : 10);
+    _amtCtrl = TextEditingController(text: initAmt.toString());
+    _remarkCtrl = TextEditingController(text: (widget.s['adminRemark'] ?? '').toString());
+    final existingPhone = (widget.s['reviewPhone'] ?? '').toString();
+    if (existingPhone.isNotEmpty) {
+      if (kPhonePresets.contains(existingPhone)) {
+        _selectedPhone = existingPhone;
+      } else {
+        _selectedPhone = 'Other / Custom';
+        _customPhoneCtrl.text = existingPhone;
+      }
+      _verifyType = 'phone';
+    }
+  }
+
+  @override
+  void dispose() {
+    _amtCtrl.dispose();
+    _remarkCtrl.dispose();
+    _customPhoneCtrl.dispose();
+    super.dispose();
+  }
+
+  String get _finalPhone => _selectedPhone == 'Other / Custom' ? _customPhoneCtrl.text.trim() : _selectedPhone;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    final st = normSubStatus(s['status']);
+    final email = (s['submittedEmail'] ?? '').toString();
+    final pass = (s['submittedPassword'] ?? '').toString();
+    final proof = subProof(s);
+    final reviewedAt = (s['reviewedAt'] ?? '').toString();
+    final phoneAt = (s['reviewPhoneAt'] ?? '').toString();
+    final phoneTag = (s['reviewPhone'] ?? '').toString();
+    final phoneFail = (s['reviewPhoneStatus'] ?? '').toString().toLowerCase() == 'fail';
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.86,
+      maxChildSize: 0.96,
+      builder: (_, scroll) => ListView(
+        controller: scroll,
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text((s['taskTitle'] ?? 'Submission').toString(), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900))),
+              IconButton(
+                tooltip: 'View Full Details & Timestamps',
+                icon: Icon(_showDetails ? Icons.visibility : Icons.visibility_off, color: kSky),
+                onPressed: () => setState(() => _showDetails = !_showDetails),
+              ),
+            ],
+          ),
+          Text('Member: ${s['userName'] ?? 'User'} • Status: $st', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: kSky, side: const BorderSide(color: kBorderBlue)),
+                onPressed: widget.onFullInspect,
+                icon: const Icon(Icons.person_search, size: 16),
+                label: const Text('Full Inspect User', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: kAmber, side: const BorderSide(color: kAmber)),
+                onPressed: () => _quickWarnUser(context, (s['userId'] ?? '').toString(), (s['userName'] ?? 'User').toString()),
+                icon: const Icon(Icons.warning_amber, size: 16),
+                label: const Text('Warn User', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          if (email.isNotEmpty)
+            _copyRow('Submitted Gmail', _showDetails ? email : maskEmail(email), _copiedEmail, () {
+              Clipboard.setData(ClipboardData(text: email));
+              setState(() => _copiedEmail = true);
+            }),
+          if (pass.isNotEmpty)
+            _copyRow('Password', _showDetails ? pass : '••••••••', _copiedPass, () {
+              Clipboard.setData(ClipboardData(text: pass));
+              setState(() => _copiedPass = true);
+            }),
+          if (proof.isNotEmpty)
+            _copyRow('Proof Summary', proof, _copiedProof, () {
+              Clipboard.setData(ClipboardData(text: proof));
+              setState(() => _copiedProof = true);
+            }),
+
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: kBorderBlue)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Submitted: ${s['submittedAt'] ?? '—'}', style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                if (reviewedAt.isNotEmpty) Text('Reviewed: $reviewedAt (${s['reviewedBy'] ?? 'Admin'})', style: const TextStyle(fontSize: 11.5, color: kSky)),
+                if (phoneTag.isNotEmpty)
+                  Text('${phoneFail ? "❌ Phone Failed" : "✅ Phone Verified"}: $phoneTag${phoneAt.isNotEmpty ? " @ $phoneAt" : ""}',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: phoneFail ? kRose : kEmerald)),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+          const Text('Verify Mode (Web / Mobile Phone)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kSky)),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: const Text('💻 Web Verified'),
+                  selected: _verifyType == 'web',
+                  selectedColor: kSky.withValues(alpha: 0.28),
+                  onSelected: (_) => setState(() => _verifyType = 'web'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: const Text('📱 Phone Verified'),
+                  selected: _verifyType == 'phone',
+                  selectedColor: kEmerald.withValues(alpha: 0.28),
+                  onSelected: (_) => setState(() => _verifyType = 'phone'),
+                ),
+              ),
+            ],
+          ),
+          if (_verifyType == 'phone' || st == 'Approved') ...[
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              value: _selectedPhone,
+              dropdownColor: kCardDark,
+              decoration: InputDecoration(labelText: 'Phone Model (Redmi Note 7 default)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+              items: kPhonePresets.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+              onChanged: (v) => setState(() => _selectedPhone = v ?? 'Redmi Note 7'),
+            ),
+            if (_selectedPhone == 'Other / Custom') ...[
+              const SizedBox(height: 8),
+              TextField(controller: _customPhoneCtrl, decoration: InputDecoration(labelText: 'Custom Phone Model', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+            ],
+          ],
+
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _amtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: 'Credit Amount (₹)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _remarkCtrl,
+                  decoration: InputDecoration(labelText: 'Admin Remark', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+              ),
+            ],
+          ),
+
+          if (st == 'Pending') ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: _rejectReason,
+              isExpanded: true,
+              dropdownColor: kCardDark,
+              decoration: InputDecoration(labelText: 'Rejection Reason Preset (20 Presets)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+              items: kRejectReasons.map((r) => DropdownMenuItem(value: r, child: Text(r, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)))).toList(),
+              onChanged: (v) => setState(() => _rejectReason = v ?? kRejectReasons.first),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                      onPressed: _busy ? null : _approvePending,
+                      icon: const Icon(Icons.check_circle),
+                      label: const Text('Approve & Credit', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+                      onPressed: _busy ? null : _rejectPending,
+                      icon: const Icon(Icons.cancel),
+                      label: const Text('Reject', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                    onPressed: _busy ? null : () => _savePhoneOutcome('success'),
+                    icon: const Icon(Icons.phone_android),
+                    label: const Text('Phone Success ✅', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                    onPressed: _busy ? null : () => _savePhoneOutcome('fail'),
+                    icon: const Icon(Icons.phonelink_erase),
+                    label: const Text('Phone Fail ❌', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _copyRow(String label, String val, bool copied, VoidCallback onCopy) => Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: copied ? kEmerald : kBorderBlue)),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                  Text(val, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, fontFamily: 'monospace')),
+                ],
+              ),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: copied ? kEmerald : kBorderBlue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+              onPressed: onCopy,
+              icon: Icon(copied ? Icons.check_circle : Icons.copy, size: 15),
+              label: Text(copied ? 'Copied' : 'Copy', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _approvePending() async {
+    setState(() => _busy = true);
+    try {
+      final credit = num.tryParse(_amtCtrl.text.trim()) ?? 14;
+      final sRef = FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString());
+      final uRef = FirebaseFirestore.instance.collection('users').doc(widget.s['userId'].toString());
+      final code = inferTaskCode(widget.s);
+      await FirebaseFirestore.instance.runTransaction((tx) async {
+        final cur = await tx.get(sRef);
+        if (normSubStatus(cur.data()?['status']) == 'Approved') return;
+        final patch = <String, dynamic>{
+          'status': 'Approved',
+          'creditedAmount': credit,
+          'adminRemark': _remarkCtrl.text.trim().isEmpty ? 'Verified & credited' : _remarkCtrl.text.trim(),
+          'reviewedAt': nowFormatted(),
+          'reviewedBy': AdminFirebaseOptions.adminEmail,
+          'verifyType': _verifyType,
+          'updatedAt': FieldValue.serverTimestamp(),
+        };
+        if (_verifyType == 'phone' && _finalPhone.isNotEmpty) {
+          patch['reviewPhone'] = _finalPhone;
+          patch['reviewPhoneStatus'] = 'success';
+          patch['reviewPhoneAt'] = nowFormatted();
+        }
+        tx.update(sRef, patch);
+        tx.update(uRef, {
+          'balance': FieldValue.increment(credit),
+          'totalEarned': FieldValue.increment(credit),
+          if (code == 'smart_gmail') 'verifiedGmails': FieldValue.increment(1),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _rejectPending() async {
+    setState(() => _busy = true);
+    try {
+      final reason = _remarkCtrl.text.trim().isNotEmpty ? _remarkCtrl.text.trim() : _rejectReason;
+      await FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString()).update({
+        'status': 'Rejected',
+        'adminRemark': reason,
+        'reviewedAt': nowFormatted(),
+        'reviewedBy': AdminFirebaseOptions.adminEmail,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _savePhoneOutcome(String outcome) async {
+    setState(() => _busy = true);
+    try {
+      await FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString()).update({
+        'reviewPhone': _finalPhone.isEmpty ? 'Redmi Note 7' : _finalPhone,
+        'reviewPhoneStatus': outcome,
+        'reviewPhoneAt': nowFormatted(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+}
+
+void _quickWarnUser(BuildContext context, String uid, String name) {
+  if (uid.isEmpty) return;
+  final ctrl = TextEditingController();
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: kCardDark,
+      title: Text('Send Warning -> $name'),
+      content: TextField(controller: ctrl, maxLines: 3, decoration: const InputDecoration(hintText: 'Enter warning message...')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: kAmber, foregroundColor: Colors.black),
+          onPressed: () async {
+            await FirebaseFirestore.instance.collection('users').doc(uid).update({
+              'adminWarning': ctrl.text.trim(),
+              'adminWarningDismissed': false,
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+            if (ctx.mounted) Navigator.pop(ctx);
+          },
+          child: const Text('Send Warning', style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    ),
+  );
+}
+
+// ============================================================================
+// 3. WITHDRAWAL PAYOUTS TAB (Case-insensitive Paid / Rejected / Pending + Refund!)
+// ============================================================================
+class _WithdrawalsAdminTab extends StatefulWidget {
+  final List<Map<String, dynamic>> withdrawals;
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> allSubmissions;
+  const _WithdrawalsAdminTab({required this.withdrawals, required this.users, required this.allSubmissions});
+
+  @override
+  State<_WithdrawalsAdminTab> createState() => _WithdrawalsAdminTabState();
+}
+
+class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
+  String _filter = 'All';
+
+  @override
+  Widget build(BuildContext context) {
+    final allCount = widget.withdrawals.length;
+    final pendCount = widget.withdrawals.where((w) => normWdStatus(w['status']) == 'Pending').length;
+    final paidCount = widget.withdrawals.where((w) => normWdStatus(w['status']) == 'Paid').length;
+    final rejCount = widget.withdrawals.where((w) => normWdStatus(w['status']) == 'Rejected').length;
+
+    final filtered = _filter == 'All'
+        ? widget.withdrawals
+        : widget.withdrawals.where((w) => normWdStatus(w['status']) == _filter).toList();
+
+    return Column(
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+          child: Row(
+            children: [
+              _chip('All', allCount, kSky),
+              const SizedBox(width: 6),
+              _chip('Pending', pendCount, kAmber),
+              const SizedBox(width: 6),
+              _chip('Paid', paidCount, kEmerald),
+              const SizedBox(width: 6),
+              _chip('Rejected', rejCount, kRose),
+            ],
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(child: Text('No $_filter payout requests.', style: const TextStyle(color: Colors.white54)))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: filtered.length,
+                  itemBuilder: (ctx, i) {
+                    final w = filtered[i];
+                    final st = normWdStatus(w['status']);
+                    final amt = (w['amount'] ?? 0) as num;
+                    final dest = wdDest(w);
+                    final color = st == 'Paid' ? kEmerald : st == 'Rejected' ? kRose : kAmber;
+
+                    return Card(
+                      color: kCardDark,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: color.withValues(alpha: 0.45))),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(child: Text('${w['userName'] ?? 'User'} • ${w['method'] ?? 'UPI'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+                                Text(fmtINR(amt), style: TextStyle(fontWeight: FontWeight.w900, color: color, fontSize: 16)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(child: Text(dest, style: const TextStyle(color: kSky, fontWeight: FontWeight.w700, fontSize: 13))),
+                                IconButton(
+                                  icon: const Icon(Icons.copy, size: 17, color: kSky),
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(text: dest));
+                                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payout destination copied')));
+                                  },
+                                ),
+                              ],
+                            ),
+                            Text('Status: $st • ${w['requestedAt'] ?? w['paidAt'] ?? ''}', style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700)),
+                            if ((w['note'] ?? '').toString().isNotEmpty)
+                              Text('Note: ${w['note']}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                TextButton.icon(
+                                  onPressed: () {
+                                    final uid = (w['userId'] ?? '').toString();
+                                    final u = widget.users.firstWhere((e) => e['id'] == uid, orElse: () => {'id': uid, 'name': w['userName'] ?? 'Member', 'balance': 0});
+                                    Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: u, allSubmissions: widget.allSubmissions, allWithdrawals: widget.withdrawals)));
+                                  },
+                                  icon: const Icon(Icons.person_search, size: 15, color: kSky),
+                                  label: const Text('Inspect User', style: TextStyle(color: kSky, fontSize: 11.5)),
+                                ),
+                                const Spacer(),
+                                if (st == 'Pending') ...[
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                                    onPressed: () => _handlePayout(w, 'Paid', ''),
+                                    icon: const Icon(Icons.check, size: 15),
+                                    label: const Text('Mark Paid', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+                                    onPressed: () => _promptRejectNote(w),
+                                    icon: const Icon(Icons.undo, size: 15),
+                                    label: const Text('Reject & Refund', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _chip(String label, int count, Color c) => ChoiceChip(
+        label: Text('$label ($count)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+        selected: _filter == label,
+        selectedColor: c.withValues(alpha: 0.3),
+        onSelected: (_) => setState(() => _filter = label),
+      );
+
+  void _promptRejectNote(Map<String, dynamic> w) {
+    final noteCtrl = TextEditingController(text: 'Invalid payout details - refunded to wallet');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCardDark,
+        title: const Text('Reject & Refund Payout?'),
+        content: TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Admin Note')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _handlePayout(w, 'Rejected', noteCtrl.text.trim());
+            },
+            child: const Text('Reject & Refund'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handlePayout(Map<String, dynamic> w, String target, String note) async {
+    final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(w['id'].toString());
+    final uRef = FirebaseFirestore.instance.collection('users').doc(w['userId'].toString());
+    final amt = (w['amount'] ?? 0) as num;
+    await FirebaseFirestore.instance.runTransaction((tx) async {
+      final cur = await tx.get(wRef);
+      if (normWdStatus(cur.data()?['status']) != 'Pending') return;
+      tx.update(wRef, {
+        'status': target,
+        if (target == 'Paid') 'paidAt': nowFormatted(),
+        if (note.isNotEmpty) 'note': note,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (target == 'Rejected') {
+        tx.update(uRef, {'balance': FieldValue.increment(amt), 'updatedAt': FieldValue.serverTimestamp()});
+      }
+    });
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Marked $target')));
+  }
+}
+
+// ============================================================================
+// 4. REGISTERED USERS + SORT + FILTER + FULL INSPECT + MULTI-USER COMPARE
+// ============================================================================
+class _UsersAdminTab extends StatefulWidget {
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> submissions;
+  final List<Map<String, dynamic>> withdrawals;
+  const _UsersAdminTab({required this.users, required this.submissions, required this.withdrawals});
+
+  @override
+  State<_UsersAdminTab> createState() => _UsersAdminTabState();
+}
+
+class _UsersAdminTabState extends State<_UsersAdminTab> {
+  String _search = '';
+  String _sort = 'newest';
+  String _statusFilter = 'all';
+  final Set<String> _compareIds = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final list = widget.users.where((u) {
+      if (_statusFilter != 'all' && normUserStatus(u['status']) != _statusFilter) return false;
+      if (_search.trim().isNotEmpty) {
+        final q = _search.trim().toLowerCase();
+        final blob = '${u['name'] ?? ''} ${u['email'] ?? ''} ${u['phone'] ?? ''} ${u['ipAddress'] ?? ''} ${u['deviceId'] ?? ''} ${u['id'] ?? ''}'.toLowerCase();
+        if (!blob.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    list.sort((a, b) {
+      switch (_sort) {
+        case 'az':
+          return (a['name'] ?? '').toString().toLowerCase().compareTo((b['name'] ?? '').toString().toLowerCase());
+        case 'za':
+          return (b['name'] ?? '').toString().toLowerCase().compareTo((a['name'] ?? '').toString().toLowerCase());
+        case 'balance':
+          return ((b['balance'] ?? 0) as num).compareTo((a['balance'] ?? 0) as num);
+        case 'earner':
+          return ((b['totalEarned'] ?? 0) as num).compareTo((a['totalEarned'] ?? 0) as num);
+        case 'oldest':
+          return sortCreatedDesc(b, a);
+        default:
+          return sortCreatedDesc(a, b);
+      }
+    });
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _search = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search name, Gmail, phone, IP, Device...',
+                    prefixIcon: const Icon(Icons.search, color: kSky, size: 19),
+                    isDense: true,
+                    filled: true,
+                    fillColor: kCardDark,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kBorderBlue)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              DropdownButton<String>(
+                value: _sort,
+                dropdownColor: kCardDark,
+                items: const [
+                  DropdownMenuItem(value: 'newest', child: Text('Newest')),
+                  DropdownMenuItem(value: 'oldest', child: Text('Oldest')),
+                  DropdownMenuItem(value: 'az', child: Text('A -> Z')),
+                  DropdownMenuItem(value: 'za', child: Text('Z -> A')),
+                  DropdownMenuItem(value: 'balance', child: Text('High Bal')),
+                  DropdownMenuItem(value: 'earner', child: Text('Top Earner')),
+                ],
+                onChanged: (v) => setState(() => _sort = v ?? 'newest'),
+              ),
+            ],
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              _stChip('all', 'All (${widget.users.length})'),
+              const SizedBox(width: 6),
+              _stChip('active', 'Active'),
+              const SizedBox(width: 6),
+              _stChip('pending_review', 'Pending Review'),
+              const SizedBox(width: 6),
+              _stChip('suspended', 'Suspended'),
+              if (_compareIds.length >= 2) ...[
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: kIndigo, foregroundColor: Colors.white),
+                  onPressed: _openMultiCompare,
+                  icon: const Icon(Icons.compare_arrows, size: 16),
+                  label: Text('Compare (${_compareIds.length})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: list.length,
+            itemBuilder: (ctx, i) {
+              final u = list[i];
+              final uid = (u['id'] ?? '').toString();
+              final st = normUserStatus(u['status']);
+              final bal = (u['balance'] ?? 0) as num;
+              final checked = _compareIds.contains(uid);
+              final paidSum = widget.withdrawals.where((w) => w['userId'] == uid && normWdStatus(w['status']) == 'Paid').fold<num>(0, (p, w) => p + ((w['amount'] ?? 0) as num));
+
+              return Card(
+                color: kCardDark,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: st == 'suspended' ? kRose : checked ? kIndigo : kBorderBlue)),
+                margin: const EdgeInsets.only(bottom: 10),
+                child: ListTile(
+                  leading: Checkbox(
+                    value: checked,
+                    activeColor: kIndigo,
+                    onChanged: (v) => setState(() => v == true ? _compareIds.add(uid) : _compareIds.remove(uid)),
+                  ),
+                  title: Row(
+                    children: [
+                      Expanded(child: Text((u['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+                      Text(fmtINR(bal), style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w900, fontSize: 14)),
+                    ],
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Gmail: ${u['email'] ?? '—'}', style: const TextStyle(fontSize: 11.5, color: kSky)),
+                      Text('Phone: ${u['phone'] ?? '—'} • Paid Out: ${fmtINR(paidSum)} • ${st.toUpperCase()}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                      if ((u['ipAddress'] ?? '').toString().isNotEmpty || (u['deviceId'] ?? '').toString().isNotEmpty)
+                        Text('IP: ${u['ipAddress'] ?? '—'} • Dev: ${u['deviceId'] ?? '—'}', style: const TextStyle(fontSize: 10, color: Colors.white38)),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.chevron_right, color: kSky),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => FullInspectUserScreen(user: u, allSubmissions: widget.submissions, allWithdrawals: widget.withdrawals),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stChip(String key, String label) => ChoiceChip(
+        label: Text(label, style: const TextStyle(fontSize: 11.5)),
+        selected: _statusFilter == key,
+        selectedColor: kSky.withValues(alpha: 0.25),
+        onSelected: (_) => setState(() => _statusFilter = key),
+      );
+
+  void _openMultiCompare() {
+    final selected = widget.users.where((u) => _compareIds.contains(u['id'])).toList();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kCardDark,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.78,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.all(18),
+          children: [
+            const Text('Multi-User Inspect Compare', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kSky)),
+            const SizedBox(height: 12),
+            ...selected.map((u) => Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: kBorderBlue)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${u['name'] ?? 'Member'} (${normUserStatus(u['status']).toUpperCase()})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                      Text('Email: ${u['email'] ?? '—'} • Phone: ${u['phone'] ?? '—'}', style: const TextStyle(fontSize: 12, color: kSky)),
+                      Text('Balance: ${fmtINR((u['balance'] ?? 0) as num)} • Earned: ${fmtINR((u['totalEarned'] ?? 0) as num)}', style: const TextStyle(fontSize: 12, color: kEmerald)),
+                      Text('IP: ${u['ipAddress'] ?? '—'} • Device/MAC: ${u['deviceId'] ?? '—'} • Loc: ${u['location'] ?? '—'}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                    ],
+                  ),
+                )),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// FULL INSPECT USER SCREEN (Reads private/info subdoc too + Balance + History + Actions)
+// ============================================================================
+class FullInspectUserScreen extends StatefulWidget {
+  final Map<String, dynamic> user;
+  final List<Map<String, dynamic>> allSubmissions;
+  final List<Map<String, dynamic>> allWithdrawals;
+  const FullInspectUserScreen({super.key, required this.user, required this.allSubmissions, required this.allWithdrawals});
+
+  @override
+  State<FullInspectUserScreen> createState() => _FullInspectUserScreenState();
+}
+
+class _FullInspectUserScreenState extends State<FullInspectUserScreen> {
+  Map<String, dynamic> _privateInfo = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrivate();
+  }
+
+  Future<void> _loadPrivate() async {
+    final uid = (widget.user['id'] ?? '').toString();
+    if (uid.isEmpty) return;
+    try {
+      final snap = await FirebaseFirestore.instance.collection('users').doc(uid).collection('private').doc('info').get();
+      if (snap.exists && mounted) setState(() => _privateInfo = snap.data() ?? {});
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = (widget.user['id'] ?? '').toString();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? widget.user;
+        final st = normUserStatus(u['status']);
+        final bal = (u['balance'] ?? 0) as num;
+        final email = (_privateInfo['email'] ?? u['email'] ?? '—').toString();
+        final phone = (_privateInfo['phone'] ?? u['phone'] ?? '—').toString();
+        final saved = (u['savedPayment'] is Map) ? Map<String, dynamic>.from(u['savedPayment']) : _privateInfo;
+        final userSubs = widget.allSubmissions.where((s) => s['userId'] == uid).toList();
+        final userWds = widget.allWithdrawals.where((w) => w['userId'] == uid).toList();
+
+        return Scaffold(
+          appBar: AppBar(title: Text('Inspect: ${u['name'] ?? 'User'}')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(16), border: Border.all(color: kBorderBlue)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text((u['name'] ?? 'Member').toString(), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 4),
+                    Text('Gmail: $email', style: const TextStyle(color: kSky, fontSize: 13)),
+                    Text('Phone: $phone • Status: ${st.toUpperCase()}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                    if (st == 'suspended' && (u['suspendedAt'] ?? '').toString().isNotEmpty)
+                      Text('Suspended At: ${u['suspendedAt']}', style: const TextStyle(color: kRose, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text('Wallet: ${fmtINR(bal)} • Total Earned: ${fmtINR((u['totalEarned'] ?? 0) as num)}', style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w900, fontSize: 15)),
+                    const SizedBox(height: 6),
+                    Text('IP: ${u['ipAddress'] ?? '—'} • Device/MAC: ${u['deviceId'] ?? '—'}\nLocation: ${u['location'] ?? '—'}\nJoined: ${u['joinedAt'] ?? '—'}',
+                        style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                    if ((saved['upiId'] ?? '').toString().isNotEmpty || (saved['bankAccount'] ?? '').toString().isNotEmpty) ...[
+                      const Divider(color: kBorderBlue, height: 18),
+                      const Text('Saved Payout Details:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kSky)),
+                      Text('UPI: ${saved['upiId'] ?? '—'} • Bank: ${saved['bankAccount'] ?? '—'} (${saved['bankIfsc'] ?? '—'})',
+                          style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kSky, foregroundColor: kBgDark),
+                      onPressed: () => _editBalance(context, uid, bal),
+                      icon: const Icon(Icons.edit),
+                      label: const Text('Edit Balance', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kAmber, foregroundColor: Colors.black),
+                      onPressed: () => _quickWarnUser(context, uid, (u['name'] ?? 'User').toString()),
+                      icon: const Icon(Icons.warning_amber),
+                      label: const Text('Warn', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: st == 'suspended' ? kEmerald : kRose, foregroundColor: Colors.white),
+                      onPressed: () => FirebaseFirestore.instance.collection('users').doc(uid).update({
+                        'status': st == 'suspended' ? 'active' : 'suspended',
+                        'suspendedAt': st == 'suspended' ? '' : nowFormatted(),
+                        'updatedAt': FieldValue.serverTimestamp(),
+                      }),
+                      icon: Icon(st == 'suspended' ? Icons.check : Icons.block),
+                      label: Text(st == 'suspended' ? 'Activate' : 'Suspend', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('User Withdrawals (${userWds.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: kSky)),
+              const SizedBox(height: 6),
+              ...userWds.map((w) => ListTile(
+                    dense: true,
+                    tileColor: kCardDark,
+                    title: Text('${w['method'] ?? 'UPI'} • ${wdDest(w)}'),
+                    subtitle: Text('${normWdStatus(w['status'])} • ${w['requestedAt'] ?? ''}'),
+                    trailing: Text(fmtINR((w['amount'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900, color: kEmerald)),
+                  )),
+              const SizedBox(height: 16),
+              Text('User Submissions (${userSubs.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: kSky)),
+              const SizedBox(height: 6),
+              ...userSubs.map((s) => ListTile(
+                    dense: true,
+                    tileColor: kCardDark,
+                    title: Text((s['taskTitle'] ?? 'Task').toString()),
+                    subtitle: Text('${normSubStatus(s['status'])} • ${s['submittedEmail'] != null ? maskEmail(s['submittedEmail'].toString()) : subProof(s)}'),
+                    trailing: Text(fmtINR(subAmount(s)), style: const TextStyle(fontWeight: FontWeight.w900)),
+                  )),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _editBalance(BuildContext context, String uid, num current) {
+    final c = TextEditingController(text: current.toString());
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCardDark,
+        title: const Text('Update Wallet Balance'),
+        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'New Balance (₹)')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+            onPressed: () async {
+              final v = num.tryParse(c.text.trim()) ?? current;
+              await FirebaseFirestore.instance.collection('users').doc(uid).update({'balance': v.toDouble(), 'updatedAt': FieldValue.serverTimestamp()});
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
   }
 }
 
-// ===== 1. STATS + FULL TASK MANAGER =====
-class _AdminStatsTab extends StatelessWidget {
-  const _AdminStatsTab();
+// ============================================================================
+// 5. TASK MANAGER TAB (Create, Pause/Resume, Edit Reward, Delete to Recycle Bin!)
+// ============================================================================
+class _TaskManagerTab extends StatelessWidget {
+  final List<Map<String, dynamic>> tasks;
+  const _TaskManagerTab({required this.tasks});
 
-  void _openCreateTaskSheet(BuildContext context) {
-    final titleCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final minCtrl = TextEditingController(text: '14');
-    final maxCtrl = TextEditingController(text: '35');
-    String code = 'smart_gmail';
-    bool busy = false;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: kEmerald,
+        foregroundColor: Colors.white,
+        onPressed: () => _openTaskEditor(context, null),
+        icon: const Icon(Icons.add),
+        label: const Text('New Task', style: TextStyle(fontWeight: FontWeight.w800)),
+      ),
+      body: tasks.isEmpty
+          ? const Center(child: Text('No custom tasks yet. Tap + New Task.', style: TextStyle(color: Colors.white54)))
+          : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
+              itemCount: tasks.length,
+              itemBuilder: (ctx, i) {
+                final t = tasks[i];
+                final active = t['active'] != false;
+                return Card(
+                  color: kCardDark,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: active ? kEmerald.withValues(alpha: 0.45) : kBorderBlue)),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    title: Text((t['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    subtitle: Text('${t['code'] ?? 'custom'} • ${t['rewardLabel'] ?? ''} • ${active ? "ACTIVE" : "PAUSED"}', style: TextStyle(fontSize: 11.5, color: active ? kEmerald : kAmber)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Switch(
+                          value: active,
+                          activeColor: kEmerald,
+                          onChanged: (v) => FirebaseFirestore.instance.collection('tasks').doc(t['id'].toString()).update({'active': v, 'updatedAt': FieldValue.serverTimestamp()}),
+                        ),
+                        IconButton(icon: const Icon(Icons.edit, color: kSky, size: 19), onPressed: () => _openTaskEditor(context, t)),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: kRose, size: 19),
+                          onPressed: () async {
+                            final id = t['id'].toString();
+                            await FirebaseFirestore.instance.collection('recycleBin').doc('RB-${DateTime.now().millisecondsSinceEpoch}').set({
+                              'kind': 'task',
+                              'title': t['title'] ?? 'Task',
+                              'deletedAt': nowFormatted(),
+                              'payload': t,
+                              'createdAt': FieldValue.serverTimestamp(),
+                            });
+                            await FirebaseFirestore.instance.collection('tasks').doc(id).delete();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  void _openTaskEditor(BuildContext context, Map<String, dynamic>? existing) {
+    final titleCtrl = TextEditingController(text: (existing?['title'] ?? '').toString());
+    final catCtrl = TextEditingController(text: (existing?['category'] ?? 'Micro-Task').toString());
+    final minCtrl = TextEditingController(text: (existing?['minReward'] ?? 14).toString());
+    final maxCtrl = TextEditingController(text: (existing?['maxReward'] ?? 35).toString());
+    final descCtrl = TextEditingController(text: (existing?['shortDesc'] ?? '').toString());
+    String code = (existing?['code'] ?? 'smart_gmail').toString();
 
     showModalBottomSheet(
       context: context,
@@ -447,428 +2231,320 @@ class _AdminStatsTab extends StatelessWidget {
       backgroundColor: kCardDark,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => Padding(
-          padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Create New Task', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 12),
-                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Task Title', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: code,
-                  dropdownColor: kCardDark,
-                  decoration: const InputDecoration(labelText: 'Category Code', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'smart_gmail', child: Text('Gmail Creation')),
-                    DropdownMenuItem(value: 'whatsapp_share', child: Text('WhatsApp Share')),
-                    DropdownMenuItem(value: 'special_login', child: Text('Special Login 100-Box')),
-                    DropdownMenuItem(value: 'telegram_join', child: Text('Telegram Join')),
-                    DropdownMenuItem(value: 'survey_link', child: Text('Survey / Link')),
-                  ],
-                  onChanged: (v) => setS(() => code = v ?? 'smart_gmail'),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: TextField(controller: minCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Min ₹', border: OutlineInputBorder()))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: maxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max ₹', border: OutlineInputBorder()))),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: descCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Short Instructions', border: OutlineInputBorder())),
-                const SizedBox(height: 14),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          if (titleCtrl.text.trim().isEmpty) return;
-                          setS(() => busy = true);
-                          try {
-                            final id = 'TASK-${DateTime.now().millisecondsSinceEpoch}';
-                            final minR = num.tryParse(minCtrl.text.trim()) ?? 14;
-                            final maxR = num.tryParse(maxCtrl.text.trim()) ?? 35;
-                            await FirebaseFirestore.instance.collection('tasks').doc(id).set({
-                              'id': id,
-                              'code': code,
-                              'title': titleCtrl.text.trim(),
-                              'category': code,
-                              'rewardLabel': '₹$minR–₹$maxR',
-                              'minReward': minR,
-                              'maxReward': maxR,
-                              'shortDesc': descCtrl.text.trim(),
-                              'active': true,
-                              'steps': ['Follow instructions carefully', 'Submit proof details accurately'],
-                              'createdAt': nowFormatted(),
-                            });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                          } catch (e) {
-                            if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
-                          } finally {
-                            setS(() => busy = false);
-                          }
-                        },
-                  child: Text(busy ? 'Publishing...' : 'Publish Task Live', style: const TextStyle(fontWeight: FontWeight.w800)),
-                ),
-              ],
-            ),
+          padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(existing == null ? 'Create New Task' : 'Edit Task', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: const ['smart_gmail', 'whatsapp_share', 'special_login', 'telegram_join', 'app_review'].contains(code) ? code : 'smart_gmail',
+                dropdownColor: kCardDark,
+                decoration: const InputDecoration(labelText: 'Task System Engine'),
+                items: const [
+                  DropdownMenuItem(value: 'smart_gmail', child: Text('Smart Gmail Creation')),
+                  DropdownMenuItem(value: 'whatsapp_share', child: Text('WhatsApp Share Engine')),
+                  DropdownMenuItem(value: 'special_login', child: Text('Special 100-Box Login')),
+                  DropdownMenuItem(value: 'telegram_join', child: Text('Telegram / Social Task')),
+                  DropdownMenuItem(value: 'app_review', child: Text('Custom Review / Survey')),
+                ],
+                onChanged: (v) => setS(() => code = v ?? 'smart_gmail'),
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Task Title')),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: TextField(controller: minCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Min ₹'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: TextField(controller: maxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max ₹'))),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Short Description')),
+              const SizedBox(height: 14),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                onPressed: () async {
+                  final id = (existing?['id'] ?? 'TASK-${DateTime.now().millisecondsSinceEpoch}').toString();
+                  final minR = num.tryParse(minCtrl.text.trim()) ?? 10;
+                  final maxR = num.tryParse(maxCtrl.text.trim()) ?? minR;
+                  await FirebaseFirestore.instance.collection('tasks').doc(id).set({
+                    'id': id,
+                    'code': code,
+                    'title': titleCtrl.text.trim(),
+                    'category': catCtrl.text.trim(),
+                    'minReward': minR,
+                    'maxReward': maxR,
+                    'rewardLabel': '₹$minR–₹$maxR',
+                    'shortDesc': descCtrl.text.trim(),
+                    'active': true,
+                    'createdLabel': todayShort(),
+                    'updatedAt': FieldValue.serverTimestamp(),
+                  }, SetOptions(merge: true));
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('Save Task', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+// ============================================================================
+// 6. FLAGS & DUPLICATES TREE VIEW (Device ID/MAC, IP, Duplicate Gmails + Direct Review!)
+// ============================================================================
+class _FlagsTreeTab extends StatelessWidget {
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> submissions;
+  final List<Map<String, dynamic>> withdrawals;
+  const _FlagsTreeTab({required this.users, required this.submissions, required this.withdrawals});
 
   @override
   Widget build(BuildContext context) {
+    final byMac = <String, List<Map<String, dynamic>>>{};
+    final byIp = <String, List<Map<String, dynamic>>>{};
+    final byGmail = <String, List<Map<String, dynamic>>>{};
+
+    for (final u in users) {
+      final dev = (u['deviceId'] ?? '').toString().trim();
+      final ip = (u['ipAddress'] ?? '').toString().trim();
+      if (dev.isNotEmpty) byMac.putIfAbsent(dev, () => []).add(u);
+      if (ip.isNotEmpty) byIp.putIfAbsent(ip, () => []).add(u);
+    }
+    for (final s in submissions) {
+      final em = (s['submittedEmail'] ?? '').toString().trim().toLowerCase();
+      if (em.isNotEmpty) byGmail.putIfAbsent(em, () => []).add(s);
+    }
+
+    final dupMacs = byMac.entries.where((e) => e.value.length > 1).toList();
+    final dupIps = byIp.entries.where((e) => e.value.length > 1).toList();
+    final dupGmails = byGmail.entries.where((e) => e.value.length > 1).toList();
+    final flaggedAccounts = users.where((u) => normUserStatus(u['status']) != 'active').toList();
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.5,
-          children: [
-            _liveCountCard('Users', FirebaseFirestore.instance.collection('users').snapshots(), kSky),
-            _liveCountCard('Pending Tasks', FirebaseFirestore.instance.collection('submissions').where('status', isEqualTo: 'Pending').snapshots(), kAmber),
-            _liveCountCard('Pending Payouts', FirebaseFirestore.instance.collection('withdrawals').where('status', isEqualTo: 'Pending').snapshots(), kEmerald),
-            _liveCountCard('Open Tickets', FirebaseFirestore.instance.collection('complaints').where('status', isEqualTo: 'Open').snapshots(), kRose),
-          ],
-        ),
-        const SizedBox(height: 14),
-        ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
-          onPressed: () => _openCreateTaskSheet(context),
-          icon: const Icon(Icons.add_circle_outline),
-          label: const Text('+ Create New Task', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-        ),
-        const SizedBox(height: 16),
-        const Text('Manage Tasks', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
-          builder: (ctx, snap) {
-            final docs = snap.data?.docs ?? [];
-            if (docs.isEmpty) return const Text('No tasks yet.', style: TextStyle(color: Colors.white54));
-            return Column(
-              children: docs.map((d) {
-                final t = d.data();
-                final active = t['active'] != false;
-                return Card(
-                  color: kCardDark,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    title: Text((t['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                    subtitle: Text('${t['code']} • ${t['rewardLabel']} • ${active ? "ACTIVE" : "PAUSED"}', style: TextStyle(fontSize: 11, color: active ? kEmerald : kAmber)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: Icon(active ? Icons.pause_circle : Icons.play_circle, color: active ? kAmber : kEmerald),
-                          onPressed: () => d.reference.update({'active': !active}),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline, color: kRose),
-                          onPressed: () => d.reference.delete(),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
-            );
-          },
-        ),
+        _treeHeader('Duplicate Device / MAC Clusters (${dupMacs.length})', kRose),
+        ...dupMacs.map((e) => _clusterCard(context, 'Device/MAC: ${e.key}', e.value, isUser: true)),
+        const SizedBox(height: 12),
+        _treeHeader('Duplicate IP Clusters (${dupIps.length})', kAmber),
+        ...dupIps.map((e) => _clusterCard(context, 'IP Address: ${e.key}', e.value, isUser: true)),
+        const SizedBox(height: 12),
+        _treeHeader('Duplicate Submitted Gmails (${dupGmails.length})', kSky),
+        ...dupGmails.map((e) => _clusterCard(context, 'Gmail: ${maskEmail(e.key)}', e.value, isUser: false)),
+        const SizedBox(height: 12),
+        _treeHeader('Suspended / Pending Review Accounts (${flaggedAccounts.length})', kIndigo),
+        ...flaggedAccounts.map((u) => ListTile(
+              tileColor: kCardDark,
+              title: Text('${u['name'] ?? 'Member'} • ${normUserStatus(u['status']).toUpperCase()}'),
+              subtitle: Text('${u['email'] ?? '—'} • ${u['suspendedAt'] ?? ''}'),
+              trailing: const Icon(Icons.chevron_right, color: kSky),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: u, allSubmissions: submissions, allWithdrawals: withdrawals))),
+            )),
       ],
     );
   }
 
-  Widget _liveCountCard(String label, Stream<QuerySnapshot> stream, Color color) => StreamBuilder<QuerySnapshot>(
-        stream: stream,
-        builder: (ctx, snap) => Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(16), border: Border.all(color: color.withValues(alpha: 0.4))),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text('${snap.data?.docs.length ?? 0}', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: color)),
-              Text(label, style: const TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w600)),
-            ],
-          ),
+  Widget _treeHeader(String t, Color c) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(t, style: TextStyle(fontWeight: FontWeight.w900, color: c, fontSize: 13.5)),
+      );
+
+  Widget _clusterCard(BuildContext context, String title, List<Map<String, dynamic>> items, {required bool isUser}) => Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: kBorderBlue)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('├─ $title (${items.length} matches)', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white, fontSize: 12.5)),
+            ...items.map((it) => Padding(
+                  padding: const EdgeInsets.only(left: 14, top: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isUser ? '└── ${it['name'] ?? 'User'} (${it['email'] ?? ''})' : '└── ${it['userName'] ?? 'User'} • ${normSubStatus(it['status'])} • ${it['submittedAt'] ?? ''}',
+                          style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                        ),
+                      ),
+                      if (isUser)
+                        TextButton(
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: it, allSubmissions: submissions, allWithdrawals: withdrawals))),
+                          child: const Text('Inspect', style: TextStyle(fontSize: 11)),
+                        ),
+                    ],
+                  ),
+                )),
+          ],
         ),
       );
 }
 
-// ===== 2. VERIFY TASKS (Double-Tap Guard, Nested Approved Filters, Search, Masked Email/Pw) =====
-class _AdminVerifyTab extends StatefulWidget {
-  const _AdminVerifyTab();
+// ============================================================================
+// 7. WARNINGS LIST TAB
+// ============================================================================
+class _WarningsAdminTab extends StatelessWidget {
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> allSubmissions;
+  final List<Map<String, dynamic>> allWithdrawals;
+  const _WarningsAdminTab({required this.users, required this.allSubmissions, required this.allWithdrawals});
 
   @override
-  State<_AdminVerifyTab> createState() => _AdminVerifyTabState();
+  Widget build(BuildContext context) {
+    final warned = users.where((u) => (u['adminWarning'] ?? '').toString().trim().isNotEmpty).toList();
+    if (warned.isEmpty) return const Center(child: Text('No active user warnings.', style: TextStyle(color: Colors.white54)));
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: warned.length,
+      itemBuilder: (ctx, i) {
+        final u = warned[i];
+        return Card(
+          color: kCardDark,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: kAmber)),
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            title: Text((u['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text('Warning: ${u['adminWarning']}\nStatus: ${normUserStatus(u['status']).toUpperCase()}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.clear, color: kEmerald),
+                  tooltip: 'Clear Warning',
+                  onPressed: () => FirebaseFirestore.instance.collection('users').doc(u['id'].toString()).update({'adminWarning': '', 'adminWarningDismissed': true}),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.person_search, color: kSky),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: u, allSubmissions: allSubmissions, allWithdrawals: allWithdrawals))),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _AdminVerifyTabState extends State<_AdminVerifyTab> {
-  String _status = 'Pending';
-  String _approvedFilter = 'all'; // all | mobile | web
-  String _mobileFilter = 'all'; // all | success | fail
-  String _search = '';
+// ============================================================================
+// 8. COMPLAINTS & TICKETS TAB
+// ============================================================================
+class _TicketsAdminTab extends StatelessWidget {
+  final List<Map<String, dynamic>> complaints;
+  const _TicketsAdminTab({required this.complaints});
 
-  void _openReviewSheet(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final s = doc.data() ?? {};
-    final taskCode = (s['taskCode'] ?? '').toString();
-    final defaultAmt = taskCode == 'smart_gmail' ? 14 : ((s['creditedAmount'] ?? s['amount'] ?? 14) as num);
-    final amtCtrl = TextEditingController(text: defaultAmt.toString());
-    final customPhoneCtrl = TextEditingController();
-    final rawPhone = (s['reviewPhone'] ?? '').toString();
-    String selectedPhone = kPhonePresets.contains(rawPhone)
-        ? rawPhone
-        : rawPhone.isNotEmpty
-            ? 'Other / Custom'
-            : 'Redmi Note 7';
-    if (selectedPhone == 'Other / Custom') customPhoneCtrl.text = rawPhone;
-
-    bool reveal = false;
-    bool copiedEmail = false;
-    bool copiedPw = false;
-    bool verifyByPhone = rawPhone.isNotEmpty;
-    bool busy = false;
-
-    String resolvePhone() => selectedPhone == 'Other / Custom' ? customPhoneCtrl.text.trim() : selectedPhone;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: kCardDark,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
-          final email = (s['submittedEmail'] ?? '').toString();
-          final pw = (s['submittedPassword'] ?? '').toString();
-          return Padding(
-            padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('${s['taskTitle'] ?? 'Task'} • ${s['status']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-                  Text('Member: ${s['userName']}', style: const TextStyle(fontSize: 12, color: kSky)),
-                  const SizedBox(height: 12),
-
-                  if (email.isNotEmpty) ...[
-                    _copyRow(
-                      label: 'Email',
-                      display: reveal ? email : maskEmail(email),
-                      copied: copiedEmail,
-                      onCopy: () {
-                        Clipboard.setData(ClipboardData(text: email));
-                        setS(() => copiedEmail = true);
-                      },
-                    ),
-                    const SizedBox(height: 8),
+  @override
+  Widget build(BuildContext context) {
+    if (complaints.isEmpty) return const Center(child: Text('No support tickets.', style: TextStyle(color: Colors.white54)));
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: complaints.length,
+      itemBuilder: (ctx, i) {
+        final c = complaints[i];
+        final resolved = (c['status'] ?? 'Open').toString().toLowerCase() == 'resolved';
+        return Card(
+          color: kCardDark,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: resolved ? kEmerald : kAmber)),
+          margin: const EdgeInsets.only(bottom: 10),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text((c['subject'] ?? 'Ticket').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                    Text(resolved ? 'Resolved' : 'Open', style: TextStyle(color: resolved ? kEmerald : kAmber, fontWeight: FontWeight.w800, fontSize: 12)),
                   ],
-                  if (pw.isNotEmpty) ...[
-                    _copyRow(
-                      label: 'Pass',
-                      display: reveal ? pw : '••••••••',
-                      copied: copiedPw,
-                      onCopy: () {
-                        Clipboard.setData(ClipboardData(text: pw));
-                        setS(() => copiedPw = true);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(child: Text('Submitted: ${s['submittedAt'] ?? '—'}', style: const TextStyle(fontSize: 11, color: Colors.white60))),
-                      TextButton.icon(
-                        onPressed: () => setS(() => reveal = !reveal),
-                        icon: Icon(reveal ? Icons.visibility_off : Icons.visibility, size: 16),
-                        label: Text(reveal ? 'Hide' : 'View'),
-                      ),
-                    ],
-                  ),
-                  if (reveal)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(10), border: Border.all(color: kBorderBlue)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Proof: ${s['proofSummary'] ?? '—'}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
-                          Text('Reviewed: ${s['reviewedAt'] ?? 'Pending'}', style: const TextStyle(fontSize: 11, color: kSky)),
-                          if (s['reviewPhone'] != null)
-                            Text(
-                              'Phone ${s['reviewPhoneStatus'] == 'fail' ? 'FAILED' : 'VERIFIED'} (${s['reviewPhone']}): ${s['reviewPhoneAt'] ?? ''}',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: s['reviewPhoneStatus'] == 'fail' ? kRose : kEmerald),
-                            ),
-                        ],
-                      ),
-                    ),
-
-                  if (s['status'] == 'Pending') ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Web Verified', style: TextStyle(fontSize: 12)), value: !verifyByPhone, onChanged: (_) => setS(() => verifyByPhone = false)),
-                        ),
-                        Expanded(
-                          child: CheckboxListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Phone Verified', style: TextStyle(fontSize: 12)), value: verifyByPhone, onChanged: (_) => setS(() => verifyByPhone = true)),
-                        ),
-                      ],
-                    ),
-                    if (verifyByPhone) ...[
-                      DropdownButtonFormField<String>(
-                        initialValue: selectedPhone,
-                        dropdownColor: kCardDark,
-                        decoration: const InputDecoration(labelText: 'Phone Model', border: OutlineInputBorder(), isDense: true),
-                        items: kPhonePresets.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
-                        onChanged: (v) => setS(() => selectedPhone = v ?? 'Redmi Note 7'),
-                      ),
-                      if (selectedPhone == 'Other / Custom') ...[
-                        const SizedBox(height: 8),
-                        TextField(controller: customPhoneCtrl, decoration: const InputDecoration(labelText: 'Custom Phone Model', border: OutlineInputBorder(), isDense: true)),
-                      ],
-                    ],
-                    const SizedBox(height: 10),
-                    TextField(controller: amtCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Credit Amount ₹ (Gmail default 14)', border: OutlineInputBorder(), isDense: true)),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    final phoneName = resolvePhone();
-                                    if (verifyByPhone && phoneName.isEmpty) return;
-                                    setS(() => busy = true);
-                                    try {
-                                      final amt = num.tryParse(amtCtrl.text.trim()) ?? 14;
-                                      final uRef = FirebaseFirestore.instance.collection('users').doc(s['userId']);
-                                      await FirebaseFirestore.instance.runTransaction((tx) async {
-                                        final curSub = await tx.get(doc.reference);
-                                        if (curSub.data()?['status'] != 'Pending') {
-                                          throw Exception('Already reviewed!');
-                                        }
-                                        tx.update(doc.reference, {
-                                          'status': 'Approved',
-                                          'creditedAmount': amt,
-                                          'reviewedAt': nowFormatted(),
-                                          if (verifyByPhone) 'reviewPhone': phoneName,
-                                          if (verifyByPhone) 'reviewPhoneStatus': 'success',
-                                          if (verifyByPhone) 'reviewPhoneAt': nowFormatted(),
-                                        });
-                                        tx.update(uRef, {'balance': FieldValue.increment(amt), 'totalEarned': FieldValue.increment(amt)});
-                                      });
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                    } catch (e) {
-                                      if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
-                                    } finally {
-                                      setS(() => busy = false);
-                                    }
-                                  },
-                            child: Text(busy ? '...' : 'Approve'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    setS(() => busy = true);
-                                    try {
-                                      final phoneName = resolvePhone().isEmpty ? 'Redmi Note 7' : resolvePhone();
-                                      await doc.reference.update({
-                                        'status': 'Rejected',
-                                        'reviewedAt': nowFormatted(),
-                                        'reviewPhone': phoneName,
-                                        'reviewPhoneStatus': 'fail',
-                                        'reviewPhoneAt': nowFormatted(),
-                                      });
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                    } catch (e) {
-                                      if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
-                                    } finally {
-                                      setS(() => busy = false);
-                                    }
-                                  },
-                            child: const Text('Phone Reject'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else if (s['status'] == 'Approved') ...[
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedPhone,
-                      dropdownColor: kCardDark,
-                      decoration: const InputDecoration(labelText: 'Phone Review Model', border: OutlineInputBorder(), isDense: true),
-                      items: kPhonePresets.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
-                      onChanged: (v) => setS(() => selectedPhone = v ?? 'Redmi Note 7'),
-                    ),
-                    if (selectedPhone == 'Other / Custom') ...[
-                      const SizedBox(height: 8),
-                      TextField(controller: customPhoneCtrl, decoration: const InputDecoration(labelText: 'Custom Phone Model', border: OutlineInputBorder(), isDense: true)),
-                    ],
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    final phoneName = resolvePhone();
-                                    if (phoneName.isEmpty) return;
-                                    setS(() => busy = true);
-                                    try {
-                                      await doc.reference.update({'reviewPhone': phoneName, 'reviewPhoneStatus': 'success', 'reviewPhoneAt': nowFormatted()});
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                    } finally {
-                                      setS(() => busy = false);
-                                    }
-                                  },
-                            child: const Text('✅ Phone Success'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    final phoneName = resolvePhone();
-                                    if (phoneName.isEmpty) return;
-                                    setS(() => busy = true);
-                                    try {
-                                      await doc.reference.update({'reviewPhone': phoneName, 'reviewPhoneStatus': 'fail', 'reviewPhoneAt': nowFormatted()});
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                    } finally {
-                                      setS(() => busy = false);
-                                    }
-                                  },
-                            child: const Text('❌ Phone Fail'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                ),
+                Text('${c['userName'] ?? 'User'} • ${c['category'] ?? ''}', style: const TextStyle(fontSize: 11.5, color: kSky)),
+                const SizedBox(height: 6),
+                Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+                if ((c['reply'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text('Reply: ${c['reply']}', style: const TextStyle(fontSize: 12, color: kEmerald)),
                 ],
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                  onPressed: () => _replyTicket(context, c),
+                  icon: const Icon(Icons.reply, size: 16),
+                  label: Text(resolved ? 'Edit Reply' : 'Reply & Resolve', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _replyTicket(BuildContext context, Map<String, dynamic> c) {
+    final ctrl = TextEditingController(text: (c['reply'] ?? '').toString());
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCardDark,
+        title: const Text('Reply & Resolve Ticket'),
+        content: TextField(controller: ctrl, maxLines: 4, decoration: const InputDecoration(hintText: 'Write admin response...')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+            onPressed: () async {
+              await FirebaseFirestore.instance.collection('complaints').doc(c['id'].toString()).update({
+                'status': 'Resolved',
+                'reply': ctrl.text.trim(),
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Send & Resolve'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// 9. NOTICE BOARD TAB
+// ============================================================================
+class _NoticesAdminTab extends StatelessWidget {
+  final List<Map<String, dynamic>> notices;
+  const _NoticesAdminTab({required this.notices});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: kSky,
+        foregroundColor: kBgDark,
+        onPressed: () => _addNotice(context),
+        icon: const Icon(Icons.campaign),
+        label: const Text('Post Notice', style: TextStyle(fontWeight: FontWeight.w800)),
+      ),
+      body: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
+        itemCount: notices.length,
+        itemBuilder: (ctx, i) {
+          final n = notices[i];
+          return Card(
+            color: kCardDark,
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              title: Text((n['title'] ?? 'Update').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text('${n['date'] ?? ''} • ${n['message'] ?? ''}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline, color: kRose),
+                onPressed: () => FirebaseFirestore.instance.collection('notices').doc(n['id'].toString()).delete(),
               ),
             ),
           );
@@ -877,440 +2553,203 @@ class _AdminVerifyTabState extends State<_AdminVerifyTab> {
     );
   }
 
-  Widget _copyRow({required String label, required String display, required bool copied, required VoidCallback onCopy}) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(10), border: Border.all(color: kBorderBlue)),
-        child: Row(
-          children: [
-            Expanded(child: Text('$label: $display', style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: copied ? kEmerald : kSky.withValues(alpha: 0.2), foregroundColor: Colors.white, minimumSize: const Size(82, 36), padding: const EdgeInsets.symmetric(horizontal: 10)),
-              onPressed: onCopy,
-              icon: Icon(copied ? Icons.check_circle : Icons.copy, size: 16),
-              label: Text(copied ? 'Copied' : 'Copy', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+  void _addNotice(BuildContext context) {
+    final title = TextEditingController();
+    final msg = TextEditingController();
+    String cat = 'notification';
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          backgroundColor: kCardDark,
+          title: const Text('Broadcast Notice'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: cat,
+                dropdownColor: kCardDark,
+                items: const [
+                  DropdownMenuItem(value: 'notification', child: Text('Notification')),
+                  DropdownMenuItem(value: 'whats_new', child: Text("What's New")),
+                  DropdownMenuItem(value: 'app_update', child: Text('App Update')),
+                ],
+                onChanged: (v) => setS(() => cat = v ?? 'notification'),
+              ),
+              TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
+              TextField(controller: msg, maxLines: 3, decoration: const InputDecoration(labelText: 'Message')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+              onPressed: () async {
+                final id = 'nt_${DateTime.now().millisecondsSinceEpoch}';
+                await FirebaseFirestore.instance.collection('notices').doc(id).set({
+                  'id': id,
+                  'category': cat,
+                  'title': title.text.trim(),
+                  'message': msg.text.trim(),
+                  'date': todayShort(),
+                  'isNew': true,
+                  'createdAt': FieldValue.serverTimestamp(),
+                });
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Publish'),
             ),
           ],
         ),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
-            onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search, size: 18),
-              hintText: 'Search user, email, phone model...',
-              filled: true,
-              fillColor: kCardDark,
-              isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kBorderBlue)),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: ['Pending', 'Approved', 'Rejected'].map((st) {
-              return Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: ChoiceChip(
-                    label: Center(child: Text(st, style: const TextStyle(fontSize: 12))),
-                    selected: _status == st,
-                    selectedColor: kEmerald.withValues(alpha: 0.35),
-                    onSelected: (_) => setState(() {
-                      _status = st;
-                      if (st != 'Approved') {
-                        _approvedFilter = 'all';
-                        _mobileFilter = 'all';
-                      }
-                    }),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        if (_status == 'Approved')
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-            child: Wrap(
-              spacing: 6,
-              children: [
-                ChoiceChip(label: const Text('All', style: TextStyle(fontSize: 11)), selected: _approvedFilter == 'all', onSelected: (_) => setState(() { _approvedFilter = 'all'; _mobileFilter = 'all'; })),
-                ChoiceChip(label: const Text('📱 Mobile', style: TextStyle(fontSize: 11)), selected: _approvedFilter == 'mobile', onSelected: (_) => setState(() => _approvedFilter = 'mobile')),
-                ChoiceChip(label: const Text('💻 Web', style: TextStyle(fontSize: 11)), selected: _approvedFilter == 'web', onSelected: (_) => setState(() { _approvedFilter = 'web'; _mobileFilter = 'all'; })),
-              ],
-            ),
-          ),
-        if (_status == 'Approved' && _approvedFilter == 'mobile')
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: Wrap(
-              spacing: 6,
-              children: [
-                ChoiceChip(label: const Text('All Mobile', style: TextStyle(fontSize: 11)), selected: _mobileFilter == 'all', onSelected: (_) => setState(() => _mobileFilter = 'all')),
-                ChoiceChip(label: const Text('✅ Success', style: TextStyle(fontSize: 11)), selected: _mobileFilter == 'success', selectedColor: kEmerald.withValues(alpha: 0.35), onSelected: (_) => setState(() => _mobileFilter = 'success')),
-                ChoiceChip(label: const Text('❌ Fail', style: TextStyle(fontSize: 11)), selected: _mobileFilter == 'fail', selectedColor: kRose.withValues(alpha: 0.35), onSelected: (_) => setState(() => _mobileFilter = 'fail')),
-              ],
-            ),
-          ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance.collection('submissions').where('status', isEqualTo: _status).snapshots(),
-            builder: (ctx, snap) {
-              final raw = snap.data?.docs ?? [];
-              final list = raw.where((d) {
-                final s = d.data();
-                final hasPhone = (s['reviewPhone'] ?? '').toString().isNotEmpty;
-                if (_status == 'Approved' && _approvedFilter == 'mobile') {
-                  if (!hasPhone) return false;
-                  if (_mobileFilter == 'fail' && s['reviewPhoneStatus'] != 'fail') return false;
-                  if (_mobileFilter == 'success' && s['reviewPhoneStatus'] == 'fail') return false;
-                }
-                if (_status == 'Approved' && _approvedFilter == 'web' && hasPhone) return false;
-                if (_search.isNotEmpty) {
-                  final blob = '${s['userName']} ${s['submittedEmail']} ${s['reviewPhone']} ${s['taskTitle']}'.toLowerCase();
-                  if (!blob.contains(_search)) return false;
-                }
-                return true;
-              }).toList()
-                ..sort((a, b) => sortCreatedDesc(a.data(), b.data()));
-
-              if (list.isEmpty) return Center(child: Text('No $_status submissions.', style: const TextStyle(color: Colors.white54)));
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: list.length,
-                itemBuilder: (ctx, i) {
-                  final d = list[i];
-                  final s = d.data();
-                  final phone = (s['reviewPhone'] ?? '').toString();
-                  final isFail = s['reviewPhoneStatus'] == 'fail';
-                  return Card(
-                    color: kCardDark,
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text('${s['userName']} • ${maskEmail(s['submittedEmail']?.toString())}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                      subtitle: Text(
-                        '${s['taskTitle']} • ${phone.isNotEmpty ? "${isFail ? "❌" : "✅"} $phone" : "Web"}',
-                        style: TextStyle(fontSize: 11.5, color: isFail ? kRose : kSky),
-                      ),
-                      trailing: Text(fmtINR((s['creditedAmount'] ?? s['amount'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900, color: kEmerald)),
-                      onTap: () => _openReviewSheet(d),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ===== 3. PAYOUTS (Pending / Paid / Rejected + Double-Tap Guard) =====
-class _AdminPayoutsTab extends StatefulWidget {
-  const _AdminPayoutsTab();
-
-  @override
-  State<_AdminPayoutsTab> createState() => _AdminPayoutsTabState();
-}
-
-class _AdminPayoutsTabState extends State<_AdminPayoutsTab> {
-  String _status = 'Pending';
-  String? _busyId;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: ['Pending', 'Paid', 'Rejected'].map((st) {
-              return Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: ChoiceChip(label: Center(child: Text(st)), selected: _status == st, selectedColor: kEmerald.withValues(alpha: 0.35), onSelected: (_) => setState(() => _status = st)),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        Expanded(
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance.collection('withdrawals').where('status', isEqualTo: _status).snapshots(),
-            builder: (ctx, snap) {
-              final list = (snap.data?.docs ?? []).toList()..sort((a, b) => sortCreatedDesc(a.data(), b.data()));
-              if (list.isEmpty) return Center(child: Text('No $_status payouts!', style: const TextStyle(color: Colors.white54)));
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: list.length,
-                itemBuilder: (ctx, i) {
-                  final d = list[i];
-                  final w = d.data();
-                  final amt = (w['amount'] ?? 0) as num;
-                  final busy = _busyId == d.id;
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${w['userName']} • ${fmtINR(amt)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
-                        Text('${w['method']} — ${w['destination']}', style: const TextStyle(fontSize: 12, color: kSky)),
-                        Text('${w['requestedAt'] ?? ''}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
-                        if (_status == 'Pending') ...[
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
-                                  onPressed: busy
-                                      ? null
-                                      : () async {
-                                          setState(() => _busyId = d.id);
-                                          try {
-                                            await d.reference.update({'status': 'Paid', 'updatedAt': FieldValue.serverTimestamp()});
-                                          } finally {
-                                            if (mounted) setState(() => _busyId = null);
-                                          }
-                                        },
-                                  child: const Text('Mark Paid'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
-                                  onPressed: busy
-                                      ? null
-                                      : () async {
-                                          setState(() => _busyId = d.id);
-                                          try {
-                                            final uRef = FirebaseFirestore.instance.collection('users').doc(w['userId']);
-                                            await FirebaseFirestore.instance.runTransaction((tx) async {
-                                              final cur = await tx.get(d.reference);
-                                              if (cur.data()?['status'] != 'Pending') throw Exception('Already processed!');
-                                              tx.update(d.reference, {'status': 'Rejected', 'updatedAt': FieldValue.serverTimestamp()});
-                                              tx.update(uRef, {'balance': FieldValue.increment(amt)});
-                                            });
-                                          } catch (e) {
-                                            if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
-                                          } finally {
-                                            if (mounted) setState(() => _busyId = null);
-                                          }
-                                        },
-                                  child: const Text('Reject & Refund'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ===== 4. USERS (Search + Warn + Suspend/Activate) =====
-class _AdminUsersTab extends StatefulWidget {
-  const _AdminUsersTab();
-
-  @override
-  State<_AdminUsersTab> createState() => _AdminUsersTabState();
-}
-
-class _AdminUsersTabState extends State<_AdminUsersTab> {
-  String _search = '';
-
-  void _openWarnDialog(DocumentSnapshot<Map<String, dynamic>> d, String name) {
-    final ctrl = TextEditingController(text: (d.data()?['adminWarning'] ?? '').toString());
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kCardDark,
-        title: Text('Warn $name'),
-        content: TextField(controller: ctrl, maxLines: 3, decoration: const InputDecoration(hintText: 'Enter warning message...', border: OutlineInputBorder())),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kAmber, foregroundColor: Colors.black),
-            onPressed: () async {
-              await d.reference.update({'adminWarning': ctrl.text.trim(), 'adminWarningDismissed': false, 'updatedAt': FieldValue.serverTimestamp()});
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Send Warning', style: TextStyle(fontWeight: FontWeight.w800)),
-          ),
-        ],
       ),
     );
   }
+}
+
+// ============================================================================
+// 10. RECYCLE BIN TAB
+// ============================================================================
+class _RecycleBinTab extends StatelessWidget {
+  final List<Map<String, dynamic>> items;
+  const _RecycleBinTab({required this.items});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search, size: 18),
-              hintText: 'Search name, email or phone...',
-              filled: true,
-              fillColor: kCardDark,
-              isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kBorderBlue)),
+    if (items.isEmpty) return const Center(child: Text('Recycle bin is empty.', style: TextStyle(color: Colors.white54)));
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: items.length,
+      itemBuilder: (ctx, i) {
+        final r = items[i];
+        return Card(
+          color: kCardDark,
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            title: Text('${r['kind'] ?? 'item'}: ${r['title'] ?? r['id']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text('Deleted: ${r['deletedAt'] ?? ''}'),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_forever, color: kRose),
+              onPressed: () => FirebaseFirestore.instance.collection('recycleBin').doc(r['id'].toString()).delete(),
             ),
           ),
-        ),
-        Expanded(
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance.collection('users').limit(200).snapshots(),
-            builder: (ctx, snap) {
-              final list = (snap.data?.docs ?? []).where((d) {
-                if (_search.isEmpty) return true;
-                final u = d.data();
-                return '${u['name']} ${u['email']} ${u['phone']}'.toLowerCase().contains(_search);
-              }).toList();
-              if (list.isEmpty) return const Center(child: Text('No users found.', style: TextStyle(color: Colors.white54)));
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: list.length,
-                itemBuilder: (ctx, i) {
-                  final d = list[i];
-                  final u = d.data();
-                  final suspended = u['status'] == 'suspended';
-                  final name = (u['name'] ?? 'Member').toString();
-                  return Card(
-                    color: kCardDark,
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
-                              Text(fmtINR((u['balance'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900, color: kEmerald)),
-                            ],
-                          ),
-                          Text('${u['email'] ?? ''} • ${u['phone'] ?? 'No phone'}', style: const TextStyle(fontSize: 11.5, color: kSky)),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(backgroundColor: kAmber, foregroundColor: Colors.black, minimumSize: const Size(0, 34)),
-                                onPressed: () => _openWarnDialog(d, name),
-                                child: const Text('Warn', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                              ),
-                              const SizedBox(width: 8),
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(backgroundColor: suspended ? kEmerald : kRose, foregroundColor: Colors.white, minimumSize: const Size(0, 34)),
-                                onPressed: () => d.reference.update({
-                                  'status': suspended ? 'active' : 'suspended',
-                                  'suspendedAt': suspended ? '' : nowFormatted(),
-                                  'updatedAt': FieldValue.serverTimestamp(),
-                                }),
-                                child: Text(suspended ? 'Activate' : 'Suspend', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+        );
+      },
+    );
+  }
+}
+
+// ============================================================================
+// 11. SYSTEM SETTINGS & APK VERSION CONTROL TAB
+// ============================================================================
+class _SettingsAdminTab extends StatefulWidget {
+  final Map<String, dynamic> portalSettings;
+  final List<Map<String, dynamic>> users;
+  final List<Map<String, dynamic>> submissions;
+  final List<Map<String, dynamic>> withdrawals;
+  const _SettingsAdminTab({required this.portalSettings, required this.users, required this.submissions, required this.withdrawals});
+
+  @override
+  State<_SettingsAdminTab> createState() => _SettingsAdminTabState();
+}
+
+class _SettingsAdminTabState extends State<_SettingsAdminTab> {
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.1');
+  final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
+  bool _saving = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final userMode = (widget.portalSettings['userPortalMode'] ?? 'new').toString();
+    final loginMode = (widget.portalSettings['loginStyle'] ?? 'new').toString();
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Portal Layout Mode (Web)', style: TextStyle(fontWeight: FontWeight.w800, color: kSky, fontSize: 14)),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Text('New Portal View'),
+                      selected: userMode == 'new',
+                      selectedColor: kEmerald.withValues(alpha: 0.3),
+                      onSelected: (_) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'userPortalMode': 'new', 'loginStyle': 'new'}, SetOptions(merge: true)),
                     ),
-                  );
-                },
-              );
-            },
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Text('Old Portal View'),
+                      selected: userMode == 'old',
+                      selectedColor: kSky.withValues(alpha: 0.3),
+                      onSelected: (_) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'userPortalMode': 'old', 'loginStyle': 'old'}, SetOptions(merge: true)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('Active: userPortalMode=$userMode • loginStyle=$loginMode', style: const TextStyle(fontSize: 11, color: Colors.white54)),
+            ],
           ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('APK Version Force-Update Sync (Firebase RTDB)', style: TextStyle(fontWeight: FontWeight.w800, color: kEmerald, fontSize: 14)),
+              const SizedBox(height: 10),
+              TextField(controller: _userApkVerCtrl, decoration: const InputDecoration(labelText: 'Required User APK Version (appVersion)')),
+              const SizedBox(height: 8),
+              TextField(controller: _adminApkVerCtrl, decoration: const InputDecoration(labelText: 'Required Admin APK Version (adminAppVersion)')),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                onPressed: _saving ? null : _syncApkVersionsToRtdb,
+                icon: const Icon(Icons.cloud_upload),
+                label: Text(_saving ? 'Saving...' : 'Push Versions to Live Apps', style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(backgroundColor: kSky, foregroundColor: kBgDark, padding: const EdgeInsets.symmetric(vertical: 14)),
+          onPressed: () {
+            final summary = 'Users: ${widget.users.length}, Submissions: ${widget.submissions.length}, Withdrawals: ${widget.withdrawals.length}, Generated: ${nowFormatted()}';
+            Clipboard.setData(ClipboardData(text: summary));
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Audit Summary copied to clipboard!')));
+          },
+          icon: const Icon(Icons.copy_all),
+          label: const Text('Copy Executive Summary Report', style: TextStyle(fontWeight: FontWeight.w800)),
         ),
       ],
     );
   }
-}
 
-// ===== 5. TICKETS / COMPLAINTS (Fixed TextEditingController leak!) =====
-class _AdminTicketsTab extends StatefulWidget {
-  const _AdminTicketsTab();
-
-  @override
-  State<_AdminTicketsTab> createState() => _AdminTicketsTabState();
-}
-
-class _AdminTicketsTabState extends State<_AdminTicketsTab> {
-  final Map<String, TextEditingController> _controllers = {};
-
-  TextEditingController _ctrlFor(String id) => _controllers.putIfAbsent(id, () => TextEditingController());
-
-  @override
-  void dispose() {
-    for (final c in _controllers.values) {
-      c.dispose();
+  Future<void> _syncApkVersionsToRtdb() async {
+    setState(() => _saving = true);
+    try {
+      final userVer = _userApkVerCtrl.text.trim();
+      final adminVer = _adminApkVerCtrl.text.trim();
+      final uUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json');
+      final aUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json');
+      await http.put(uUrl, body: jsonEncode({'version': userVer, 'notes': 'Update $userVer available with Wallet tab & latest fixes.'}));
+      await http.put(aUrl, body: jsonEncode({'version': adminVer, 'notes': 'Update $adminVer available with Executive Command Center UI.'}));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APK versions synced to RTDB!')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('complaints').where('status', isEqualTo: 'Open').snapshots(),
-      builder: (ctx, snap) {
-        final docs = snap.data?.docs ?? [];
-        if (docs.isEmpty) return const Center(child: Text('No open complaints!', style: TextStyle(color: Colors.white54)));
-        return ListView.builder(
-          padding: const EdgeInsets.all(12),
-          itemCount: docs.length,
-          itemBuilder: (ctx, i) {
-            final d = docs[i];
-            final c = d.data();
-            final ctrl = _ctrlFor(d.id);
-            return Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${c['userName']} • ${c['subject']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: Colors.white70)),
-                  const SizedBox(height: 8),
-                  TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'Write admin reply...', border: OutlineInputBorder(), isDense: true)),
-                  const SizedBox(height: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
-                    onPressed: () async {
-                      final reply = ctrl.text.trim().isEmpty ? 'Resolved by Admin.' : ctrl.text.trim();
-                      await d.reference.update({'status': 'Resolved', 'reply': reply});
-                      ctrl.clear();
-                    },
-                    child: const Text('Reply & Resolve'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
   }
 }

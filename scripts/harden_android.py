@@ -63,6 +63,17 @@ proguard_rules = """# Flutter wrapper & embedding
 -keep class androidx.core.content.FileProvider { *; }
 -dontwarn sk.fourq.otaupdate.**
 
+# Play Core deferred components (referenced by Flutter embedding)
+-dontwarn com.google.android.play.core.**
+-dontwarn javax.annotation.**
+-dontwarn io.grpc.**
+-dontwarn com.google.protobuf.**
+-dontwarn org.codehaus.mojo.**
+-dontwarn sun.misc.Unsafe
+-dontwarn org.conscrypt.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+
 # Keep annotations / attributes
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 """

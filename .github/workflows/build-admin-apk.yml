@@ -63,7 +63,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.1.0 — Dedicated Admin Command Center with Task Manager, Approved Mobile/Web/Success/Fail filters, Masked Email/Pw + persistent Copy tick, Double-tap guards, User Warn/Suspend, Complaints Reply, Force OTA Update, and Anti-Mod Security (R8 + Dart obfuscation + FLAG_SECURE).
+          body: OE Admin APK v1.2.0 — Full Executive Command Center UI matching AdminDesk (Overview & Category Hisab, Hosting/Maintenance toggles, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts w/ Reject & Refund, Registered Users w/ Sort + Multi-Compare + Full Inspect, Task Manager, Flags & Duplicates Tree, Warnings, Tickets, Notices, Recycle Bin, Force OTA Update, Anti-Mod Security).
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
