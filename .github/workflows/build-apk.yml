@@ -30,22 +30,22 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare Flutter Android project & copy app logo
+      - name: Prepare Flutter Android project & generate real app logo icon
         working-directory: flutter_app
         run: |
           mkdir -p assets
           cp ../public/logo.png assets/logo.png
           flutter create --platforms=android --org cv.onlineearning --project-name online_earning_app .
           flutter pub get
+          dart run flutter_launcher_icons
 
-      - name: Configure Android app label & internet permission
+      - name: Configure Android app label, icon & internet permission
         working-directory: flutter_app
         run: |
           sed -i 's/android:label="[^"]*"/android:label="Online Earning"/' android/app/src/main/AndroidManifest.xml
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
           fi
-          # Use minSdk 23 required by modern Firebase Android SDK
           if grep -q "minSdk = " android/app/build.gradle.kts 2>/dev/null; then
             sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle.kts
           elif grep -q "minSdk " android/app/build.gradle 2>/dev/null; then
@@ -71,7 +71,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: 100% Native Flutter Android APK (NO WebView, NO website wrapper). Direct Firebase Auth & Firestore connection, Login-first with persistent session, clean 5-tab UI without recharge or product screens.
+          body: 100% Native Flutter Android APK v1.3.0 — Real Online Earning home-screen logo, NO-scroll Login screen, Offline Balance Cache + auto-sync, Task Detail View, Complaints History, Mobile Recharge payout, and built-in Admin Panel.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
