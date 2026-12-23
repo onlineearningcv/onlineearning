@@ -1153,9 +1153,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             target="_blank"
             rel="noopener noreferrer"
             className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-emerald-400/40 bg-emerald-600/20 text-emerald-200 text-xs font-bold hover:bg-emerald-600/35"
-            title="Download latest Android APK (OnlineEarning.apk)"
+            title="Download User Android APK (OnlineEarning.apk)"
           >
-            Download APK
+            User APK
+          </a>
+
+          <a
+            href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/40 bg-sky-600/20 text-sky-200 text-xs font-bold hover:bg-sky-600/35"
+            title="Download Admin Android APK (OnlineEarningAdmin.apk)"
+          >
+            Admin APK
           </a>
 
           <button
@@ -3353,7 +3363,15 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download OnlineEarning.apk
+                    <Download className="w-4 h-4" /> Download User APK (v1.4.0)
+                  </a>
+                  <a
+                    href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
+                  >
+                    <Download className="w-4 h-4" /> Download Admin APK (OE Admin)
                   </a>
                   <a
                     href="/apk-register-preview.html"
