@@ -24,6 +24,8 @@ interface TaskWorkspaceProps {
     taskTitle: string;
     proofSummary: string;
     amount: number;
+    submittedEmail?: string;
+    submittedPassword?: string;
   }) => void;
   onToggleSpecialBox: (boxNum: number) => void;
   onIncrementShare: (step?: number) => void;
@@ -142,6 +144,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       taskCode: 'smart_gmail',
       taskTitle: 'Fresh Gmail Account Creation',
       proofSummary: proof,
+      submittedEmail: proof,
+      submittedPassword: identity.password,
       amount: PORTAL_CONFIG.smartTaskMinReward,
     });
     const fresh = generateIndianIdentity();
