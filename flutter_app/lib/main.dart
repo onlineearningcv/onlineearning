@@ -10,26 +10,26 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: OnlineEarningFirebaseOptions.android,
-  );
-  runApp(const OnlineEarningApp());
-}
-
-// ===== THEME COLORS (Clean Emerald + White, inspired by reference app) =====
+const String kAdminEmail = 'sunnyroy121521@gmail.com';
 const Color kGreenDark = Color(0xFF14532D);
 const Color kGreenPrimary = Color(0xFF16A34A);
 const Color kGreenBright = Color(0xFF22C55E);
 const Color kBgLight = Color(0xFFF3F6F4);
-const Color kCardWhite = Color(0xFFFFFFFF);
 const Color kTextDark = Color(0xFF111827);
 const Color kTextMuted = Color(0xFF6B7280);
 
-String fmtINR(num value) {
-  return '₹${value.toDouble().toStringAsFixed(2)}';
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: OnlineEarningFirebaseOptions.android);
+  // Enable full offline Firestore caching so balance & data show offline and auto-sync when online
+  FirebaseFirestore.instance.settings = const Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+  );
+  runApp(const OnlineEarningApp());
 }
+
+String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
 
 String nowFormatted() {
   final now = DateTime.now();
@@ -43,6 +43,10 @@ String nowFormatted() {
   return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $hour12:$min $ampm';
 }
 
+bool isAdminUser(User? user) {
+  return user != null && (user.email ?? '').toLowerCase() == kAdminEmail;
+}
+
 class OnlineEarningApp extends StatelessWidget {
   const OnlineEarningApp({super.key});
 
@@ -53,11 +57,7 @@ class OnlineEarningApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: kGreenPrimary,
-          primary: kGreenPrimary,
-          surface: kBgLight,
-        ),
+        colorScheme: ColorScheme.fromSeed(seedColor: kGreenPrimary, primary: kGreenPrimary),
         scaffoldBackgroundColor: kBgLight,
         appBarTheme: const AppBarTheme(
           backgroundColor: kGreenDark,
@@ -70,9 +70,9 @@ class OnlineEarningApp extends StatelessWidget {
   }
 }
 
-/// Persistent session gate:
-/// Starts ONLY at LoginScreen when logged out.
-/// Once logged in, stays logged in across app restarts until user taps Logout.
+/// Persistent Auth Gate:
+/// Starts directly at NO-scroll LoginScreen when logged out.
+/// Once logged in, stays logged in permanently across restarts until Logout.
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -80,33 +80,32 @@ class AuthGate extends StatelessWidget {
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Scaffold(
             backgroundColor: Colors.white,
             body: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(color: kGreenPrimary),
-                  SizedBox(height: 16),
-                  Text(
-                    'Online Earning',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: kGreenDark,
+                  ClipOval(
+                    child: Image.asset(
+                      'assets/logo.png',
+                      width: 72,
+                      height: 72,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 48, color: kGreenPrimary),
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  const CircularProgressIndicator(color: kGreenPrimary),
                 ],
               ),
             ),
           );
         }
-        final user = snapshot.data;
-        if (user == null) {
-          return const LoginScreen();
-        }
+        final user = snap.data;
+        if (user == null) return const LoginScreen();
         return MainHomeShell(user: user);
       },
     );
@@ -114,7 +113,7 @@ class AuthGate extends StatelessWidget {
 }
 
 // ============================================================================
-// 1. LOGIN SCREEN (App starts directly here — ID/Email + Password only)
+// 1. CLEAN NO-SCROLL LOGIN SCREEN (NO About Us, fits 100% on one screen)
 // ============================================================================
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -126,11 +125,6 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _nameCtrl = TextEditingController();
-  final _phoneCtrl = TextEditingController();
-  final _refCtrl = TextEditingController(text: 'OE100');
-
-  bool _isSignup = false;
   bool _obscure = true;
   bool _loading = false;
   String? _error;
@@ -138,10 +132,10 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSavedEmail();
+    _loadSaved();
   }
 
-  Future<void> _loadSavedEmail() async {
+  Future<void> _loadSaved() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('oe_last_email');
     if (saved != null && saved.isNotEmpty && mounted) {
@@ -149,73 +143,27 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _submit() async {
+  Future<void> _login() async {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
-
     if (email.isEmpty || !email.contains('@')) {
-      setState(() => _error = 'Please enter a valid Email / Gmail ID.');
+      setState(() => _error = 'Enter a valid Gmail / Email ID.');
       return;
     }
     if (pass.length < 6) {
-      setState(() => _error = 'Password must be at least 6 characters.');
+      setState(() => _error = 'Enter your password (min 6 chars).');
       return;
     }
-
     setState(() {
       _loading = true;
       _error = null;
     });
-
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('oe_last_email', email);
-
-      if (_isSignup) {
-        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: email,
-          password: pass,
-        );
-        final name = _nameCtrl.text.trim().isEmpty
-            ? email.split('@').first
-            : _nameCtrl.text.trim();
-        await cred.user?.updateDisplayName(name);
-        final uid = cred.user!.uid;
-        final codePrefix = name
-            .toUpperCase()
-            .replaceAll(RegExp(r'[^A-Z0-9]'), '');
-        final refCode =
-            '${codePrefix.isEmpty ? "OE" : codePrefix.substring(0, codePrefix.length.clamp(0, 5))}${100 + (DateTime.now().millisecond % 899)}';
-
-        await FirebaseFirestore.instance.collection('users').doc(uid).set({
-          'id': uid,
-          'appId': 'OE-${100000 + (DateTime.now().millisecondsSinceEpoch % 899999)}',
-          'name': name,
-          'email': email,
-          'phone': _phoneCtrl.text.trim(),
-          'status': 'active',
-          'role': 'user',
-          'balance': 0,
-          'pendingHold': 0,
-          'totalEarned': 0,
-          'referralCode': refCode,
-          'referredBy': _refCtrl.text.trim(),
-          'verifiedGmails': 0,
-          'activeReferrals': 0,
-          'whatsappShares': 0,
-          'specialLoginBoxes': [],
-          'joinedAt': nowFormatted(),
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      } else {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(
-          email: email,
-          password: pass,
-        );
-      }
+      await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
     } on FirebaseAuthException catch (e) {
-      setState(() => _error = e.message ?? 'Authentication failed.');
+      setState(() => _error = e.message ?? 'Login failed.');
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
@@ -223,232 +171,91 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _emailCtrl.dispose();
-    _passCtrl.dispose();
-    _nameCtrl.dispose();
-    _phoneCtrl.dispose();
-    _refCtrl.dispose();
-    super.dispose();
-  }
+  void _openRegisterSheet() {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final refCtrl = TextEditingController(text: 'OE100');
+    bool busy = false;
+    String? err;
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
-      body: SafeArea(
-        child: SingleChildScrollView(
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Clean Emerald Curved Header (inspired by reference app)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(24, 34, 24, 40),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [kGreenDark, kGreenPrimary, kGreenBright],
-                  ),
-                  borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(32),
-                    bottomRight: Radius.circular(32),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.16),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/logo.png',
-                          width: 72,
-                          height: 72,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const Icon(
-                            Icons.account_balance_wallet,
-                            size: 48,
-                            color: kGreenPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Online Earning',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _isSignup
-                          ? 'Create your member account'
-                          : 'Sign in with ID & Password',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.92),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_isSignup) ...[
-                      _cleanField(
-                        controller: _nameCtrl,
-                        hint: 'Full Name',
-                        icon: Icons.person_outline,
-                      ),
-                      const SizedBox(height: 14),
-                      _cleanField(
-                        controller: _phoneCtrl,
-                        hint: 'Mobile Number (10 digits)',
-                        icon: Icons.phone_android_outlined,
-                        keyboard: TextInputType.phone,
-                      ),
-                      const SizedBox(height: 14),
-                    ],
-                    _cleanField(
-                      controller: _emailCtrl,
-                      hint: 'Gmail / Login ID',
-                      icon: Icons.mail_outline,
-                      keyboard: TextInputType.emailAddress,
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _passCtrl,
-                      obscureText: _obscure,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.lock_outline, color: kGreenDark),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _obscure ? Icons.visibility_off : Icons.visibility,
-                            color: kTextMuted,
-                          ),
-                          onPressed: () => setState(() => _obscure = !_obscure),
-                        ),
-                        hintText: 'Password',
-                        filled: true,
-                        fillColor: const Color(0xFFF3F4F6),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide.none,
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(color: kGreenPrimary, width: 1.5),
-                        ),
-                      ),
-                    ),
-                    if (_isSignup) ...[
-                      const SizedBox(height: 14),
-                      _cleanField(
-                        controller: _refCtrl,
-                        hint: 'Referral Code (optional)',
-                        icon: Icons.card_giftcard_outlined,
-                      ),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: 14),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFFECACA)),
-                        ),
-                        child: Text(
-                          _error!,
-                          style: const TextStyle(
-                            color: Color(0xFFDC2626),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 22),
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: _loading ? null : _submit,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kGreenPrimary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(28),
-                          ),
-                          elevation: 3,
-                        ),
-                        child: _loading
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2.5,
-                                ),
-                              )
-                            : Text(
-                                _isSignup ? 'Create Account' : 'Log In',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _isSignup = !_isSignup;
-                        _error = null;
-                      }),
-                      child: Text(
-                        _isSignup
-                            ? 'Already have an account? Log In'
-                            : 'New member? Create Account',
-                        style: const TextStyle(
-                          color: kGreenDark,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.verified_user_outlined, size: 15, color: kGreenPrimary),
-                        SizedBox(width: 6),
-                        Text(
-                          'Stays logged in automatically until logout',
-                          style: TextStyle(fontSize: 11.5, color: kTextMuted),
-                        ),
-                      ],
-                    ),
-                  ],
+              const Text('Create New Account', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 12),
+              TextField(controller: nameCtrl, decoration: _inputDec('Full Name', Icons.person_outline)),
+              const SizedBox(height: 10),
+              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: _inputDec('Phone (10 digits)', Icons.phone_android)),
+              const SizedBox(height: 10),
+              TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: _inputDec('Gmail Address', Icons.mail_outline)),
+              const SizedBox(height: 10),
+              TextField(controller: passCtrl, obscureText: true, decoration: _inputDec('Password (min 6)', Icons.lock_outline)),
+              const SizedBox(height: 10),
+              TextField(controller: refCtrl, decoration: _inputDec('Referral Code', Icons.card_giftcard)),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
+              ],
+              const SizedBox(height: 14),
+              SizedBox(
+                height: 48,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final em = emailCtrl.text.trim();
+                          final pw = passCtrl.text;
+                          if (!em.contains('@') || pw.length < 6) {
+                            setS(() => err = 'Valid email & min 6-char password required.');
+                            return;
+                          }
+                          setS(() {
+                            busy = true;
+                            err = null;
+                          });
+                          try {
+                            final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: em, password: pw);
+                            final name = nameCtrl.text.trim().isEmpty ? em.split('@').first : nameCtrl.text.trim();
+                            await cred.user?.updateDisplayName(name);
+                            await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
+                              'id': cred.user!.uid,
+                              'appId': em,
+                              'name': name,
+                              'email': em,
+                              'phone': phoneCtrl.text.trim(),
+                              'status': 'active',
+                              'role': 'user',
+                              'balance': 0,
+                              'pendingHold': 0,
+                              'totalEarned': 0,
+                              'referralCode': 'OE${100 + (DateTime.now().millisecond % 899)}',
+                              'referredBy': refCtrl.text.trim(),
+                              'verifiedGmails': 0,
+                              'activeReferrals': 0,
+                              'joinedAt': nowFormatted(),
+                              'createdAt': FieldValue.serverTimestamp(),
+                              'updatedAt': FieldValue.serverTimestamp(),
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } on FirebaseAuthException catch (e) {
+                            setS(() => err = e.message ?? 'Signup failed.');
+                          } finally {
+                            setS(() => busy = false);
+                          }
+                        },
+                  child: Text(busy ? 'Creating...' : 'Create Account', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ),
             ],
@@ -458,27 +265,125 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _cleanField({
-    required TextEditingController controller,
-    required String hint,
-    required IconData icon,
-    TextInputType? keyboard,
-  }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboard,
-      decoration: InputDecoration(
+  InputDecoration _inputDec(String hint, IconData icon) => InputDecoration(
         prefixIcon: Icon(icon, color: kGreenDark),
         hintText: hint,
         filled: true,
         fillColor: const Color(0xFFF3F4F6),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
+        contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: kGreenPrimary, width: 1.5),
+        ),
+      );
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          child: Column(
+            children: [
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(color: kGreenPrimary.withValues(alpha: 0.22), blurRadius: 20, offset: const Offset(0, 8)),
+                  ],
+                ),
+                child: ClipOval(
+                  child: Image.asset(
+                    'assets/logo.png',
+                    width: 84,
+                    height: 84,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(Icons.account_balance_wallet, size: 54, color: kGreenPrimary),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Online Earning',
+                style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kGreenDark, letterSpacing: -0.5),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Member Login • ID & Password',
+                style: TextStyle(fontSize: 13, color: kTextMuted, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 28),
+              TextField(
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: _inputDec('Gmail / Login ID', Icons.mail_outline),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _passCtrl,
+                obscureText: _obscure,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.lock_outline, color: kGreenDark),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility, color: kTextMuted),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                  hintText: 'Password',
+                  filled: true,
+                  fillColor: const Color(0xFFF3F4F6),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: kGreenPrimary, width: 1.5),
+                  ),
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
+              ],
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _loading ? null : _login,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kGreenPrimary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+                  ),
+                  child: _loading
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                      : const Text('Log In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: _openRegisterSheet,
+                child: const Text('New member? Create Account', style: TextStyle(color: kGreenDark, fontWeight: FontWeight.w700)),
+              ),
+              const Spacer(),
+              const Text(
+                'Stays logged in until you Logout',
+                style: TextStyle(fontSize: 11, color: kTextMuted),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -486,8 +391,7 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 // ============================================================================
-// 2. MAIN 5-TAB SHELL (Home | Tasks | Invite | News | My)
-//    NO recharge, NO product, NO games — 100% clean & understandable!
+// 2. MAIN APP SHELL (Home | Tasks | Invite | News | My | [Admin if admin])
 // ============================================================================
 class MainHomeShell extends StatefulWidget {
   final User user;
@@ -500,39 +404,39 @@ class MainHomeShell extends StatefulWidget {
 class _MainHomeShellState extends State<MainHomeShell> {
   int _tab = 0;
 
+  // Offline cached values shown instantly when device has no internet
+  num _cachedBalance = 0;
+  num _cachedEarned = 0;
+  String _cachedName = 'Member';
+  String _cachedPhone = '';
+  String _cachedRef = 'OE100';
+
   @override
   void initState() {
     super.initState();
-    _ensureUserDoc();
+    _loadOfflineCache();
     _checkUpdate(manual: false);
   }
 
-  Future<void> _ensureUserDoc() async {
-    final ref = FirebaseFirestore.instance.collection('users').doc(widget.user.uid);
-    final snap = await ref.get();
-    if (!snap.exists) {
-      final name = widget.user.displayName ?? widget.user.email?.split('@').first ?? 'Member';
-      await ref.set({
-        'id': widget.user.uid,
-        'appId': 'OE-${100000 + (DateTime.now().millisecondsSinceEpoch % 899999)}',
-        'name': name,
-        'email': widget.user.email ?? '',
-        'phone': '',
-        'status': 'active',
-        'role': 'user',
-        'balance': 0,
-        'pendingHold': 0,
-        'totalEarned': 0,
-        'referralCode': 'OE${100 + (DateTime.now().millisecond % 899)}',
-        'verifiedGmails': 0,
-        'activeReferrals': 0,
-        'whatsappShares': 0,
-        'specialLoginBoxes': [],
-        'joinedAt': nowFormatted(),
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    }
+  Future<void> _loadOfflineCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _cachedBalance = prefs.getDouble('oe_cache_bal_${widget.user.uid}') ?? 0;
+      _cachedEarned = prefs.getDouble('oe_cache_earn_${widget.user.uid}') ?? 0;
+      _cachedName = prefs.getString('oe_cache_name_${widget.user.uid}') ?? (widget.user.displayName ?? 'Member');
+      _cachedPhone = prefs.getString('oe_cache_phone_${widget.user.uid}') ?? '';
+      _cachedRef = prefs.getString('oe_cache_ref_${widget.user.uid}') ?? 'OE100';
+    });
+  }
+
+  Future<void> _saveOfflineCache(num bal, num earn, String name, String phone, String ref) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('oe_cache_bal_${widget.user.uid}', bal.toDouble());
+    await prefs.setDouble('oe_cache_earn_${widget.user.uid}', earn.toDouble());
+    await prefs.setString('oe_cache_name_${widget.user.uid}', name);
+    await prefs.setString('oe_cache_phone_${widget.user.uid}', phone);
+    await prefs.setString('oe_cache_ref_${widget.user.uid}', ref);
   }
 
   Future<void> _checkUpdate({required bool manual}) async {
@@ -546,7 +450,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
           ? (raw['version'] ?? raw['appVersion'] ?? '').toString()
           : (raw?.toString() ?? '');
       if (ver.isEmpty || ver == 'null') {
-        if (manual && mounted) _snack('You are on the latest version (${OnlineEarningFirebaseOptions.appVersionLabel}).');
+        if (manual && mounted) _snack('You are on latest version (${OnlineEarningFirebaseOptions.appVersionLabel}).');
         return;
       }
       final prefs = await SharedPreferences.getInstance();
@@ -562,21 +466,14 @@ class _MainHomeShellState extends State<MainHomeShell> {
           builder: (ctx) => AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             title: const Text('Update Available', style: TextStyle(fontWeight: FontWeight.w800)),
-            content: Text('Latest Online Earning version ($ver) is ready to download and install.'),
+            content: Text('New version ($ver) is ready to download.'),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Later'),
-              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Later')),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kGreenPrimary,
-                  foregroundColor: Colors.white,
-                ),
+                style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  final uri = Uri.parse(OnlineEarningFirebaseOptions.apkDownloadUrl);
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  await launchUrl(Uri.parse(OnlineEarningFirebaseOptions.apkDownloadUrl), mode: LaunchMode.externalApplication);
                 },
                 child: const Text('Download APK'),
               ),
@@ -585,39 +482,44 @@ class _MainHomeShellState extends State<MainHomeShell> {
         );
       }
     } catch (_) {
-      if (manual && mounted) _snack('Could not check updates. Check internet.');
+      if (manual && mounted) _snack('Offline — showing saved balance.');
     }
   }
 
   void _snack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating));
   }
 
   @override
   Widget build(BuildContext context) {
+    final admin = isAdminUser(widget.user);
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('users').doc(widget.user.uid).snapshots(),
-      builder: (context, userSnap) {
-        final u = userSnap.data?.data() ?? {};
-        final balance = (u['balance'] ?? u['walletBalance'] ?? 0) as num;
-        final totalEarned = (u['totalEarned'] ?? u['earnings'] ?? 0) as num;
-        final name = (u['name'] ?? widget.user.displayName ?? 'Member').toString();
-        final email = (u['email'] ?? widget.user.email ?? '').toString();
-        final phone = (u['phone'] ?? u['mobile'] ?? '').toString();
-        final refCode = (u['referralCode'] ?? 'OE100').toString();
-        final status = (u['status'] ?? 'active').toString();
+      builder: (context, snap) {
+        final u = snap.data?.data();
+        final isOffline = snap.data?.metadata.isFromCache ?? false;
+        final balance = u != null ? ((u['balance'] ?? u['walletBalance'] ?? 0) as num) : _cachedBalance;
+        final totalEarned = u != null ? ((u['totalEarned'] ?? u['earnings'] ?? 0) as num) : _cachedEarned;
+        final name = u != null ? (u['name'] ?? _cachedName).toString() : _cachedName;
+        final email = (u?['email'] ?? widget.user.email ?? '').toString();
+        final phone = u != null ? (u['phone'] ?? u['mobile'] ?? '').toString() : _cachedPhone;
+        final refCode = u != null ? (u['referralCode'] ?? _cachedRef).toString() : _cachedRef;
+        final status = (u?['status'] ?? 'active').toString();
 
-        final pages = [
+        if (u != null && !isOffline) {
+          _saveOfflineCache(balance, totalEarned, name, phone, refCode);
+        }
+
+        final pages = <Widget>[
           _HomeTab(
             name: name,
             balance: balance,
             totalEarned: totalEarned,
+            isOffline: isOffline,
             uid: widget.user.uid,
             onNavigate: (i) => setState(() => _tab = i),
-            onOpenWithdraw: () => _openWithdrawSheet(context, balance, name, u),
-            onOpenSupport: () => _openSupportSheet(context, name),
+            onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
+            onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
           ),
           _TasksTab(uid: widget.user.uid, userName: name, userEmail: email),
           _InviteTab(uid: widget.user.uid, refCode: refCode),
@@ -629,74 +531,65 @@ class _MainHomeShellState extends State<MainHomeShell> {
             phone: phone,
             status: status,
             balance: balance,
-            userData: u,
-            onWithdraw: () => _openWithdrawSheet(context, balance, name, u),
-            onSupport: () => _openSupportSheet(context, name),
+            onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
+            onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
             onCheckUpdate: () => _checkUpdate(manual: true),
           ),
+          if (admin) const _AdminPanelTab(),
         ];
+
+        final navItems = <NavigationDestination>[
+          const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home, color: kGreenDark), label: 'Home'),
+          const NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt, color: kGreenDark), label: 'Tasks'),
+          const NavigationDestination(icon: Icon(Icons.card_giftcard_outlined), selectedIcon: Icon(Icons.card_giftcard, color: kGreenDark), label: 'Invite'),
+          const NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign, color: kGreenDark), label: 'News'),
+          const NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person, color: kGreenDark), label: 'My'),
+          if (admin)
+            const NavigationDestination(icon: Icon(Icons.admin_panel_settings_outlined), selectedIcon: Icon(Icons.admin_panel_settings, color: kGreenDark), label: 'Admin'),
+        ];
+
+        final safeTab = _tab >= pages.length ? 0 : _tab;
 
         return Scaffold(
           appBar: AppBar(
             title: Row(
               children: [
                 ClipOval(
-                  child: Image.asset(
-                    'assets/logo.png',
-                    width: 30,
-                    height: 30,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 22),
-                  ),
+                  child: Image.asset('assets/logo.png', width: 30, height: 30, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 22)),
                 ),
                 const SizedBox(width: 10),
-                const Text(
-                  'Online Earning',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
-                ),
+                const Text('Online Earning', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
               ],
             ),
             actions: [
+              if (isOffline)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(Icons.cloud_off, size: 18, color: Colors.amberAccent),
+                ),
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(20),
-                ),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20)),
                 alignment: Alignment.center,
-                child: Text(
-                  fmtINR(balance),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh),
-                onPressed: () => _checkUpdate(manual: true),
-                tooltip: 'Check update',
+                child: Text(fmtINR(balance), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
               ),
             ],
           ),
-          body: IndexedStack(index: _tab, children: pages),
+          body: IndexedStack(index: safeTab, children: pages),
           bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
+            selectedIndex: safeTab,
             backgroundColor: Colors.white,
             indicatorColor: const Color(0xFFDCFCE7),
             onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home, color: kGreenDark), label: 'Home'),
-              NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt, color: kGreenDark), label: 'Tasks'),
-              NavigationDestination(icon: Icon(Icons.card_giftcard_outlined), selectedIcon: Icon(Icons.card_giftcard, color: kGreenDark), label: 'Invite'),
-              NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign, color: kGreenDark), label: 'News'),
-              NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person, color: kGreenDark), label: 'My'),
-            ],
+            destinations: navItems,
           ),
         );
       },
     );
   }
 
-  void _openWithdrawSheet(BuildContext context, num balance, String name, Map<String, dynamic> u) {
+  void _openWithdrawSheet(num balance, String name, Map<String, dynamic> u) {
     final saved = (u['savedPayment'] is Map) ? Map<String, dynamic>.from(u['savedPayment']) : <String, dynamic>{};
     String method = 'UPI';
     final destCtrl = TextEditingController(text: (saved['upiId'] ?? '').toString());
@@ -709,27 +602,22 @@ class _MainHomeShellState extends State<MainHomeShell> {
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
+        builder: (ctx, setS) => Padding(
           padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Withdraw Balance (${fmtINR(balance)})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              Text('Withdraw / Recharge (${fmtINR(balance)})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
-              Row(
-                children: ['UPI', 'Bank', 'Voucher'].map((m) {
-                  final sel = method == m;
-                  return Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ChoiceChip(
-                        label: Text(m),
-                        selected: sel,
-                        selectedColor: const Color(0xFFDCFCE7),
-                        onSelected: (_) => setModalState(() => method = m),
-                      ),
-                    ),
+              Wrap(
+                spacing: 8,
+                children: ['UPI', 'Bank', 'Voucher', 'Recharge'].map((m) {
+                  return ChoiceChip(
+                    label: Text(m),
+                    selected: method == m,
+                    selectedColor: const Color(0xFFDCFCE7),
+                    onSelected: (_) => setS(() => method = m),
                   );
                 }).toList(),
               ),
@@ -737,7 +625,13 @@ class _MainHomeShellState extends State<MainHomeShell> {
               TextField(
                 controller: destCtrl,
                 decoration: InputDecoration(
-                  labelText: method == 'UPI' ? 'UPI ID (name@upi)' : method == 'Bank' ? 'Account No & IFSC' : 'Voucher Email',
+                  labelText: method == 'UPI'
+                      ? 'UPI ID (name@upi)'
+                      : method == 'Bank'
+                          ? 'Account No & IFSC'
+                          : method == 'Recharge'
+                              ? 'Mobile Number & Operator (e.g. Jio)'
+                              : 'Voucher Email',
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
@@ -745,10 +639,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
               TextField(
                 controller: amtCtrl,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Amount (₹100 - ₹1000)',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                decoration: InputDecoration(labelText: 'Amount (₹100 - ₹1000)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
               ),
               const SizedBox(height: 16),
               SizedBox(
@@ -760,14 +651,14 @@ class _MainHomeShellState extends State<MainHomeShell> {
                       : () async {
                           final amt = num.tryParse(amtCtrl.text.trim()) ?? 0;
                           if (amt < 100 || amt > 1000) {
-                            _snack('Amount must be between ₹100 and ₹1000.');
+                            _snack('Amount must be ₹100–₹1000.');
                             return;
                           }
                           if (destCtrl.text.trim().isEmpty) {
-                            _snack('Enter payment destination.');
+                            _snack('Enter payout details.');
                             return;
                           }
-                          setModalState(() => busy = true);
+                          setS(() => busy = true);
                           try {
                             final id = 'WD-${DateTime.now().millisecondsSinceEpoch}';
                             final uRef = FirebaseFirestore.instance.collection('users').doc(widget.user.uid);
@@ -788,85 +679,17 @@ class _MainHomeShellState extends State<MainHomeShell> {
                                 'createdAt': FieldValue.serverTimestamp(),
                                 'updatedAt': FieldValue.serverTimestamp(),
                               });
-                              tx.update(uRef, {
-                                'balance': (cur - amt).toDouble(),
-                                'updatedAt': FieldValue.serverTimestamp(),
-                              });
+                              tx.update(uRef, {'balance': (cur - amt).toDouble(), 'updatedAt': FieldValue.serverTimestamp()});
                             });
                             if (ctx.mounted) Navigator.pop(ctx);
-                            _snack('Withdrawal request submitted!');
+                            _snack('$method request submitted!');
                           } catch (e) {
                             _snack(e.toString().replaceAll('Exception: ', ''));
                           } finally {
-                            setModalState(() => busy = false);
+                            setS(() => busy = false);
                           }
                         },
-                  child: Text(busy ? 'Processing...' : 'Submit Withdrawal', style: const TextStyle(fontWeight: FontWeight.w800)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openSupportSheet(BuildContext context, String name) {
-    final subjCtrl = TextEditingController();
-    final msgCtrl = TextEditingController();
-    bool busy = false;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Help & Support', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              TextField(
-                controller: subjCtrl,
-                decoration: InputDecoration(labelText: 'Subject', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: msgCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(labelText: 'Describe your issue', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          if (subjCtrl.text.trim().isEmpty || msgCtrl.text.trim().isEmpty) {
-                            _snack('Enter subject and message.');
-                            return;
-                          }
-                          setModalState(() => busy = true);
-                          final id = 'TKT-${DateTime.now().millisecondsSinceEpoch}';
-                          await FirebaseFirestore.instance.collection('complaints').doc(id).set({
-                            'id': id,
-                            'userId': widget.user.uid,
-                            'userName': name,
-                            'category': 'Android App Support',
-                            'subject': subjCtrl.text.trim(),
-                            'message': msgCtrl.text.trim(),
-                            'status': 'Open',
-                            'createdAt': nowFormatted(),
-                          });
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          _snack('Support ticket sent!');
-                        },
-                  child: Text(busy ? 'Sending...' : 'Send Ticket', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  child: Text(busy ? 'Processing...' : 'Submit $method Request', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ),
             ],
@@ -878,25 +701,27 @@ class _MainHomeShellState extends State<MainHomeShell> {
 }
 
 // ============================================================================
-// HOME TAB
+// HOME TAB (Simple, Clean, Offline-Ready)
 // ============================================================================
 class _HomeTab extends StatelessWidget {
   final String name;
   final num balance;
   final num totalEarned;
+  final bool isOffline;
   final String uid;
   final ValueChanged<int> onNavigate;
-  final VoidCallback onOpenWithdraw;
-  final VoidCallback onOpenSupport;
+  final VoidCallback onWithdraw;
+  final VoidCallback onComplaints;
 
   const _HomeTab({
     required this.name,
     required this.balance,
     required this.totalEarned,
+    required this.isOffline,
     required this.uid,
     required this.onNavigate,
-    required this.onOpenWithdraw,
-    required this.onOpenSupport,
+    required this.onWithdraw,
+    required this.onComplaints,
   });
 
   @override
@@ -904,21 +729,37 @@ class _HomeTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Balance Hero Card
+        if (isOffline)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(12)),
+            child: const Row(
+              children: [
+                Icon(Icons.cloud_off, size: 16, color: Color(0xFF92400E)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Offline mode — showing last saved balance. Will auto-sync online.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary, kGreenBright]),
             borderRadius: BorderRadius.circular(22),
-            boxShadow: [BoxShadow(color: kGreenPrimary.withValues(alpha: 0.28), blurRadius: 18, offset: const Offset(0, 8))],
+            boxShadow: [BoxShadow(color: kGreenPrimary.withValues(alpha: 0.25), blurRadius: 16, offset: const Offset(0, 8))],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Welcome, $name', style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13, fontWeight: FontWeight.w600)),
+              Text('Hello, $name', style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(fmtINR(balance), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 2),
               Text('Total Earned: ${fmtINR(totalEarned)}', style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12)),
               const SizedBox(height: 16),
               Row(
@@ -928,17 +769,14 @@ class _HomeTab extends StatelessWidget {
                       style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kGreenDark),
                       onPressed: () => onNavigate(1),
                       icon: const Icon(Icons.task_alt, size: 18),
-                      label: const Text('Start Tasks', style: TextStyle(fontWeight: FontWeight.w800)),
+                      label: const Text('Tasks', style: TextStyle(fontWeight: FontWeight.w800)),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white70),
-                      ),
-                      onPressed: onOpenWithdraw,
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70)),
+                      onPressed: onWithdraw,
                       icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
                       label: const Text('Withdraw', style: TextStyle(fontWeight: FontWeight.w800)),
                     ),
@@ -948,26 +786,22 @@ class _HomeTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-
-        // Clean Quick Grid (NO Recharge / NO Product!)
+        const SizedBox(height: 16),
         GridView.count(
           crossAxisCount: 4,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
+          mainAxisSpacing: 10,
           crossAxisSpacing: 10,
-          childAspectRatio: 0.92,
+          childAspectRatio: 0.9,
           children: [
             _quickIcon(Icons.task_alt, 'Tasks', () => onNavigate(1)),
-            _quickIcon(Icons.payments_outlined, 'Withdraw', onOpenWithdraw),
+            _quickIcon(Icons.phone_android, 'Recharge', onWithdraw),
             _quickIcon(Icons.card_giftcard, 'Invite', () => onNavigate(2)),
-            _quickIcon(Icons.support_agent, 'Support', onOpenSupport),
+            _quickIcon(Icons.support_agent, 'Complain', onComplaints),
           ],
         ),
-        const SizedBox(height: 18),
-
-        // Live Submission Stats
+        const SizedBox(height: 16),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
@@ -975,7 +809,6 @@ class _HomeTab extends StatelessWidget {
             final approved = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'approved').length;
             final pending = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'pending').length;
             final rejected = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'rejected').length;
-
             return Row(
               children: [
                 _miniStat('Approved', '$approved', const Color(0xFF16A34A)),
@@ -987,92 +820,42 @@ class _HomeTab extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 20),
-
-        // Latest Announcements Preview
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text('Latest Notices', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            TextButton(onPressed: () => onNavigate(3), child: const Text('View All')),
-          ],
-        ),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('notices').limit(3).snapshots(),
-          builder: (context, snap) {
-            final docs = snap.data?.docs ?? [];
-            if (docs.isEmpty) {
-              return Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                child: const Text('No announcements right now.', style: TextStyle(color: kTextMuted, fontSize: 13)),
-              );
-            }
-            return Column(
-              children: docs.map((d) {
-                final x = d.data();
-                return Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text((x['title'] ?? 'Update').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                      const SizedBox(height: 4),
-                      Text((x['message'] ?? '').toString(), style: const TextStyle(color: kTextMuted, fontSize: 12.5)),
-                    ],
-                  ),
-                );
-              }).toList(),
-            );
-          },
-        ),
       ],
     );
   }
 
-  Widget _quickIcon(IconData icon, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            CircleAvatar(
-              backgroundColor: const Color(0xFFDCFCE7),
-              child: Icon(icon, color: kGreenDark, size: 22),
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kTextDark)),
-          ],
+  Widget _quickIcon(IconData icon, String label, VoidCallback onTap) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircleAvatar(backgroundColor: const Color(0xFFDCFCE7), child: Icon(icon, color: kGreenDark, size: 20)),
+              const SizedBox(height: 6),
+              Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kTextDark)),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 
-  Widget _miniStat(String label, String value, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-        child: Column(
-          children: [
-            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color)),
-            const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kTextMuted)),
-          ],
+  Widget _miniStat(String label, String value, Color color) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            children: [
+              Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color)),
+              Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kTextMuted)),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 }
 
 // ============================================================================
-// TASKS TAB (Live tasks + My Submissions history)
+// TASKS TAB + FULL CLICKABLE TASK DETAIL SCREEN
 // ============================================================================
 class _TasksTab extends StatefulWidget {
   final String uid;
@@ -1092,7 +875,7 @@ class _TasksTabState extends State<_TasksTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Row(
             children: [
               Expanded(
@@ -1116,193 +899,374 @@ class _TasksTabState extends State<_TasksTab> {
           ),
         ),
         Expanded(
-          child: _showHistory ? _buildHistory() : _buildTaskList(),
+          child: _showHistory
+              ? StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
+                  builder: (context, snap) {
+                    final docs = snap.data?.docs ?? [];
+                    if (docs.isEmpty) return const Center(child: Text('No submissions yet.', style: TextStyle(color: kTextMuted)));
+                    return ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length,
+                      itemBuilder: (ctx, i) {
+                        final s = docs[i].data();
+                        final st = (s['status'] ?? 'Pending').toString();
+                        final amt = (s['creditedAmount'] ?? s['amount'] ?? 0) as num;
+                        final color = st.toLowerCase() == 'approved'
+                            ? kGreenPrimary
+                            : st.toLowerCase() == 'rejected'
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFFD97706);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text((s['taskTitle'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                                    Text((s['submittedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900)),
+                                  Text(st, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                )
+              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
+                  builder: (context, snap) {
+                    final docs = (snap.data?.docs ?? []).where((d) => d.data()['active'] != false).toList();
+                    if (docs.isEmpty) return const Center(child: Text('No active tasks right now.', style: TextStyle(color: kTextMuted)));
+                    return ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length,
+                      itemBuilder: (ctx, i) {
+                        final d = docs[i].data();
+                        return Card(
+                          elevation: 0,
+                          color: Colors.white,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            leading: const CircleAvatar(
+                              backgroundColor: Color(0xFFDCFCE7),
+                              child: Icon(Icons.task_alt, color: kGreenDark),
+                            ),
+                            title: Text((d['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                            subtitle: Text((d['shortDesc'] ?? 'Tap to open task details & submit').toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                            trailing: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text((d['rewardLabel'] ?? '₹14').toString(), style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 13)),
+                                const Icon(Icons.chevron_right, size: 18, color: kTextMuted),
+                              ],
+                            ),
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => TaskDetailScreen(
+                                  task: d,
+                                  uid: widget.uid,
+                                  userName: widget.userName,
+                                  userEmail: widget.userEmail,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
         ),
       ],
     );
   }
+}
 
-  Widget _buildTaskList() {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
-      builder: (context, snap) {
-        final docs = (snap.data?.docs ?? []).where((d) => d.data()['active'] != false).toList();
-        if (docs.isEmpty) {
-          return const Center(child: Text('No active tasks right now.', style: TextStyle(color: kTextMuted)));
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: docs.length,
-          itemBuilder: (ctx, i) {
-            final d = docs[i].data();
-            final title = (d['title'] ?? 'Task').toString();
-            final code = (d['code'] ?? 'smart_gmail').toString();
-            final rewardLabel = (d['rewardLabel'] ?? '₹14').toString();
-            final minReward = (d['minReward'] ?? 14) as num;
-            final desc = (d['shortDesc'] ?? '').toString();
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(12)),
-                        child: Text(rewardLabel, style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w800, fontSize: 12)),
-                      ),
-                    ],
-                  ),
-                  if (desc.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(desc, style: const TextStyle(fontSize: 12.5, color: kTextMuted)),
+class TaskDetailScreen extends StatefulWidget {
+  final Map<String, dynamic> task;
+  final String uid;
+  final String userName;
+  final String userEmail;
+  const TaskDetailScreen({
+    super.key,
+    required this.task,
+    required this.uid,
+    required this.userName,
+    required this.userEmail,
+  });
+
+  @override
+  State<TaskDetailScreen> createState() => _TaskDetailScreenState();
+}
+
+class _TaskDetailScreenState extends State<TaskDetailScreen> {
+  final _emailCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  final _proofCtrl = TextEditingController();
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = (widget.task['title'] ?? 'Task Details').toString();
+    final code = (widget.task['code'] ?? 'smart_gmail').toString();
+    final rewardLabel = (widget.task['rewardLabel'] ?? '₹14').toString();
+    final minReward = (widget.task['minReward'] ?? 14) as num;
+    final desc = (widget.task['shortDesc'] ?? '').toString();
+    final steps = (widget.task['steps'] is List) ? List.from(widget.task['steps']).map((e) => e.toString()).toList() : <String>[];
+
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900))),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(12)),
+                      child: Text(rewardLabel, style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900)),
+                    ),
                   ],
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                      onPressed: () => _openSubmitSheet(title, code, minReward),
-                      child: const Text('Submit Proof', style: TextStyle(fontWeight: FontWeight.w800)),
-                    ),
-                  ),
+                ),
+                if (desc.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(desc, style: const TextStyle(fontSize: 13.5, color: kTextMuted)),
                 ],
-              ),
-            );
-          },
-        );
-      },
+                if (steps.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text('Steps to Complete:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  ...steps.asMap().entries.map(
+                        (e) => Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${e.key + 1}. ', style: const TextStyle(fontWeight: FontWeight.w800, color: kGreenPrimary)),
+                              Expanded(child: Text(e.value, style: const TextStyle(fontSize: 13))),
+                            ],
+                          ),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Submit Your Proof', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _emailCtrl,
+                  decoration: InputDecoration(labelText: 'Submitted Gmail / Email', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _passCtrl,
+                  decoration: InputDecoration(labelText: 'Password (if task requires)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _proofCtrl,
+                  maxLines: 3,
+                  decoration: InputDecoration(labelText: 'Proof summary / Link', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final summary = _proofCtrl.text.trim().isNotEmpty ? _proofCtrl.text.trim() : _emailCtrl.text.trim();
+                            if (summary.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter proof details.')));
+                              return;
+                            }
+                            setState(() => _busy = true);
+                            final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                            await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                              'id': id,
+                              'userId': widget.uid,
+                              'userName': widget.userName,
+                              'userEmail': widget.userEmail,
+                              'taskCode': code,
+                              'taskTitle': title,
+                              'proofSummary': summary,
+                              if (_emailCtrl.text.trim().isNotEmpty) 'submittedEmail': _emailCtrl.text.trim(),
+                              if (_passCtrl.text.trim().isNotEmpty) 'submittedPassword': _passCtrl.text.trim(),
+                              'amount': minReward.clamp(14, 500),
+                              'status': 'Pending',
+                              'submittedAt': nowFormatted(),
+                              'createdAt': FieldValue.serverTimestamp(),
+                              'updatedAt': FieldValue.serverTimestamp(),
+                            });
+                            if (context.mounted) {
+                              Navigator.pop(context);
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task submitted for verification!')));
+                            }
+                          },
+                    child: Text(_busy ? 'Submitting...' : 'Submit Task Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
 
-  Widget _buildHistory() {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
-      builder: (context, snap) {
-        final docs = snap.data?.docs ?? [];
-        if (docs.isEmpty) {
-          return const Center(child: Text('No submissions yet.', style: TextStyle(color: kTextMuted)));
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: docs.length,
-          itemBuilder: (ctx, i) {
-            final s = docs[i].data();
-            final st = (s['status'] ?? 'Pending').toString();
-            final amt = (s['creditedAmount'] ?? s['amount'] ?? 0) as num;
-            final color = st.toLowerCase() == 'approved'
-                ? kGreenPrimary
-                : st.toLowerCase() == 'rejected'
-                    ? const Color(0xFFDC2626)
-                    : const Color(0xFFD97706);
-            return Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text((s['taskTitle'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                        const SizedBox(height: 3),
-                        Text((s['submittedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-                      const SizedBox(height: 3),
-                      Text(st, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
+// ============================================================================
+// COMPLAINTS SYSTEM (Submit + Live History + Admin Replies)
+// ============================================================================
+class ComplaintsScreen extends StatefulWidget {
+  final String uid;
+  final String userName;
+  const ComplaintsScreen({super.key, required this.uid, required this.userName});
 
-  void _openSubmitSheet(String title, String code, num amount) {
-    final emailCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    final proofCtrl = TextEditingController();
-    bool busy = false;
+  @override
+  State<ComplaintsScreen> createState() => _ComplaintsScreenState();
+}
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailCtrl,
-                decoration: InputDecoration(labelText: 'Submitted Gmail / Email', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: passCtrl,
-                decoration: InputDecoration(labelText: 'Password (if task requires)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: proofCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(labelText: 'Proof summary / Link', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 48,
-                child: ElevatedButton(
+class _ComplaintsScreenState extends State<ComplaintsScreen> {
+  final _subjCtrl = TextEditingController();
+  final _msgCtrl = TextEditingController();
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Complaints & Support')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Raise a New Complaint', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                const SizedBox(height: 10),
+                TextField(controller: _subjCtrl, decoration: InputDecoration(labelText: 'Subject', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                const SizedBox(height: 10),
+                TextField(controller: _msgCtrl, maxLines: 3, decoration: InputDecoration(labelText: 'Write your complaint details', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                const SizedBox(height: 12),
+                ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                  onPressed: busy
+                  onPressed: _busy
                       ? null
                       : () async {
-                          final summary = proofCtrl.text.trim().isNotEmpty ? proofCtrl.text.trim() : emailCtrl.text.trim();
-                          if (summary.isEmpty) return;
-                          setModalState(() => busy = true);
-                          final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
-                          await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                          if (_subjCtrl.text.trim().isEmpty || _msgCtrl.text.trim().isEmpty) return;
+                          setState(() => _busy = true);
+                          final id = 'TKT-${DateTime.now().millisecondsSinceEpoch}';
+                          await FirebaseFirestore.instance.collection('complaints').doc(id).set({
                             'id': id,
                             'userId': widget.uid,
                             'userName': widget.userName,
-                            'userEmail': widget.userEmail,
-                            'taskCode': code,
-                            'taskTitle': title,
-                            'proofSummary': summary,
-                            if (emailCtrl.text.trim().isNotEmpty) 'submittedEmail': emailCtrl.text.trim(),
-                            if (passCtrl.text.trim().isNotEmpty) 'submittedPassword': passCtrl.text.trim(),
-                            'amount': amount.clamp(14, 500),
-                            'status': 'Pending',
-                            'submittedAt': nowFormatted(),
-                            'createdAt': FieldValue.serverTimestamp(),
-                            'updatedAt': FieldValue.serverTimestamp(),
+                            'category': 'App Complaint',
+                            'subject': _subjCtrl.text.trim(),
+                            'message': _msgCtrl.text.trim(),
+                            'status': 'Open',
+                            'createdAt': nowFormatted(),
                           });
-                          if (ctx.mounted) Navigator.pop(ctx);
+                          _subjCtrl.clear();
+                          _msgCtrl.clear();
+                          setState(() => _busy = false);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Complaint submitted!')));
+                          }
                         },
-                  child: Text(busy ? 'Submitting...' : 'Submit Task', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  child: Text(_busy ? 'Sending...' : 'Submit Complaint', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+          const SizedBox(height: 18),
+          const Text('My Complaints History', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          const SizedBox(height: 10),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance.collection('complaints').where('userId', isEqualTo: widget.uid).snapshots(),
+            builder: (context, snap) {
+              final docs = snap.data?.docs ?? [];
+              if (docs.isEmpty) {
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                  child: const Text('No complaints submitted yet.', style: TextStyle(color: kTextMuted)),
+                );
+              }
+              return Column(
+                children: docs.map((d) {
+                  final c = d.data();
+                  final resolved = (c['status'] ?? 'Open').toString().toLowerCase() == 'resolved';
+                  final reply = (c['reply'] ?? '').toString();
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(child: Text((c['subject'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                            Text(resolved ? 'Resolved' : 'Open', style: TextStyle(color: resolved ? kGreenPrimary : const Color(0xFFD97706), fontWeight: FontWeight.w800, fontSize: 11.5)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 12.5, color: kTextMuted)),
+                        if (reply.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(10)),
+                            child: Text('Admin Reply: $reply', style: const TextStyle(fontSize: 12, color: kGreenDark, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1323,33 +1287,27 @@ class _InviteTab extends StatelessWidget {
       children: [
         Container(
           padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary]),
-            borderRadius: BorderRadius.circular(22),
-          ),
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary]), borderRadius: BorderRadius.circular(22)),
           child: Column(
             children: [
-              const Icon(Icons.card_giftcard, color: Colors.white, size: 46),
-              const SizedBox(height: 10),
+              const Icon(Icons.card_giftcard, color: Colors.white, size: 44),
+              const SizedBox(height: 8),
               const Text('Invite Friends & Earn', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 6),
-              Text('Share your code with friends to earn referral bonuses.', style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12.5)),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(refCode, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kGreenDark, letterSpacing: 1.5)),
-                    ElevatedButton.icon(
+                    Text(refCode, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kGreenDark)),
+                    ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: refCode));
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Referral code copied!')));
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code copied!')));
                       },
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: const Text('Copy'),
+                      child: const Text('Copy'),
                     ),
                   ],
                 ),
@@ -1357,31 +1315,30 @@ class _InviteTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        const Text('My Referrals', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 10),
+        const SizedBox(height: 16),
+        const Text('My Referrals', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
             final docs = snap.data?.docs ?? [];
             if (docs.isEmpty) {
               return Container(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                child: const Text('No referrals joined yet.', style: TextStyle(color: kTextMuted)),
+                child: const Text('No referrals yet.', style: TextStyle(color: kTextMuted)),
               );
             }
             return Column(
-              children: docs.map((d) {
-                final r = d.data();
-                return ListTile(
-                  tileColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  title: Text((r['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text((r['joinedAt'] ?? '').toString()),
-                  trailing: Text('+${fmtINR((r['bonusAmount'] ?? 0) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900)),
-                );
-              }).toList(),
+              children: docs
+                  .map((d) => ListTile(
+                        tileColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        title: Text((d.data()['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text((d.data()['joinedAt'] ?? '').toString()),
+                        trailing: Text('+${fmtINR((d.data()['bonusAmount'] ?? 0) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900)),
+                      ))
+                  .toList(),
             );
           },
         ),
@@ -1402,28 +1359,22 @@ class _NewsTab extends StatelessWidget {
       stream: FirebaseFirestore.instance.collection('notices').limit(40).snapshots(),
       builder: (context, snap) {
         final docs = snap.data?.docs ?? [];
-        if (docs.isEmpty) {
-          return const Center(child: Text('No news or notices yet.', style: TextStyle(color: kTextMuted)));
-        }
+        if (docs.isEmpty) return const Center(child: Text('No notices yet.', style: TextStyle(color: kTextMuted)));
         return ListView.builder(
           padding: const EdgeInsets.all(16),
           itemCount: docs.length,
           itemBuilder: (ctx, i) {
             final n = docs[i].data();
             return Container(
-              margin: const EdgeInsets.only(bottom: 12),
+              margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text((n['title'] ?? 'Announcement').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                  Text((n['title'] ?? 'Update').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
                   const SizedBox(height: 6),
                   Text((n['message'] ?? '').toString(), style: const TextStyle(color: kTextMuted, fontSize: 13)),
-                  if ((n['date'] ?? '').toString().isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text((n['date']).toString(), style: const TextStyle(color: kGreenPrimary, fontSize: 11, fontWeight: FontWeight.w700)),
-                  ],
                 ],
               ),
             );
@@ -1435,7 +1386,7 @@ class _NewsTab extends StatelessWidget {
 }
 
 // ============================================================================
-// MY (PROFILE) TAB
+// MY PROFILE TAB
 // ============================================================================
 class _MyTab extends StatelessWidget {
   final String uid;
@@ -1444,9 +1395,8 @@ class _MyTab extends StatelessWidget {
   final String phone;
   final String status;
   final num balance;
-  final Map<String, dynamic> userData;
   final VoidCallback onWithdraw;
-  final VoidCallback onSupport;
+  final VoidCallback onComplaints;
   final VoidCallback onCheckUpdate;
 
   const _MyTab({
@@ -1456,9 +1406,8 @@ class _MyTab extends StatelessWidget {
     required this.phone,
     required this.status,
     required this.balance,
-    required this.userData,
     required this.onWithdraw,
-    required this.onSupport,
+    required this.onComplaints,
     required this.onCheckUpdate,
   });
 
@@ -1473,7 +1422,7 @@ class _MyTab extends StatelessWidget {
           child: Row(
             children: [
               CircleAvatar(
-                radius: 28,
+                radius: 26,
                 backgroundColor: const Color(0xFFDCFCE7),
                 child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'M', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kGreenDark)),
               ),
@@ -1484,7 +1433,6 @@ class _MyTab extends StatelessWidget {
                   children: [
                     Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                     Text(email, style: const TextStyle(fontSize: 12.5, color: kTextMuted)),
-                    const SizedBox(height: 4),
                     Text('${phone.isNotEmpty ? "+91 $phone • " : ""}${status.toUpperCase()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kGreenPrimary)),
                   ],
                 ),
@@ -1492,66 +1440,15 @@ class _MyTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        _menuTile(Icons.account_balance_wallet, 'Withdraw Money (${fmtINR(balance)})', onWithdraw),
-        _menuTile(Icons.support_agent, 'Help & Support', onSupport),
-        _menuTile(Icons.system_update, 'Check App Update (${OnlineEarningFirebaseOptions.appVersionLabel})', onCheckUpdate),
-        const SizedBox(height: 14),
-        const Text('Withdrawal History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('withdrawals').where('userId', isEqualTo: uid).snapshots(),
-          builder: (context, snap) {
-            final docs = snap.data?.docs ?? [];
-            if (docs.isEmpty) {
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                child: const Text('No withdrawals yet.', style: TextStyle(color: kTextMuted, fontSize: 12.5)),
-              );
-            }
-            return Column(
-              children: docs.map((d) {
-                final w = d.data();
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${w['method']} • ${w['destination']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-                            Text((w['requestedAt'] ?? '').toString(), style: const TextStyle(fontSize: 11, color: kTextMuted)),
-                          ],
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(fmtINR((w['amount'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w900)),
-                          Text((w['status'] ?? 'Pending').toString(), style: const TextStyle(fontSize: 11, color: kGreenPrimary, fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            );
-          },
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
+        _tile(Icons.account_balance_wallet, 'Withdraw / Recharge (${fmtINR(balance)})', onWithdraw),
+        _tile(Icons.support_agent, 'Complaints & Replies', onComplaints),
+        _tile(Icons.system_update, 'Check App Update (${OnlineEarningFirebaseOptions.appVersionLabel})', onCheckUpdate),
+        const SizedBox(height: 18),
         SizedBox(
           height: 50,
           child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFDC2626),
-              side: const BorderSide(color: Color(0xFFFCA5A5)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
+            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626), side: const BorderSide(color: Color(0xFFFCA5A5))),
             onPressed: () => FirebaseAuth.instance.signOut(),
             icon: const Icon(Icons.logout),
             label: const Text('Logout', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -1561,17 +1458,227 @@ class _MyTab extends StatelessWidget {
     );
   }
 
-  Widget _menuTile(IconData icon, String title, VoidCallback onTap) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        tileColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        leading: Icon(icon, color: kGreenDark),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-        trailing: const Icon(Icons.chevron_right, color: kTextMuted),
-        onTap: onTap,
-      ),
+  Widget _tile(IconData icon, String title, VoidCallback onTap) => Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          tileColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: Icon(icon, color: kGreenDark),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+          trailing: const Icon(Icons.chevron_right, color: kTextMuted),
+          onTap: onTap,
+        ),
+      );
+}
+
+// ============================================================================
+// BUILT-IN NATIVE ADMIN PANEL TAB (Visible ONLY to admin email)
+// ============================================================================
+class _AdminPanelTab extends StatefulWidget {
+  const _AdminPanelTab();
+
+  @override
+  State<_AdminPanelTab> createState() => _AdminPanelTabState();
+}
+
+class _AdminPanelTabState extends State<_AdminPanelTab> {
+  int _section = 0; // 0 = Tasks, 1 = Withdrawals, 2 = Complaints
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Expanded(child: ChoiceChip(label: const Center(child: Text('Tasks')), selected: _section == 0, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _section = 0))),
+              const SizedBox(width: 8),
+              Expanded(child: ChoiceChip(label: const Center(child: Text('Payouts')), selected: _section == 1, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _section = 1))),
+              const SizedBox(width: 8),
+              Expanded(child: ChoiceChip(label: const Center(child: Text('Tickets')), selected: _section == 2, selectedColor: const Color(0xFFDCFCE7), onSelected: (_) => setState(() => _section = 2))),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _section == 0
+              ? _pendingTasks()
+              : _section == 1
+                  ? _pendingWithdrawals()
+                  : _openComplaints(),
+        ),
+      ],
     );
   }
+
+  Widget _pendingTasks() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('submissions').where('status', isEqualTo: 'Pending').snapshots(),
+        builder: (context, snap) {
+          final docs = snap.data?.docs ?? [];
+          if (docs.isEmpty) return const Center(child: Text('No pending submissions!', style: TextStyle(color: kTextMuted)));
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: docs.length,
+            itemBuilder: (ctx, i) {
+              final doc = docs[i];
+              final s = doc.data();
+              final amt = (s['taskCode'] == 'smart_gmail') ? 14 : ((s['amount'] ?? 14) as num);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${s['userName']} • ${s['taskTitle']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    const SizedBox(height: 4),
+                    Text((s['proofSummary'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: kTextMuted)),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                            onPressed: () async {
+                              final uRef = FirebaseFirestore.instance.collection('users').doc(s['userId']);
+                              await FirebaseFirestore.instance.runTransaction((tx) async {
+                                tx.update(doc.reference, {
+                                  'status': 'Approved',
+                                  'creditedAmount': amt,
+                                  'reviewedAt': nowFormatted(),
+                                  'reviewPhone': 'Redmi Note 7',
+                                  'reviewPhoneStatus': 'success',
+                                  'reviewPhoneAt': nowFormatted(),
+                                });
+                                tx.update(uRef, {
+                                  'balance': FieldValue.increment(amt),
+                                  'totalEarned': FieldValue.increment(amt),
+                                });
+                              });
+                            },
+                            child: Text('Approve ₹$amt'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+                            onPressed: () => doc.reference.update({
+                              'status': 'Rejected',
+                              'reviewedAt': nowFormatted(),
+                              'reviewPhone': 'Redmi Note 7',
+                              'reviewPhoneStatus': 'fail',
+                              'reviewPhoneAt': nowFormatted(),
+                            }),
+                            child: const Text('Reject'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+
+  Widget _pendingWithdrawals() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('withdrawals').where('status', isEqualTo: 'Pending').snapshots(),
+        builder: (context, snap) {
+          final docs = snap.data?.docs ?? [];
+          if (docs.isEmpty) return const Center(child: Text('No pending payouts!', style: TextStyle(color: kTextMuted)));
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: docs.length,
+            itemBuilder: (ctx, i) {
+              final doc = docs[i];
+              final w = doc.data();
+              final amt = (w['amount'] ?? 0) as num;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${w['userName']} • ${fmtINR(amt)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text('${w['method']} — ${w['destination']}', style: const TextStyle(fontSize: 12, color: kTextMuted)),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                            onPressed: () => doc.reference.update({'status': 'Paid', 'updatedAt': FieldValue.serverTimestamp()}),
+                            child: const Text('Mark Paid'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+                            onPressed: () async {
+                              final uRef = FirebaseFirestore.instance.collection('users').doc(w['userId']);
+                              await FirebaseFirestore.instance.runTransaction((tx) async {
+                                tx.update(doc.reference, {'status': 'Rejected', 'updatedAt': FieldValue.serverTimestamp()});
+                                tx.update(uRef, {'balance': FieldValue.increment(amt)});
+                              });
+                            },
+                            child: const Text('Reject & Refund'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+
+  Widget _openComplaints() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('complaints').where('status', isEqualTo: 'Open').snapshots(),
+        builder: (context, snap) {
+          final docs = snap.data?.docs ?? [];
+          if (docs.isEmpty) return const Center(child: Text('No open complaints!', style: TextStyle(color: kTextMuted)));
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: docs.length,
+            itemBuilder: (ctx, i) {
+              final doc = docs[i];
+              final c = doc.data();
+              final replyCtrl = TextEditingController();
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${c['userName']} • ${c['subject']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: kTextMuted)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: replyCtrl,
+                      decoration: InputDecoration(hintText: 'Write admin reply...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)), isDense: true),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                      onPressed: () => doc.reference.update({
+                        'status': 'Resolved',
+                        'reply': replyCtrl.text.trim().isEmpty ? 'Resolved by admin.' : replyCtrl.text.trim(),
+                      }),
+                      child: const Text('Reply & Resolve'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
 }
