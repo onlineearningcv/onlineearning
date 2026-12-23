@@ -6,6 +6,7 @@ on:
     branches: [ main ]
     paths:
       - 'flutter_admin_app/**'
+      - 'scripts/harden_android.py'
       - '.github/workflows/build-admin-apk.yml'
 
 permissions:
@@ -39,28 +40,14 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Configure Android label & permissions
+      - name: Harden Android project (R8, ProGuard, anti-mod, FLAG_SECURE, HTTPS-only)
         working-directory: flutter_admin_app
-        run: |
-          sed -i 's/android:label="[^"]*"/android:label="OE Admin"/' android/app/src/main/AndroidManifest.xml
-          if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          fi
-          if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          fi
-          if grep -q "minSdk = " android/app/build.gradle.kts 2>/dev/null; then
-            sed -i 's/minSdk = .*/minSdk = 23/' android/app/build.gradle.kts
-            python3 -c 'p="android/app/build.gradle.kts"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true") if "isCoreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
-          elif grep -q "minSdk " android/app/build.gradle 2>/dev/null; then
-            sed -i 's/minSdk .*/minSdk 23/' android/app/build.gradle
-            python3 -c 'p="android/app/build.gradle"; s=open(p).read(); s=s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true") if "coreLibraryDesugaringEnabled" not in s else s; s=(s+"\ndependencies {\n    coreLibraryDesugaring \"com.android.tools:desugar_jdk_libs:2.1.4\"\n}\n") if "desugar_jdk_libs" not in s else s; open(p,"w").write(s)'
-          fi
+        run: python3 ../scripts/harden_android.py "OE Admin" "cv.onlineearning.admin" 1
 
-      - name: Build Native Flutter Admin Release APK
+      - name: Build Obfuscated Native Flutter Admin Release APK
         working-directory: flutter_admin_app
         run: |
-          flutter build apk --release
+          flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin.apk
 
@@ -76,7 +63,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: Dedicated Native Flutter Admin Android APK (OE Admin v1.0.0) — completely separate from the User APK.
+          body: OE Admin APK v1.1.0 — Dedicated Admin Command Center with Task Manager, Approved Mobile/Web/Success/Fail filters, Masked Email/Pw + persistent Copy tick, Double-tap guards, User Warn/Suspend, Complaints Reply, Force OTA Update, and Anti-Mod Security (R8 + Dart obfuscation + FLAG_SECURE).
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
