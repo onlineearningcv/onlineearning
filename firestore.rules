@@ -9,7 +9,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.email == 'sunnyroy121521@gmail.com' ||
+        (request.auth.token.email == 'sunnyroy121521@gmail.com' && request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -18,21 +18,54 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Admins list
+    // Helper: user may ONLY decrement their own balance for a legitimate ₹100–₹1000 withdrawal
+    function validBalanceChange() {
+      let oldBal = resource.data.get('balance', 0);
+      let newBal = request.resource.data.get('balance', 0);
+      return (newBal == oldBal) || (
+        newBal is number &&
+        oldBal is number &&
+        newBal >= 0 &&
+        (oldBal - newBal) >= 100 &&
+        (oldBal - newBal) <= 1000
+      );
+    }
+
+    // Helper: lock all sensitive server/admin-controlled ledger fields from client tampering
+    function protectedUserFieldsUnchanged() {
+      return request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
+             request.resource.data.get('status', 'active') == resource.data.get('status', 'active') &&
+             request.resource.data.get('totalEarned', 0) == resource.data.get('totalEarned', 0) &&
+             request.resource.data.get('pendingHold', 0) == resource.data.get('pendingHold', 0) &&
+             request.resource.data.get('verifiedGmails', 0) == resource.data.get('verifiedGmails', 0) &&
+             request.resource.data.get('activeReferrals', 0) == resource.data.get('activeReferrals', 0) &&
+             request.resource.data.get('adminWarning', '') == resource.data.get('adminWarning', '') &&
+             request.resource.data.get('suspendedAt', '') == resource.data.get('suspendedAt', '');
+    }
+
+    // Admins collection (read own/admin, write admin only)
     match /admins/{uid} {
-      allow read: if isSignedIn();
+      allow read: if isOwner(uid) || isAdmin();
       allow write: if isAdmin();
     }
 
-    // Users & private info
+    // Users & private info — strictly prevents balance/role/status inflation from modded APKs
     match /users/{uid} {
       allow read: if isOwner(uid) || isAdmin();
-      allow create: if isOwner(uid) || isAdmin();
+      allow create: if isAdmin() || (
+        isOwner(uid) &&
+        request.resource.data.get('role', 'user') == 'user' &&
+        request.resource.data.get('status', 'active') == 'active' &&
+        request.resource.data.get('balance', 0) == 0 &&
+        request.resource.data.get('totalEarned', 0) == 0 &&
+        request.resource.data.get('pendingHold', 0) == 0 &&
+        request.resource.data.get('verifiedGmails', 0) == 0 &&
+        request.resource.data.get('activeReferrals', 0) == 0
+      );
       allow update: if isAdmin() || (
         isOwner(uid) &&
-        // Users cannot self-elevate role or arbitrarily overwrite status
-        request.resource.data.role == resource.data.role &&
-        request.resource.data.status == resource.data.status
+        protectedUserFieldsUnchanged() &&
+        validBalanceChange()
       );
       allow delete: if isAdmin();
 
@@ -41,7 +74,7 @@ service cloud.firestore {
       }
     }
 
-    // Public active tasks & notices (read for signed-in & public portal, admin write)
+    // Public catalogs (read-only for users, write admin only)
     match /tasks/{taskId} {
       allow read: if true;
       allow write: if isAdmin();
@@ -52,7 +85,6 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Settings & config
     match /settings/{docId} {
       allow read: if true;
       allow write: if isAdmin();
@@ -63,38 +95,62 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Submissions: user creates own & reads own; admin reads/updates all
+    // Task submissions — users can ONLY create Pending submissions within valid reward bounds
     match /submissions/{subId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount >= 1 &&
+        request.resource.data.amount <= 500 &&
+        !('creditedAmount' in request.resource.data) &&
+        !('reviewPhoneStatus' in request.resource.data);
       allow update, delete: if isAdmin();
     }
 
-    // Withdrawals: user creates own & reads own; admin reads/updates all
+    // Withdrawals — users can ONLY create Pending requests ₹100–₹1000 with valid method
     match /withdrawals/{wdId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.method in ['UPI', 'Bank', 'Voucher', 'Recharge'] &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount >= 100 &&
+        request.resource.data.amount <= 1000 &&
+        request.resource.data.destination is string &&
+        request.resource.data.destination.size() >= 3;
       allow update, delete: if isAdmin();
     }
 
-    // Complaints / Support tickets: user creates & reads own; admin reads/replies/resolves
+    // Complaints — users can ONLY open tickets without injecting admin replies
     match /complaints/{ticketId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'Open' &&
+        !('reply' in request.resource.data);
       allow update, delete: if isAdmin();
     }
 
-    // Referrals
+    // Referrals — cannot self-refer or credit bonus client-side
     match /referrals/{refId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.referrerId == request.auth.uid);
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.referrerId != request.auth.uid &&
+        request.resource.data.bonusStatus == 'Pending' &&
+        request.resource.data.bonusAmount == 0;
       allow update, delete: if isAdmin();
     }
 
-    // Affiliate videos
+    // Affiliate videos — Pending only on create
     match /affiliateVideos/{id} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.payout == 0;
       allow update, delete: if isAdmin();
     }
 
@@ -117,7 +173,7 @@ service cloud.firestore {
       allow read, write: if isOwner(uid) || isAdmin();
     }
 
-    // Deny everything else by default
+    // Default deny everything else
     match /{document=**} {
       allow read, write: if false;
     }
