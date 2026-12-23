@@ -713,12 +713,11 @@ export function subscribeSubmissions(
           reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
           reviewPhone: x.reviewPhone ? String(x.reviewPhone) : undefined,
           reviewPhoneAt: x.reviewPhoneAt ? formatTimestamp(x.reviewPhoneAt) : undefined,
-          reviewPhoneStatus:
-            x.reviewPhoneStatus === 'fail'
-              ? 'fail'
-              : x.reviewPhoneStatus === 'success' || x.reviewPhone
-                ? 'success'
-                : undefined,
+          reviewPhoneStatus: (x.reviewPhoneStatus === 'fail'
+            ? 'fail'
+            : x.reviewPhoneStatus === 'success' || x.reviewPhone
+              ? 'success'
+              : undefined) as 'fail' | 'success' | undefined,
         };
       });
       items.sort((a, b) => b.id.localeCompare(a.id));
