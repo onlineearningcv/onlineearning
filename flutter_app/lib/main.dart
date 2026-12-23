@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:ota_update/ota_update.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -449,6 +450,12 @@ class _MainHomeShellState extends State<MainHomeShell> {
       final ver = raw is Map
           ? (raw['version'] ?? raw['appVersion'] ?? '').toString()
           : (raw?.toString() ?? '');
+      final notes = raw is Map ? (raw['notes'] ?? raw['message'] ?? 'Bug fixes & performance improvements.').toString() : 'New update is ready to install.';
+      final apkUrl = (raw is Map && (raw['apkUrl'] ?? '').toString().startsWith('http'))
+          ? raw['apkUrl'].toString()
+          : OnlineEarningFirebaseOptions.apkDownloadUrl;
+      final force = raw is Map && raw['force'] == true;
+
       if (ver.isEmpty || ver == 'null') {
         if (manual && mounted) _snack('You are on latest version (${OnlineEarningFirebaseOptions.appVersionLabel}).');
         return;
@@ -459,31 +466,147 @@ class _MainHomeShellState extends State<MainHomeShell> {
         await prefs.setString('oe_flutter_ver_seen', ver);
         return;
       }
-      if (mounted && (manual || seen != ver)) {
+      if (mounted && (manual || force || seen != ver)) {
         await prefs.setString('oe_flutter_ver_seen', ver);
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: const Text('Update Available', style: TextStyle(fontWeight: FontWeight.w800)),
-            content: Text('New version ($ver) is ready to download.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Later')),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await launchUrl(Uri.parse(OnlineEarningFirebaseOptions.apkDownloadUrl), mode: LaunchMode.externalApplication);
-                },
-                child: const Text('Download APK'),
-              ),
-            ],
-          ),
-        );
+        _showInAppUpdateDialog(version: ver, notes: notes, apkUrl: apkUrl, force: force);
       }
     } catch (_) {
       if (manual && mounted) _snack('Offline — showing saved balance.');
     }
+  }
+
+  /// Native In-App OTA Updater Dialog: downloads APK inside the app with live % progress
+  /// and automatically launches Android's native installer popup.
+  void _showInAppUpdateDialog({
+    required String version,
+    required String notes,
+    required String apkUrl,
+    required bool force,
+  }) {
+    double progress = 0;
+    bool downloading = false;
+    String statusText = '';
+
+    showDialog(
+      context: context,
+      barrierDismissible: !force,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => PopScope(
+          canPop: !force && !downloading,
+          child: AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            title: Row(
+              children: [
+                const CircleAvatar(
+                  backgroundColor: Color(0xFFDCFCE7),
+                  child: Icon(Icons.system_update, color: kGreenDark),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Update Available', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                      Text('Version $version', style: const TextStyle(fontSize: 12, color: kGreenPrimary, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(notes, style: const TextStyle(fontSize: 13, color: kTextMuted)),
+                if (downloading) ...[
+                  const SizedBox(height: 16),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: progress > 0 ? progress / 100.0 : null,
+                      minHeight: 8,
+                      backgroundColor: const Color(0xFFE5E7EB),
+                      color: kGreenPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    statusText.isNotEmpty ? statusText : 'Downloading ${progress.toStringAsFixed(0)}%...',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kGreenDark),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              if (!force && !downloading)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Later'),
+                ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kGreenPrimary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: downloading
+                    ? null
+                    : () {
+                        setD(() {
+                          downloading = true;
+                          progress = 0;
+                          statusText = 'Starting download...';
+                        });
+                        try {
+                          OtaUpdate()
+                              .execute(
+                                apkUrl,
+                                destinationFilename: 'OnlineEarning.apk',
+                              )
+                              .listen(
+                                (OtaEvent event) {
+                                  if (event.status == OtaStatus.DOWNLOADING) {
+                                    final p = double.tryParse(event.value ?? '0') ?? 0;
+                                    setD(() {
+                                      progress = p;
+                                      statusText = 'Downloading ${p.toStringAsFixed(0)}%...';
+                                    });
+                                  } else if (event.status == OtaStatus.INSTALLING) {
+                                    setD(() {
+                                      progress = 100;
+                                      statusText = 'Opening installer...';
+                                    });
+                                  } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR ||
+                                      event.status == OtaStatus.DOWNLOAD_ERROR ||
+                                      event.status == OtaStatus.INTERNAL_ERROR ||
+                                      event.status == OtaStatus.CHECKSUM_ERROR) {
+                                    setD(() {
+                                      downloading = false;
+                                      statusText = 'Opening browser download...';
+                                    });
+                                    launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication);
+                                  }
+                                },
+                                onError: (_) {
+                                  setD(() => downloading = false);
+                                  launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication);
+                                },
+                              );
+                        } catch (_) {
+                          setD(() => downloading = false);
+                          launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication);
+                        }
+                      },
+                child: Text(
+                  downloading ? 'Updating...' : 'Update Now',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _snack(String msg) {
