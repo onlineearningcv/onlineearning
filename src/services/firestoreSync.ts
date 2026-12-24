@@ -30,6 +30,7 @@ import type {
   ContactMessage,
   NoticeCategory,
   NoticeItem,
+  RecycleItem,
   ReferralEntry,
   SavedPaymentDetails,
   SpecialTaskConfig,
@@ -183,6 +184,8 @@ async function ensureUserProfileInternal(
           uid,
           appId,
           name: displayName,
+          ...(safeEmail ? { email: safeEmail } : {}),
+          ...(safePhone ? { phone: safePhone } : {}),
           balance: 0,
           totalEarned: 0,
           referralCode: refCode,
@@ -204,6 +207,18 @@ async function ensureUserProfileInternal(
         userData = { ...newDoc };
       } else {
         userData = profileSnap.data() as Record<string, unknown>;
+        const patchUser: Record<string, unknown> = {};
+        if (!userData.email && safeEmail) {
+          patchUser.email = safeEmail;
+          userData.email = safeEmail;
+        }
+        if (!userData.phone && safePhone) {
+          patchUser.phone = safePhone;
+          userData.phone = safePhone;
+        }
+        if (Object.keys(patchUser).length > 0) {
+          tx.update(userRef, { ...patchUser, updatedAt: serverTimestamp() });
+        }
       }
 
       if (!privSnap.exists()) {
@@ -223,6 +238,10 @@ async function ensureUserProfileInternal(
         privData = { ...privateDoc };
       } else {
         privData = privSnap.data() as Record<string, unknown>;
+        if (!privData.email && safeEmail) {
+          privData.email = safeEmail;
+          tx.update(privRef, { email: safeEmail, updatedAt: serverTimestamp() });
+        }
       }
 
       return { userData, privData };
@@ -295,23 +314,64 @@ export function mapUserDoc(
   };
 }
 
+let _cachedClientIp = '';
+let _cachedDeviceId = '';
+
+export function getClientDeviceMacFingerprint(): string {
+  if (_cachedDeviceId) return _cachedDeviceId;
+  try {
+    const saved = localStorage.getItem('oe_device_fingerprint_v1');
+    if (saved) {
+      _cachedDeviceId = saved;
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  const raw = [
+    navigator.userAgent || '',
+    navigator.language || '',
+    `${screen.width}x${screen.height}`,
+    Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    navigator.platform || '',
+  ].join('|');
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+  }
+  const hex = Math.abs(hash).toString(16).padStart(8, '0').toUpperCase();
+  const fp = `DEV-${hex.slice(0, 2)}:${hex.slice(2, 4)}:${hex.slice(4, 6)}:${hex.slice(6, 8)}`;
+  _cachedDeviceId = fp;
+  try {
+    localStorage.setItem('oe_device_fingerprint_v1', fp);
+  } catch {
+    // ignore
+  }
+  return fp;
+}
+
+export async function resolveClientPublicIp(): Promise<string> {
+  if (_cachedClientIp) return _cachedClientIp;
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 2200);
+    const res = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const d = await res.json();
+      _cachedClientIp = String(d.ip || '');
+      return _cachedClientIp;
+    }
+  } catch {
+    // ignore network timeout
+  }
+  return '';
+}
+
 export async function captureUserDeviceOnce(uid: string, existing?: { ipAddress?: string; deviceId?: string }) {
   if (!uid || (existing?.ipAddress && existing?.deviceId)) return;
   try {
-    const raw = [
-      navigator.userAgent || '',
-      navigator.language || '',
-      `${screen.width}x${screen.height}`,
-      Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-      navigator.platform || '',
-    ].join('|');
-    let hash = 0;
-    for (let i = 0; i < raw.length; i++) {
-      hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
-    }
-    const hex = Math.abs(hash).toString(16).padStart(8, '0').toUpperCase();
-    const deviceId = existing?.deviceId || `DEV-${hex.slice(0, 2)}:${hex.slice(2, 4)}:${hex.slice(4, 6)}:${hex.slice(6, 8)}`;
-
+    const deviceId = existing?.deviceId || getClientDeviceMacFingerprint();
     let ipAddress = existing?.ipAddress || '';
     let location = '';
     if (!ipAddress) {
@@ -321,18 +381,10 @@ export async function captureUserDeviceOnce(uid: string, existing?: { ipAddress?
           const info = await res.json();
           ipAddress = String(info.ip || '');
           location = [info.city, info.region, info.country_name].filter(Boolean).join(', ');
+          if (ipAddress) _cachedClientIp = ipAddress;
         }
       } catch {
-        // fallback IP only
-        try {
-          const r2 = await fetch('https://api.ipify.org?format=json');
-          if (r2.ok) {
-            const d2 = await r2.json();
-            ipAddress = String(d2.ip || '');
-          }
-        } catch {
-          // ignore network block
-        }
+        ipAddress = await resolveClientPublicIp();
       }
     }
 
@@ -471,11 +523,69 @@ export function subscribePrivateInfo(
 }
 
 export function subscribeAllUsersAdmin(onData: (users: UserAccount[]) => void) {
+  const privCache = new Map<string, Record<string, unknown>>();
+  const fetchedSet = new Set<string>();
+  let latestDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let rtdbUsersCache: Record<string, Record<string, unknown>> = {};
+
+  const emitList = () => {
+    const list = latestDocs.map((d) => {
+      const priv = privCache.get(d.id) || {};
+      const rt = rtdbUsersCache[d.id] || {};
+      const mergedPriv = {
+        ...rt,
+        ...priv,
+      };
+      return mapUserDoc(d.id, d.data, mergedPriv, false);
+    });
+    onData(list);
+  };
+
+  fetch('https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/users.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && typeof data === 'object' && !('error' in data)) {
+        rtdbUsersCache = data as Record<string, Record<string, unknown>>;
+        if (latestDocs.length > 0) emitList();
+      }
+    })
+    .catch(() => {});
+
   return onSnapshot(
     query(collection(db, 'users'), limit(200)),
     (snap) => {
-      const list = snap.docs.map((d) => mapUserDoc(d.id, d.data(), {}, false));
-      onData(list);
+      latestDocs = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+      emitList();
+
+      const needPriv = latestDocs.filter(
+        (d) => (!d.data.email || !d.data.phone) && !fetchedSet.has(d.id)
+      );
+      if (needPriv.length > 0) {
+        needPriv.forEach((d) => fetchedSet.add(d.id));
+        Promise.all(
+          needPriv.map(async (d) => {
+            try {
+              const pSnap = await getDoc(doc(db, 'users', d.id, 'private', 'info'));
+              if (pSnap.exists()) {
+                const pData = pSnap.data() as Record<string, unknown>;
+                privCache.set(d.id, pData);
+                const backfill: Record<string, unknown> = {};
+                if (!d.data.email && pData.email) backfill.email = clampStr(String(pData.email), 160);
+                if (!d.data.phone && (pData.phone || pData.mobile)) {
+                  backfill.phone = clampStr(String(pData.phone || pData.mobile), 20);
+                }
+                if (Object.keys(backfill).length > 0) {
+                  updateDoc(doc(db, 'users', d.id), backfill).catch(() => {});
+                }
+              }
+            } catch {
+              // ignore private info read error
+            }
+          })
+        ).then(() => {
+          emitList();
+        });
+      }
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'users')
   );
@@ -666,62 +776,96 @@ function formatTimestamp(raw: unknown): string {
   return String(raw);
 }
 
+function mapSubmissionRecord(id: string, x: Record<string, unknown>): TaskSubmission {
+  const rawStatus = String(x.status || 'Pending').toLowerCase();
+  const normStatus = (
+    rawStatus === 'approved' ? 'Approved' :
+    rawStatus === 'rejected' || rawStatus === 'failed' ? 'Rejected' :
+    'Pending'
+  ) as TaskSubmission['status'];
+  const titleLower = String(x.taskTitle || '').toLowerCase();
+  const inferredCode = (
+    x.taskCode ? x.taskCode :
+    titleLower.includes('gmail') ? 'smart_gmail' :
+    titleLower.includes('whatsapp') ? 'whatsapp_share' :
+    titleLower.includes('special') || titleLower.includes('login') ? 'special_login' :
+    'affiliate_creator'
+  ) as TaskDefinition['code'];
+  return {
+    id,
+    userId: String(x.userId || x.uid || ''),
+    userName: String(x.userName || ''),
+    userEmail: x.userEmail ? String(x.userEmail) : undefined,
+    taskCode: inferredCode,
+    taskTitle: String(x.taskTitle || ''),
+    proofSummary: String(x.proofSummary || x.proof || ''),
+    submittedEmail: x.submittedEmail ? String(x.submittedEmail) : undefined,
+    submittedPassword: x.submittedPassword ? String(x.submittedPassword) : undefined,
+    amount: Number(x.amount ?? x.reward ?? x.minReward ?? x.creditedAmount ?? 0),
+    creditedAmount: x.creditedAmount !== undefined ? Number(x.creditedAmount) : undefined,
+    adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
+    status: normStatus,
+    submittedAt: formatTimestamp(x.submittedAt ?? x.createdAt),
+    reviewedAt: x.reviewedAt ? formatTimestamp(x.reviewedAt) : undefined,
+    reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
+    reviewPhone: x.reviewPhone ? String(x.reviewPhone) : undefined,
+    reviewPhoneAt: x.reviewPhoneAt ? formatTimestamp(x.reviewPhoneAt) : undefined,
+    reviewPhoneStatus: (x.reviewPhoneStatus === 'fail'
+      ? 'fail'
+      : x.reviewPhoneStatus === 'success' || x.reviewPhone
+        ? 'success'
+        : undefined) as 'fail' | 'success' | undefined,
+    submittedIp: x.submittedIp || x.ip ? String(x.submittedIp || x.ip) : undefined,
+    submittedDeviceId:
+      x.submittedDeviceId || x.deviceId || x.macAddress
+        ? String(x.submittedDeviceId || x.deviceId || x.macAddress)
+        : undefined,
+    submittedLocation: x.submittedLocation || x.location ? String(x.submittedLocation || x.location) : undefined,
+  };
+}
+
 export function subscribeSubmissions(
   uid: string,
   isAdmin: boolean,
   onData: (items: TaskSubmission[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'submissions'), limit(200))
-    : query(collection(db, 'submissions'), where('userId', '==', uid), limit(100));
+    ? query(collection(db, 'submissions'), limit(500))
+    : query(collection(db, 'submissions'), where('userId', '==', uid), limit(150));
+
+  let fsItems: TaskSubmission[] = [];
+  let rtdbItems: TaskSubmission[] = [];
+
+  const emitMerged = () => {
+    const byId = new Map<string, TaskSubmission>();
+    for (const r of rtdbItems) byId.set(r.id, r);
+    for (const f of fsItems) byId.set(f.id, f);
+    const merged = Array.from(byId.values());
+    merged.sort((a, b) => b.id.localeCompare(a.id));
+    onData(merged);
+  };
+
+  // Fallback fetch of Old Portal RTDB submissions (pending & historical)
+  const rtdbUrl = isAdmin
+    ? 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/submissions.json'
+    : `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/submissions.json?orderBy=${encodeURIComponent('"userId"')}&equalTo=${encodeURIComponent(`"${uid}"`)}`;
+  fetch(rtdbUrl)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && typeof data === 'object' && !('error' in data)) {
+        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>)
+          .filter(([, val]) => !val?.deletedInRecycleBin)
+          .map(([id, val]) => mapSubmissionRecord(id, val || {}));
+        emitMerged();
+      }
+    })
+    .catch(() => {});
 
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs.map((d) => {
-        const x = d.data();
-        const rawStatus = String(x.status || 'Pending').toLowerCase();
-        const normStatus = (
-          rawStatus === 'approved' ? 'Approved' :
-          rawStatus === 'rejected' ? 'Rejected' :
-          'Pending'
-        ) as TaskSubmission['status'];
-        const titleLower = String(x.taskTitle || '').toLowerCase();
-        const inferredCode = (
-          x.taskCode ? x.taskCode :
-          titleLower.includes('gmail') ? 'smart_gmail' :
-          titleLower.includes('whatsapp') ? 'whatsapp_share' :
-          titleLower.includes('special') || titleLower.includes('login') ? 'special_login' :
-          'affiliate_creator'
-        ) as TaskDefinition['code'];
-        return {
-          id: d.id,
-          userId: String(x.userId || ''),
-          userName: String(x.userName || ''),
-          userEmail: x.userEmail ? String(x.userEmail) : undefined,
-          taskCode: inferredCode,
-          taskTitle: String(x.taskTitle || ''),
-          proofSummary: String(x.proofSummary || x.proof || ''),
-          submittedEmail: x.submittedEmail ? String(x.submittedEmail) : undefined,
-          submittedPassword: x.submittedPassword ? String(x.submittedPassword) : undefined,
-          amount: Number(x.amount ?? x.reward ?? x.creditedAmount ?? 0),
-          creditedAmount: x.creditedAmount !== undefined ? Number(x.creditedAmount) : undefined,
-          adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
-          status: normStatus,
-          submittedAt: formatTimestamp(x.submittedAt ?? x.createdAt),
-          reviewedAt: x.reviewedAt ? formatTimestamp(x.reviewedAt) : undefined,
-          reviewedBy: x.reviewedBy ? String(x.reviewedBy) : undefined,
-          reviewPhone: x.reviewPhone ? String(x.reviewPhone) : undefined,
-          reviewPhoneAt: x.reviewPhoneAt ? formatTimestamp(x.reviewPhoneAt) : undefined,
-          reviewPhoneStatus: (x.reviewPhoneStatus === 'fail'
-            ? 'fail'
-            : x.reviewPhoneStatus === 'success' || x.reviewPhone
-              ? 'success'
-              : undefined) as 'fail' | 'success' | undefined,
-        };
-      });
-      items.sort((a, b) => b.id.localeCompare(a.id));
-      onData(items);
+      fsItems = snap.docs.map((d) => mapSubmissionRecord(d.id, d.data()));
+      emitMerged();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'submissions')
   );
@@ -819,9 +963,9 @@ export function subscribeWithdrawals(
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (data && typeof data === 'object' && !('error' in data)) {
-        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>).map(
-          ([id, val]) => mapWithdrawalRecord(id, val || {})
-        );
+        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>)
+          .filter(([, val]) => !val?.deletedInRecycleBin)
+          .map(([id, val]) => mapWithdrawalRecord(id, val || {}));
         emitMerged();
       }
     })
@@ -1018,6 +1162,8 @@ export async function createSubmissionDoc(
   // Best-effort parse submittedEmail from proof summary if caller didn't pass it explicitly
   const emailMatch = payload.proofSummary.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   const extractedEmail = clampStr(payload.submittedEmail || (emailMatch ? emailMatch[0] : ''), 160);
+  const deviceId = getClientDeviceMacFingerprint();
+  const submittedIp = (await resolveClientPublicIp()) || user.ipAddress || '';
   try {
     await setDoc(doc(db, 'submissions', id), {
       id,
@@ -1031,6 +1177,9 @@ export async function createSubmissionDoc(
       ...(payload.submittedPassword
         ? { submittedPassword: clampStr(payload.submittedPassword, 120) }
         : {}),
+      ...(submittedIp ? { submittedIp: clampStr(submittedIp, 64) } : {}),
+      submittedDeviceId: clampStr(deviceId, 64),
+      ...(user.location ? { submittedLocation: clampStr(user.location, 120) } : {}),
       amount: safeAmount,
       status: 'Pending',
       submittedAt: nowLabel(),
@@ -1182,6 +1331,7 @@ export async function markMobileVerifiedDoc(user: UserAccount, phone: string) {
   const batch = writeBatch(db);
   batch.update(doc(db, 'users', user.id), {
     mobileVerified: true,
+    phone: cleanPhone,
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'users', user.id, 'private', 'info'), {
@@ -1341,6 +1491,18 @@ export async function createContactMessageDoc(payload: {
 }
 
 /* ── Admin Mutations ── */
+async function patchRtdbNode(path: string, patch: Record<string, unknown>) {
+  try {
+    await fetch(`https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/${path}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+  } catch {
+    // non-blocking sync
+  }
+}
+
 export async function adminApproveSubmissionBatch(
   sub: TaskSubmission,
   options?: { creditedAmount?: number; adminRemark?: string; reviewedBy?: string }
@@ -1349,72 +1511,231 @@ export async function adminApproveSubmissionBatch(
     1,
     Math.min(500, Number(options?.creditedAmount ?? sub.amount))
   );
+  const remark = clampStr(options?.adminRemark || 'Verified & credited', 300);
+  const reviewer = clampStr(options?.reviewedBy || ADMIN_EMAIL, 120);
+  const reviewedLabel = nowLabel();
   const batch = writeBatch(db);
-  batch.update(doc(db, 'submissions', sub.id), {
-    status: 'Approved',
-    creditedAmount: credit,
-    adminRemark: clampStr(options?.adminRemark || 'Verified & credited', 300),
-    reviewedAt: nowLabel(),
-    reviewedBy: clampStr(options?.reviewedBy || ADMIN_EMAIL, 120),
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(doc(db, 'users', sub.userId), {
-    balance: increment(credit),
-    totalEarned: increment(credit),
-    ...(sub.taskCode === 'smart_gmail' ? { verifiedGmails: increment(1) } : {}),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'submissions', sub.id),
+    {
+      id: sub.id,
+      userId: sub.userId,
+      userName: sub.userName,
+      ...(sub.userEmail ? { userEmail: sub.userEmail } : {}),
+      taskCode: sub.taskCode,
+      taskTitle: sub.taskTitle,
+      proofSummary: sub.proofSummary,
+      ...(sub.submittedEmail ? { submittedEmail: sub.submittedEmail } : {}),
+      ...(sub.submittedPassword ? { submittedPassword: sub.submittedPassword } : {}),
+      amount: sub.amount,
+      status: 'Approved',
+      creditedAmount: credit,
+      adminRemark: remark,
+      reviewedAt: reviewedLabel,
+      reviewedBy: reviewer,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, 'users', sub.userId),
+    {
+      balance: increment(credit),
+      totalEarned: increment(credit),
+      ...(sub.taskCode === 'smart_gmail' ? { verifiedGmails: increment(1) } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
   try {
     await batch.commit();
+    await patchRtdbNode(RTDB_PATHS.submissions(sub.id), {
+      status: 'approved',
+      creditedAmount: credit,
+      adminRemark: remark,
+      reviewedAt: Date.now(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `submissions/${sub.id}`);
   }
 }
 
 export async function adminRejectSubmission(
-  subId: string,
+  sub: TaskSubmission | string,
   adminRemark?: string,
   reviewedBy?: string
 ) {
+  const id = typeof sub === 'string' ? sub : sub.id;
+  const remark = clampStr(adminRemark || 'Rejected by verification desk', 300);
+  const reviewer = clampStr(reviewedBy || ADMIN_EMAIL, 120);
+  const reviewedLabel = nowLabel();
   try {
-    await updateDoc(doc(db, 'submissions', subId), {
-      status: 'Rejected',
-      adminRemark: clampStr(adminRemark || 'Rejected by verification desk', 300),
-      reviewedAt: nowLabel(),
-      reviewedBy: clampStr(reviewedBy || ADMIN_EMAIL, 120),
-      updatedAt: serverTimestamp(),
+    const baseData =
+      typeof sub === 'string'
+        ? {}
+        : {
+            id: sub.id,
+            userId: sub.userId,
+            userName: sub.userName,
+            taskCode: sub.taskCode,
+            taskTitle: sub.taskTitle,
+            proofSummary: sub.proofSummary,
+            amount: sub.amount,
+            ...(sub.submittedEmail ? { submittedEmail: sub.submittedEmail } : {}),
+            ...(sub.submittedPassword ? { submittedPassword: sub.submittedPassword } : {}),
+          };
+    await setDoc(
+      doc(db, 'submissions', id),
+      {
+        ...baseData,
+        status: 'Rejected',
+        adminRemark: remark,
+        reviewedAt: reviewedLabel,
+        reviewedBy: reviewer,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await patchRtdbNode(RTDB_PATHS.submissions(id), {
+      status: 'rejected',
+      adminRemark: remark,
+      reviewedAt: Date.now(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `submissions/${subId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `submissions/${id}`);
+  }
+}
+
+export async function adminPayWithdrawal(wd: WithdrawalRecord | string, note?: string) {
+  const id = typeof wd === 'string' ? wd : wd.id;
+  try {
+    const baseData =
+      typeof wd === 'string'
+        ? {}
+        : {
+            id: wd.id,
+            userId: wd.userId,
+            userName: wd.userName,
+            method: wd.method,
+            destination: wd.destination,
+            amount: wd.amount,
+            requestedAt: wd.requestedAt,
+          };
+    await setDoc(
+      doc(db, 'withdrawals', id),
+      {
+        ...baseData,
+        status: 'Paid',
+        ...(note ? { note: clampStr(note, 200) } : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await patchRtdbNode(RTDB_PATHS.withdrawals(id), {
+      status: 'approved',
+      ...(note ? { remark: clampStr(note, 200) } : {}),
+      reviewedAt: Date.now(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawals/${id}`);
+  }
+}
+
+export async function adminRejectWithdrawalBatch(wd: WithdrawalRecord, note?: string) {
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, 'withdrawals', wd.id),
+    {
+      id: wd.id,
+      userId: wd.userId,
+      userName: wd.userName,
+      method: wd.method,
+      destination: wd.destination,
+      amount: wd.amount,
+      requestedAt: wd.requestedAt,
+      status: 'Rejected',
+      ...(note ? { note: clampStr(note, 200) } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, 'users', wd.userId),
+    {
+      balance: increment(wd.amount),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  try {
+    await batch.commit();
+    await patchRtdbNode(RTDB_PATHS.withdrawals(wd.id), {
+      status: 'rejected',
+      ...(note ? { remark: clampStr(note, 200) } : {}),
+      reviewedAt: Date.now(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${wd.id}`);
   }
 }
 
 export async function adminSaveSubmissionPhoneDoc(
   subId: string,
   phoneName: string,
-  status: 'success' | 'fail' = 'success'
+  status: 'success' | 'fail' = 'success',
+  sub?: TaskSubmission
 ) {
+  const id = sanitizeId(subId);
+  const label = nowLabel();
   try {
-    await updateDoc(doc(db, 'submissions', subId), {
+    const baseData = sub
+      ? {
+          id: sub.id,
+          userId: sub.userId,
+          userName: sub.userName,
+          taskCode: sub.taskCode,
+          taskTitle: sub.taskTitle,
+          proofSummary: sub.proofSummary,
+          amount: sub.amount,
+          status: sub.status,
+          ...(sub.submittedEmail ? { submittedEmail: sub.submittedEmail } : {}),
+          ...(sub.submittedPassword ? { submittedPassword: sub.submittedPassword } : {}),
+        }
+      : {};
+    await setDoc(
+      doc(db, 'submissions', id),
+      {
+        ...baseData,
+        reviewPhone: clampStr(phoneName, 80),
+        reviewPhoneAt: label,
+        reviewPhoneStatus: status,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await patchRtdbNode(RTDB_PATHS.submissions(id), {
       reviewPhone: clampStr(phoneName, 80),
+      reviewPhoneAt: Date.now(),
       reviewPhoneStatus: status,
-      reviewPhoneAt: nowLabel(),
-      updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `submissions/${subId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `submissions/${id}`);
   }
 }
 
 export async function adminWarnUserDoc(uid: string, warningText: string) {
+  const id = sanitizeId(uid);
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      adminWarning: clampStr(warningText, 500),
-      adminWarningDismissed: false,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'users', id),
+      {
+        adminWarning: clampStr(warningText, 300),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `users/${id}`);
   }
 }
 
@@ -1422,45 +1743,238 @@ export async function adminUpdateUserStatusDoc(
   uid: string,
   status: UserAccountStatus
 ) {
+  const id = sanitizeId(uid);
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      status,
-      ...(status === 'suspended' ? { suspendedAt: Date.now() } : { suspendedAt: '' }),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'users', id),
+      {
+        status,
+        ...(status === 'suspended' ? { suspendedAt: nowLabel() } : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `users/${id}`);
   }
 }
 
-export async function adminPayWithdrawal(wdId: string, note?: string) {
+export function subscribeRecycleBinAdmin(
+  onData: (items: RecycleItem[]) => void
+) {
+  const q = query(collection(db, 'recycleBin'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: RecycleItem[] = snap.docs.map((d) => {
+        const x = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          kind: (x.kind || 'submission') as RecycleItem['kind'],
+          label: String(x.label || d.id),
+          deletedAt: x.deletedAt ? formatTimestamp(x.deletedAt) : nowLabel(),
+          payload: x.payload ?? {},
+        };
+      });
+      items.sort((a, b) => b.id.localeCompare(a.id));
+      onData(items);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'recycleBin')
+  );
+}
+
+export async function adminMoveItemToRecycleBin(
+  item: RecycleItem,
+  deleteFrom?: { col: 'tasks' | 'notices' | 'submissions' | 'withdrawals' | 'workers'; id: string }
+) {
+  const binId = sanitizeId(item.id);
   try {
-    await updateDoc(doc(db, 'withdrawals', wdId), {
-      status: 'Paid',
-      ...(note ? { note: clampStr(note, 200) } : {}),
+    await setDoc(doc(db, 'recycleBin', binId), {
+      id: binId,
+      kind: item.kind,
+      label: clampStr(item.label, 200),
+      deletedAt: item.deletedAt || nowLabel(),
+      payload: item.payload ?? {},
       updatedAt: serverTimestamp(),
     });
+    if (deleteFrom) {
+      const targetId = sanitizeId(deleteFrom.id);
+      await deleteDoc(doc(db, deleteFrom.col, targetId)).catch(() => {});
+      if (deleteFrom.col === 'submissions') {
+        await patchRtdbNode(RTDB_PATHS.submissions(deleteFrom.id), {
+          deletedInRecycleBin: true,
+        });
+      } else if (deleteFrom.col === 'withdrawals') {
+        await patchRtdbNode(RTDB_PATHS.withdrawals(deleteFrom.id), {
+          deletedInRecycleBin: true,
+        });
+      }
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `withdrawals/${wdId}`);
+    handleFirestoreError(err, OperationType.WRITE, `recycleBin/${binId}`);
   }
 }
 
-export async function adminRejectWithdrawalBatch(wd: WithdrawalRecord, note?: string) {
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'withdrawals', wd.id), {
-    status: 'Rejected',
-    ...(note ? { note: clampStr(note, 200) } : {}),
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(doc(db, 'users', wd.userId), {
-    balance: increment(wd.amount),
-    updatedAt: serverTimestamp(),
-  });
+export async function adminRestoreRecycleItemDoc(item: RecycleItem) {
+  const binId = sanitizeId(item.id);
+  const rawPayload =
+    item.payload && typeof item.payload === 'object'
+      ? (item.payload as Record<string, unknown>)
+      : {};
   try {
+    if (item.kind === 'task') {
+      await adminSaveTaskDoc(rawPayload as unknown as TaskDefinition);
+    } else if (item.kind === 'worker') {
+      await adminSaveWorkerDoc(rawPayload as unknown as WorkerRecord);
+    } else if (item.kind === 'notice') {
+      const notice = rawPayload as unknown as NoticeItem;
+      const nid = sanitizeId(notice.id || `nt_${Date.now()}`);
+      await setDoc(
+        doc(db, 'notices', nid),
+        {
+          id: nid,
+          category: notice.category || 'Update',
+          date: notice.date || todayShort(),
+          ...(notice.title ? { title: clampStr(notice.title, 100) } : {}),
+          message: clampStr(notice.message || '', 400),
+          isNew: Boolean(notice.isNew),
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else if (item.kind === 'submission') {
+      const sub = rawPayload as unknown as TaskSubmission;
+      const sid = sanitizeId(sub.id || binId.replace(/^BIN-SUB-/, ''));
+      await setDoc(
+        doc(db, 'submissions', sid),
+        {
+          ...rawPayload,
+          id: sid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await patchRtdbNode(RTDB_PATHS.submissions(sub.id || sid), {
+        deletedInRecycleBin: null,
+      });
+    } else if (item.kind === 'withdrawal') {
+      const wd = rawPayload as unknown as WithdrawalRecord;
+      const wid = sanitizeId(wd.id || binId.replace(/^BIN-WD-/, ''));
+      await setDoc(
+        doc(db, 'withdrawals', wid),
+        {
+          ...rawPayload,
+          id: wid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await patchRtdbNode(RTDB_PATHS.withdrawals(wd.id || wid), {
+        deletedInRecycleBin: null,
+      });
+    }
+    await deleteDoc(doc(db, 'recycleBin', binId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `recycleBin/${binId}`);
+  }
+}
+
+export async function adminDeleteRecycleItemDoc(id: string) {
+  const binId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'recycleBin', binId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `recycleBin/${binId}`);
+  }
+}
+
+export async function adminEmptyRecycleBinDoc(ids: string[]) {
+  try {
+    for (let i = 0; i < ids.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const id of ids.slice(i, i + 400)) {
+        batch.delete(doc(db, 'recycleBin', sanitizeId(id)));
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'recycleBin/empty');
+  }
+}
+
+export async function adminSyncOldRtdbPendingToFirestore(): Promise<{
+  submissions: number;
+  withdrawals: number;
+}> {
+  const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
+  const [subRes, wdRes, fsSubSnap, fsWdSnap, binSnap] = await Promise.all([
+    fetch(`${base}/submissions.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch(`${base}/withdrawals.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    getDocs(query(collection(db, 'submissions'), limit(1000))),
+    getDocs(query(collection(db, 'withdrawals'), limit(1000))),
+    getDocs(query(collection(db, 'recycleBin'), limit(500))),
+  ]);
+
+  const existingSubIds = new Set(fsSubSnap.docs.map((d) => d.id));
+  const existingWdIds = new Set(fsWdSnap.docs.map((d) => d.id));
+  const binOriginalIds = new Set(
+    binSnap.docs.map((d) => {
+      const p = (d.data()?.payload || {}) as Record<string, unknown>;
+      return String(p.id || d.id.replace(/^BIN-(SUB|WD)-/, ''));
+    })
+  );
+
+  let syncedSubs = 0;
+  let syncedWds = 0;
+  const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+
+  if (subRes && typeof subRes === 'object' && !('error' in subRes)) {
+    for (const [rawId, val] of Object.entries(subRes as Record<string, Record<string, unknown>>)) {
+      if (!val || val.deletedInRecycleBin || binOriginalIds.has(rawId)) continue;
+      const sid = sanitizeId(rawId);
+      if (existingSubIds.has(sid) || existingSubIds.has(rawId)) continue;
+      const mapped = mapSubmissionRecord(rawId, val);
+      ops.push({
+        ref: doc(db, 'submissions', sid),
+        data: {
+          ...mapped,
+          id: rawId,
+          rtdbSource: true,
+          updatedAt: serverTimestamp(),
+        },
+      });
+      syncedSubs++;
+    }
+  }
+
+  if (wdRes && typeof wdRes === 'object' && !('error' in wdRes)) {
+    for (const [rawId, val] of Object.entries(wdRes as Record<string, Record<string, unknown>>)) {
+      if (!val || val.deletedInRecycleBin || binOriginalIds.has(rawId)) continue;
+      const wid = sanitizeId(rawId);
+      if (existingWdIds.has(wid) || existingWdIds.has(rawId)) continue;
+      const mapped = mapWithdrawalRecord(rawId, val);
+      ops.push({
+        ref: doc(db, 'withdrawals', wid),
+        data: {
+          ...mapped,
+          id: rawId,
+          rtdbSource: true,
+          updatedAt: serverTimestamp(),
+        },
+      });
+      syncedWds++;
+    }
+  }
+
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) {
+      batch.set(op.ref, op.data, { merge: true });
+    }
     await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${wd.id}`);
   }
+
+  return { submissions: syncedSubs, withdrawals: syncedWds };
 }
 
 export async function adminResolveComplaint(ticketId: string, reply: string) {

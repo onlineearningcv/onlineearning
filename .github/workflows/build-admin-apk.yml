@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.2.3 — New Round-Cropped Logo & Adaptive Launcher Icon + Executive Command Center UI + 1-Tap Block Critical Suspicious (3+ MAC), Legacy Firestore & RTDB Withdrawal History merge, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts, Users Full Inspect.
+          body: OE Admin APK v1.2.4 — Deleted Rejected Data -> Cloud Recycle Bin (Individual + Bulk + Restore), Old Portal RTDB Submissions & Withdrawals Merge + Sync Button, Submitter Live IP & Device ID Audit in Verify Sheet, Auto-Backfill Missing User Gmail/Phone.
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -451,6 +451,21 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
 
   List<Map<String, dynamic>> _rtdbWithdrawals = [];
   List<Map<String, dynamic>> _fsWithdrawals = [];
+  List<Map<String, dynamic>> _rtdbSubmissions = [];
+  List<Map<String, dynamic>> _fsSubmissions = [];
+  final Set<String> _checkedPrivUids = {};
+
+  void _emitMergedSubmissions() {
+    final map = <String, Map<String, dynamic>>{};
+    for (final r in _rtdbSubmissions) {
+      map[(r['id'] ?? '').toString()] = r;
+    }
+    for (final f in _fsSubmissions) {
+      map[(f['id'] ?? '').toString()] = f;
+    }
+    final list = map.values.toList()..sort(sortCreatedDesc);
+    if (mounted) setState(() => _submissions = list);
+  }
 
   void _emitMergedWithdrawals() {
     final map = <String, Map<String, dynamic>>{};
@@ -464,6 +479,23 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
     if (mounted) setState(() => _withdrawals = list);
   }
 
+  Future<void> _fetchRtdbSubmissions() async {
+    try {
+      final token = await widget.adminUser.getIdToken();
+      final uri = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}');
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return;
+      final data = jsonDecode(res.body);
+      if (data is Map && !data.containsKey('error')) {
+        _rtdbSubmissions = data.entries
+            .where((e) => e.value is Map && (e.value as Map)['deletedInRecycleBin'] != true)
+            .map((e) => <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString()})
+            .toList();
+        _emitMergedSubmissions();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _fetchRtdbWithdrawals() async {
     try {
       final token = await widget.adminUser.getIdToken();
@@ -473,7 +505,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
       final data = jsonDecode(res.body);
       if (data is Map && !data.containsKey('error')) {
         _rtdbWithdrawals = data.entries
-            .where((e) => e.value is Map)
+            .where((e) => e.value is Map && (e.value as Map)['deletedInRecycleBin'] != true)
             .map((e) => <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString()})
             .toList();
         _emitMergedWithdrawals();
@@ -481,12 +513,40 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
     } catch (_) {}
   }
 
+  Future<void> _backfillMissingUserContacts(List<Map<String, dynamic>> usersList) async {
+    for (final u in usersList) {
+      final uid = (u['id'] ?? '').toString();
+      if (uid.isEmpty || _checkedPrivUids.contains(uid)) continue;
+      final hasEm = (u['email'] ?? '').toString().trim().isNotEmpty;
+      final hasPh = (u['phone'] ?? u['mobile'] ?? '').toString().trim().isNotEmpty;
+      if (hasEm && hasPh) {
+        _checkedPrivUids.add(uid);
+        continue;
+      }
+      _checkedPrivUids.add(uid);
+      try {
+        final pSnap = await FirebaseFirestore.instance.collection('users').doc(uid).collection('private').doc('info').get();
+        if (!pSnap.exists) continue;
+        final p = pSnap.data() ?? {};
+        final em = (p['email'] ?? '').toString().trim();
+        final ph = (p['phone'] ?? p['mobile'] ?? '').toString().trim();
+        final patch = <String, dynamic>{};
+        if (!hasEm && em.isNotEmpty) patch['email'] = em;
+        if (!hasPh && ph.isNotEmpty) patch['phone'] = ph;
+        if (patch.isNotEmpty) {
+          await FirebaseFirestore.instance.collection('users').doc(uid).update(patch);
+        }
+      } catch (_) {}
+    }
+  }
+
   void _bindLiveStreams() {
+    _fetchRtdbSubmissions();
     _fetchRtdbWithdrawals();
     final db = FirebaseFirestore.instance;
-    _subs.add(db.collection('submissions').limit(400).snapshots().listen((snap) {
-      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
-      if (mounted) setState(() => _submissions = list);
+    _subs.add(db.collection('submissions').limit(500).snapshots().listen((snap) {
+      _fsSubmissions = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+      _emitMergedSubmissions();
     }));
     _subs.add(db.collection('withdrawals').limit(500).snapshots().listen((snap) {
       _fsWithdrawals = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
@@ -495,6 +555,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
     _subs.add(db.collection('users').limit(400).snapshots().listen((snap) {
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
       if (mounted) setState(() => _users = list);
+      _backfillMissingUserContacts(list);
     }));
     _subs.add(db.collection('tasks').limit(100).snapshots().listen((snap) {
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
@@ -829,9 +890,26 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
           ),
         );
       case AdminSection.verifications:
-        return _VerificationsTab(submissions: _submissions, users: _users, withdrawals: _withdrawals);
+        return _VerificationsTab(
+          submissions: _submissions,
+          users: _users,
+          withdrawals: _withdrawals,
+          onRtdbDeleted: (id) {
+            _rtdbSubmissions.removeWhere((e) => (e['id'] ?? '').toString() == id);
+            _emitMergedSubmissions();
+          },
+          onSyncRtdb: _fetchRtdbSubmissions,
+        );
       case AdminSection.withdrawals:
-        return _WithdrawalsAdminTab(withdrawals: _withdrawals, users: _users, allSubmissions: _submissions);
+        return _WithdrawalsAdminTab(
+          withdrawals: _withdrawals,
+          users: _users,
+          allSubmissions: _submissions,
+          onRtdbDeleted: (id) {
+            _rtdbWithdrawals.removeWhere((e) => (e['id'] ?? '').toString() == id);
+            _emitMergedWithdrawals();
+          },
+        );
       case AdminSection.users:
         return _UsersAdminTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
       case AdminSection.tasks:
@@ -1072,7 +1150,9 @@ class _VerificationsTab extends StatefulWidget {
   final List<Map<String, dynamic>> submissions;
   final List<Map<String, dynamic>> users;
   final List<Map<String, dynamic>> withdrawals;
-  const _VerificationsTab({required this.submissions, required this.users, required this.withdrawals});
+  final void Function(String id)? onRtdbDeleted;
+  final Future<void> Function()? onSyncRtdb;
+  const _VerificationsTab({required this.submissions, required this.users, required this.withdrawals, this.onRtdbDeleted, this.onSyncRtdb});
 
   @override
   State<_VerificationsTab> createState() => _VerificationsTabState();
@@ -1144,9 +1224,41 @@ class _VerificationsTabState extends State<_VerificationsTab> {
               _stChip('Approved', appCount, kEmerald),
               const SizedBox(width: 6),
               _stChip('Rejected', rejCount, kRose),
+              if (widget.onSyncRtdb != null) ...[
+                const SizedBox(width: 6),
+                ActionChip(
+                  avatar: const Icon(Icons.sync, size: 15, color: kSky),
+                  label: const Text('Sync Old RTDB', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kSky)),
+                  onPressed: () async {
+                    await widget.onSyncRtdb!();
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Synced Old Portal RTDB submissions!')));
+                  },
+                ),
+              ],
             ],
           ),
         ),
+        if (_status == 'Rejected' && rejCount > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+                onPressed: () async {
+                  final rejected = widget.submissions.where((s) => normSubStatus(s['status']) == 'Rejected').toList();
+                  for (final s in rejected) {
+                    await _moveSubToBin(context, s);
+                  }
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected submissions to Recycle Bin!')));
+                  }
+                },
+                icon: const Icon(Icons.delete_sweep, size: 17),
+                label: Text('Move All Rejected ($rejCount) to Recycle Bin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+              ),
+            ),
+          ),
         if (_status == 'Approved') ...[
           const SizedBox(height: 6),
           SingleChildScrollView(
@@ -1239,6 +1351,11 @@ class _VerificationsTabState extends State<_VerificationsTab> {
                           children: [
                             const SizedBox(height: 3),
                             Text('${s['userName'] ?? 'User'} • ${subEm.isNotEmpty ? maskEmail(subEm) : subProof(s)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                            if ((s['submittedIp'] ?? '').toString().isNotEmpty || (s['submittedDeviceId'] ?? '').toString().isNotEmpty)
+                              Text(
+                                'Audit: ${(s['submittedIp'] ?? '').toString()} ${(s['submittedDeviceId'] ?? '').toString()}'.trim(),
+                                style: const TextStyle(fontSize: 10.5, color: kAmber, fontFamily: 'monospace'),
+                              ),
                             const SizedBox(height: 4),
                             Wrap(
                               spacing: 6,
@@ -1254,7 +1371,13 @@ class _VerificationsTabState extends State<_VerificationsTab> {
                             ),
                           ],
                         ),
-                        trailing: const Icon(Icons.chevron_right, color: kSky),
+                        trailing: st == 'Rejected'
+                            ? IconButton(
+                                tooltip: 'Move Rejected to Recycle Bin',
+                                icon: const Icon(Icons.delete_outline, color: kRose),
+                                onPressed: () => _moveSubToBin(context, s),
+                              )
+                            : const Icon(Icons.chevron_right, color: kSky),
                         onTap: () => _openSubmissionSheet(s),
                       ),
                     );
@@ -1263,6 +1386,29 @@ class _VerificationsTabState extends State<_VerificationsTab> {
         ),
       ],
     );
+  }
+
+  Future<void> _moveSubToBin(BuildContext context, Map<String, dynamic> s) async {
+    final id = (s['id'] ?? '').toString();
+    final binId = 'BIN-SUB-${id.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "")}';
+    final label = '${s['userName'] ?? 'Member'} • ${s['submittedEmail'] ?? s['taskTitle'] ?? id} (Rejected)';
+    await FirebaseFirestore.instance.collection('recycleBin').doc(binId).set({
+      'id': binId,
+      'kind': 'submission',
+      'label': label,
+      'deletedAt': nowFormatted(),
+      'payload': s,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    await FirebaseFirestore.instance.collection('submissions').doc(id).delete().catchError((_) {});
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      await http.patch(
+        Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions/$id.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+        body: jsonEncode({'deletedInRecycleBin': true}),
+      );
+    } catch (_) {}
+    widget.onRtdbDeleted?.call(id);
   }
 
   Widget _stChip(String label, int count, Color color) => ChoiceChip(
@@ -1430,6 +1576,10 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Submitted: ${s['submittedAt'] ?? '—'}', style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                if ((s['submittedIp'] ?? s['ip'] ?? '').toString().isNotEmpty)
+                  Text('Live IP at Submit: ${s['submittedIp'] ?? s['ip']}', style: const TextStyle(fontSize: 11.5, color: kAmber, fontFamily: 'monospace')),
+                if ((s['submittedDeviceId'] ?? s['deviceId'] ?? '').toString().isNotEmpty)
+                  Text('Device / MAC ID: ${s['submittedDeviceId'] ?? s['deviceId']}', style: const TextStyle(fontSize: 11.5, color: kSky, fontFamily: 'monospace')),
                 if (reviewedAt.isNotEmpty) Text('Reviewed: $reviewedAt (${s['reviewedBy'] ?? 'Admin'})', style: const TextStyle(fontSize: 11.5, color: kSky)),
                 if (phoneTag.isNotEmpty)
                   Text('${phoneFail ? "❌ Phone Failed" : "✅ Phone Verified"}: $phoneTag${phoneAt.isNotEmpty ? " @ $phoneAt" : ""}',
@@ -1594,13 +1744,23 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
     setState(() => _busy = true);
     try {
       final credit = num.tryParse(_amtCtrl.text.trim()) ?? 14;
-      final sRef = FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString());
+      final idStr = widget.s['id'].toString();
+      final sRef = FirebaseFirestore.instance.collection('submissions').doc(idStr);
       final uRef = FirebaseFirestore.instance.collection('users').doc(widget.s['userId'].toString());
       final code = inferTaskCode(widget.s);
       await FirebaseFirestore.instance.runTransaction((tx) async {
         final cur = await tx.get(sRef);
-        if (normSubStatus(cur.data()?['status']) == 'Approved') return;
+        if (cur.exists && normSubStatus(cur.data()?['status']) == 'Approved') return;
         final patch = <String, dynamic>{
+          'id': idStr,
+          'userId': widget.s['userId'] ?? '',
+          'userName': widget.s['userName'] ?? '',
+          'taskCode': code,
+          'taskTitle': widget.s['taskTitle'] ?? '',
+          'proofSummary': subProof(widget.s),
+          if (widget.s['submittedEmail'] != null) 'submittedEmail': widget.s['submittedEmail'],
+          if (widget.s['submittedPassword'] != null) 'submittedPassword': widget.s['submittedPassword'],
+          'amount': subAmount(widget.s),
           'status': 'Approved',
           'creditedAmount': credit,
           'adminRemark': _remarkCtrl.text.trim().isEmpty ? 'Verified & credited' : _remarkCtrl.text.trim(),
@@ -1614,14 +1774,27 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
           patch['reviewPhoneStatus'] = 'success';
           patch['reviewPhoneAt'] = nowFormatted();
         }
-        tx.update(sRef, patch);
-        tx.update(uRef, {
+        tx.set(sRef, patch, SetOptions(merge: true));
+        tx.set(uRef, {
           'balance': FieldValue.increment(credit),
           'totalEarned': FieldValue.increment(credit),
           if (code == 'smart_gmail') 'verifiedGmails': FieldValue.increment(1),
           'updatedAt': FieldValue.serverTimestamp(),
-        });
+        }, SetOptions(merge: true));
       });
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        await http.patch(
+          Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions/$idStr.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+          body: jsonEncode({
+            'status': 'approved',
+            'creditedAmount': credit,
+            'adminRemark': _remarkCtrl.text.trim().isEmpty ? 'Verified & credited' : _remarkCtrl.text.trim(),
+            'reviewedAt': DateTime.now().millisecondsSinceEpoch,
+            'verifiedBy': AdminFirebaseOptions.adminEmail,
+          }),
+        );
+      } catch (_) {}
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1631,14 +1804,35 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
   Future<void> _rejectPending() async {
     setState(() => _busy = true);
     try {
+      final idStr = widget.s['id'].toString();
       final reason = _remarkCtrl.text.trim().isNotEmpty ? _remarkCtrl.text.trim() : _rejectReason;
-      await FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString()).update({
+      await FirebaseFirestore.instance.collection('submissions').doc(idStr).set({
+        'id': idStr,
+        'userId': widget.s['userId'] ?? '',
+        'userName': widget.s['userName'] ?? '',
+        'taskCode': inferTaskCode(widget.s),
+        'taskTitle': widget.s['taskTitle'] ?? '',
+        'proofSummary': subProof(widget.s),
+        if (widget.s['submittedEmail'] != null) 'submittedEmail': widget.s['submittedEmail'],
+        if (widget.s['submittedPassword'] != null) 'submittedPassword': widget.s['submittedPassword'],
+        'amount': subAmount(widget.s),
         'status': 'Rejected',
         'adminRemark': reason,
         'reviewedAt': nowFormatted(),
         'reviewedBy': AdminFirebaseOptions.adminEmail,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        await http.patch(
+          Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions/$idStr.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+          body: jsonEncode({
+            'status': 'rejected',
+            'adminRemark': reason,
+            'reviewedAt': DateTime.now().millisecondsSinceEpoch,
+          }),
+        );
+      } catch (_) {}
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1648,12 +1842,13 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
   Future<void> _savePhoneOutcome(String outcome) async {
     setState(() => _busy = true);
     try {
-      await FirebaseFirestore.instance.collection('submissions').doc(widget.s['id'].toString()).update({
+      final idStr = widget.s['id'].toString();
+      await FirebaseFirestore.instance.collection('submissions').doc(idStr).set({
         'reviewPhone': _finalPhone.isEmpty ? 'Redmi Note 7' : _finalPhone,
         'reviewPhoneStatus': outcome,
         'reviewPhoneAt': nowFormatted(),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1696,7 +1891,8 @@ class _WithdrawalsAdminTab extends StatefulWidget {
   final List<Map<String, dynamic>> withdrawals;
   final List<Map<String, dynamic>> users;
   final List<Map<String, dynamic>> allSubmissions;
-  const _WithdrawalsAdminTab({required this.withdrawals, required this.users, required this.allSubmissions});
+  final void Function(String id)? onRtdbDeleted;
+  const _WithdrawalsAdminTab({required this.withdrawals, required this.users, required this.allSubmissions, this.onRtdbDeleted});
 
   @override
   State<_WithdrawalsAdminTab> createState() => _WithdrawalsAdminTabState();
@@ -1733,6 +1929,27 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
             ],
           ),
         ),
+        if (_filter == 'Rejected' && rejCount > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+                onPressed: () async {
+                  final rejected = widget.withdrawals.where((w) => normWdStatus(w['status']) == 'Rejected').toList();
+                  for (final w in rejected) {
+                    await _moveWdToBin(w);
+                  }
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected withdrawals to Recycle Bin!')));
+                  }
+                },
+                icon: const Icon(Icons.delete_sweep, size: 17),
+                label: Text('Move All Rejected ($rejCount) to Recycle Bin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+              ),
+            ),
+          ),
         Expanded(
           child: filtered.isEmpty
               ? Center(child: Text('No $_filter payout requests.', style: const TextStyle(color: Colors.white54)))
@@ -1804,6 +2021,13 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                                     icon: const Icon(Icons.undo, size: 15),
                                     label: const Text('Reject & Refund', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                                   ),
+                                ] else if (st == 'Rejected') ...[
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(backgroundColor: kRose.withValues(alpha: 0.2), foregroundColor: kRose),
+                                    onPressed: () => _moveWdToBin(w),
+                                    icon: const Icon(Icons.delete_outline, size: 15),
+                                    label: const Text('Delete -> Bin', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                  ),
                                 ],
                               ],
                             ),
@@ -1848,23 +2072,64 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
     );
   }
 
+  Future<void> _moveWdToBin(Map<String, dynamic> w) async {
+    final id = (w['id'] ?? '').toString();
+    final binId = 'BIN-WD-${id.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "")}';
+    final label = '${w['userName'] ?? 'Member'} • ${fmtINR((w['amount'] ?? 0) as num)} (${wdMethod(w)})';
+    await FirebaseFirestore.instance.collection('recycleBin').doc(binId).set({
+      'id': binId,
+      'kind': 'withdrawal',
+      'label': label,
+      'deletedAt': nowFormatted(),
+      'payload': w,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    await FirebaseFirestore.instance.collection('withdrawals').doc(id).delete().catchError((_) {});
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      await http.patch(
+        Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals/$id.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+        body: jsonEncode({'deletedInRecycleBin': true}),
+      );
+    } catch (_) {}
+    widget.onRtdbDeleted?.call(id);
+  }
+
   Future<void> _handlePayout(Map<String, dynamic> w, String target, String note) async {
-    final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(w['id'].toString());
+    final idStr = w['id'].toString();
+    final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(idStr);
     final uRef = FirebaseFirestore.instance.collection('users').doc(w['userId'].toString());
     final amt = (w['amount'] ?? 0) as num;
     await FirebaseFirestore.instance.runTransaction((tx) async {
       final cur = await tx.get(wRef);
-      if (normWdStatus(cur.data()?['status']) != 'Pending') return;
-      tx.update(wRef, {
+      if (cur.exists && normWdStatus(cur.data()?['status']) != 'Pending') return;
+      tx.set(wRef, {
+        'id': idStr,
+        'userId': w['userId'] ?? '',
+        'userName': w['userName'] ?? '',
+        'method': wdMethod(w),
+        'destination': wdDest(w),
+        'amount': amt,
         'status': target,
         if (target == 'Paid') 'paidAt': nowFormatted(),
         if (note.isNotEmpty) 'note': note,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
       if (target == 'Rejected') {
-        tx.update(uRef, {'balance': FieldValue.increment(amt), 'updatedAt': FieldValue.serverTimestamp()});
+        tx.set(uRef, {'balance': FieldValue.increment(amt), 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
       }
     });
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      await http.patch(
+        Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals/$idStr.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+        body: jsonEncode({
+          'status': target == 'Paid' ? 'approved' : 'rejected',
+          if (note.isNotEmpty) 'remark': note,
+          'reviewedAt': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Marked $target')));
   }
 }
@@ -2727,27 +2992,103 @@ class _RecycleBinTab extends StatelessWidget {
   final List<Map<String, dynamic>> items;
   const _RecycleBinTab({required this.items});
 
+  Future<void> _restoreItem(BuildContext context, Map<String, dynamic> r) async {
+    final kind = (r['kind'] ?? '').toString().toLowerCase();
+    final rawPayload = r['payload'];
+    final payload = rawPayload is Map ? Map<String, dynamic>.from(rawPayload) : <String, dynamic>{};
+    final db = FirebaseFirestore.instance;
+    if (kind == 'submission') {
+      final sid = (payload['id'] ?? r['id'].toString().replaceFirst('BIN-SUB-', '')).toString();
+      await db.collection('submissions').doc(sid).set({...payload, 'id': sid, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        await http.patch(
+          Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions/$sid.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+          body: jsonEncode({'deletedInRecycleBin': null}),
+        );
+      } catch (_) {}
+    } else if (kind == 'withdrawal') {
+      final wid = (payload['id'] ?? r['id'].toString().replaceFirst('BIN-WD-', '')).toString();
+      await db.collection('withdrawals').doc(wid).set({...payload, 'id': wid, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        await http.patch(
+          Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals/$wid.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+          body: jsonEncode({'deletedInRecycleBin': null}),
+        );
+      } catch (_) {}
+    } else if (kind == 'task') {
+      final tid = (payload['id'] ?? r['id'].toString()).toString();
+      await db.collection('tasks').doc(tid).set({...payload, 'id': tid, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+    } else if (kind == 'notice') {
+      final nid = (payload['id'] ?? 'nt_${DateTime.now().millisecondsSinceEpoch}').toString();
+      await db.collection('notices').doc(nid).set({...payload, 'id': nid, 'createdAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+    } else if (kind == 'worker') {
+      final wid = (payload['uid'] ?? r['id'].toString()).toString();
+      await db.collection('workers').doc(wid).set({...payload, 'uid': wid, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+    }
+    await db.collection('recycleBin').doc(r['id'].toString()).delete();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restored ${r['label'] ?? r['id']}!')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const Center(child: Text('Recycle bin is empty.', style: TextStyle(color: Colors.white54)));
-    return ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: items.length,
-      itemBuilder: (ctx, i) {
-        final r = items[i];
-        return Card(
-          color: kCardDark,
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            title: Text('${r['kind'] ?? 'item'}: ${r['title'] ?? r['id']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-            subtitle: Text('Deleted: ${r['deletedAt'] ?? ''}'),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_forever, color: kRose),
-              onPressed: () => FirebaseFirestore.instance.collection('recycleBin').doc(r['id'].toString()).delete(),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
+              onPressed: () async {
+                final batch = FirebaseFirestore.instance.batch();
+                for (final r in items) {
+                  batch.delete(FirebaseFirestore.instance.collection('recycleBin').doc(r['id'].toString()));
+                }
+                await batch.commit();
+              },
+              icon: const Icon(Icons.delete_forever, size: 17),
+              label: Text('Empty Recycle Bin (${items.length})', style: const TextStyle(fontWeight: FontWeight.w800)),
             ),
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: items.length,
+            itemBuilder: (ctx, i) {
+              final r = items[i];
+              return Card(
+                color: kCardDark,
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text('${r['kind'] ?? 'item'}: ${r['label'] ?? r['title'] ?? r['id']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                  subtitle: Text('Deleted: ${r['deletedAt'] ?? ''}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Restore',
+                        icon: const Icon(Icons.restore, color: kEmerald),
+                        onPressed: () => _restoreItem(context, r),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete Forever',
+                        icon: const Icon(Icons.delete_forever, color: kRose),
+                        onPressed: () => FirebaseFirestore.instance.collection('recycleBin').doc(r['id'].toString()).delete(),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2767,7 +3108,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.4');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.5');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 

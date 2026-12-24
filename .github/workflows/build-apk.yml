@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: Online Earning User APK v1.5.4 — New Round-Cropped Logo & Adaptive Launcher Icon, 60s Anti-Spam Cooldown + Auto-Block Suspicious Bursts, Mandatory Full Details After 2 Tasks, 6-Digit Unique Indian Gmail Generator, Updated Telegram Links, Wallet Tab + Legacy Withdrawal History.
+          body: Online Earning User APK v1.5.5 — First-Copy 60s Gmail Creation Timer + Secure Submitting Verification Overlay + Live IP & Device ID Audit on Submissions + New Round-Cropped Logo + Anti-Spam & Full Details Gate.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

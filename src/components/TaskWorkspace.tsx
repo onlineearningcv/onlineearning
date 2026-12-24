@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   RefreshCw,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Upload,
 } from 'lucide-react';
 import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
@@ -14,6 +16,7 @@ import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } f
 
 const SMART_GMAIL_STORAGE_KEY = 'oe_active_smart_gmail_v1';
 const USED_GMAILS_STORAGE_KEY = 'oe_used_gmails_v1';
+const FIRST_COPY_TS_PREFIX = 'oe_first_copy_ts_v1_';
 
 interface TaskWorkspaceProps {
   user: UserAccount;
@@ -28,7 +31,7 @@ interface TaskWorkspaceProps {
     amount: number;
     submittedEmail?: string;
     submittedPassword?: string;
-  }) => void;
+  }) => Promise<void> | void;
   onToggleSpecialBox: (boxNum: number) => void;
   onIncrementShare: (step?: number) => void;
   onResetShares: () => void;
@@ -70,10 +73,20 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   const [activeTask, setActiveTask] = useState<TaskDefinition['code']>(initialSelectedTask);
   const [lang, setLang] = useState<'hi' | 'en'>('hi');
 
-  // Smart Gmail state with strict copy-gate
+  // Smart Gmail state with strict copy-gate & 60s first-copy creation timer
   const [identity, setIdentity] = useState<GeneratedIdentity>(loadSavedIdentity);
   const [copiedSteps, setCopiedSteps] = useState<Record<string, boolean>>({});
   const [gmailProof, setGmailProof] = useState('');
+  const [firstCopyAtMs, setFirstCopyAtMs] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`);
+      return saved ? Number(saved) || null : null;
+    } catch {
+      return null;
+    }
+  });
+  const [firstCopyWaitSec, setFirstCopyWaitSec] = useState<number>(0);
+  const [isSecureSubmitting, setIsSecureSubmitting] = useState<boolean>(false);
 
   // WhatsApp Share state + 6-second cooldown for +5 batch
   const [waScreenshotName, setWaScreenshotName] = useState('');
@@ -83,6 +96,21 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   // Extra task proof state
   const [genericProof, setGenericProof] = useState('');
   const [genericScreenshot, setGenericScreenshot] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!firstCopyAtMs) {
+      setFirstCopyWaitSec(0);
+      return;
+    }
+    const calcRem = () => Math.max(0, 60 - Math.floor((Date.now() - firstCopyAtMs) / 1000));
+    setFirstCopyWaitSec(calcRem());
+    const id = window.setInterval(() => {
+      const rem = calcRem();
+      setFirstCopyWaitSec(rem);
+      if (rem <= 0) window.clearInterval(id);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [firstCopyAtMs]);
 
   useEffect(() => {
     if (waCooldown <= 0) return;
@@ -104,12 +132,25 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   const allCopied = requiredKeys.every((k) => copiedSteps[k]);
   const copiedCount = requiredKeys.filter((k) => copiedSteps[k]).length;
 
+  const markFirstCopyStarted = () => {
+    if (firstCopyAtMs) return;
+    const now = Date.now();
+    setFirstCopyAtMs(now);
+    setFirstCopyWaitSec(60);
+    try {
+      localStorage.setItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`, String(now));
+    } catch {
+      // ignore
+    }
+  };
+
   const handleCopy = async (key: string, value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
     } catch {
       // Fallback ignored if clipboard blocked
     }
+    markFirstCopyStarted();
     setCopiedSteps((prev) => ({ ...prev, [key]: true }));
     onToast(`${label} copied`);
   };
@@ -126,6 +167,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
         USED_GMAILS_STORAGE_KEY,
         JSON.stringify(Array.from(exclude).slice(-120))
       );
+      localStorage.removeItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`);
     } catch {
       // ignore
     }
@@ -136,6 +178,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     } catch {
       // ignore
     }
+    setFirstCopyAtMs(null);
+    setFirstCopyWaitSec(0);
     setCopiedSteps({});
     setGmailProof('');
     onToast(markCurrentUsed ? 'Replaced taken Gmail with a fresh 6-digit Indian identity' : 'Fresh 6-digit Indian Gmail details generated');
@@ -148,18 +192,24 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     } catch {
       // ignore
     }
+    markFirstCopyStarted();
     setCopiedSteps({ name: true, dob: true, email: true, password: true });
-    onToast('All 4 Gmail credentials copied & unlocked!');
+    onToast('All 4 Gmail credentials copied! 60s creation timer running.');
   };
 
-  const handleSubmitGmail = (e: React.FormEvent) => {
+  const handleSubmitGmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecureSubmitting) return;
     if (submitCooldownSec > 0) {
       onToast(`Security cooldown: please wait ${submitCooldownSec}s before submitting next task.`);
       return;
     }
     if (!allCopied) {
       onToast(`Copy all 4 fields first (${copiedCount}/4 copied).`);
+      return;
+    }
+    if (firstCopyWaitSec > 0) {
+      onToast(`Please finish creating the Gmail account first (${firstCopyWaitSec}s remaining from first copy).`);
       return;
     }
     const proof = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
@@ -172,25 +222,42 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       onToast('Duplicate Gmail detected: this address is already submitted.');
       return;
     }
-    onSubmitTask({
-      taskCode: 'smart_gmail',
-      taskTitle: 'Fresh Gmail Account Creation',
-      proofSummary: proof,
-      submittedEmail: proof,
-      submittedPassword: identity.password,
-      amount: PORTAL_CONFIG.smartTaskMinReward,
-    });
-    const nextExclude = new Set<string>(existingEmails);
-    nextExclude.add(proof);
-    const fresh = generateIndianIdentity(nextExclude);
-    setIdentity(fresh);
+    setIsSecureSubmitting(true);
     try {
-      localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
-    } catch {
-      // ignore
+      await Promise.all([
+        Promise.resolve(
+          onSubmitTask({
+            taskCode: 'smart_gmail',
+            taskTitle: 'Fresh Gmail Account Creation',
+            proofSummary: proof,
+            submittedEmail: proof,
+            submittedPassword: identity.password,
+            amount: PORTAL_CONFIG.smartTaskMinReward,
+          })
+        ),
+        new Promise((resolve) => window.setTimeout(resolve, 1100)),
+      ]);
+      try {
+        localStorage.removeItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`);
+      } catch {
+        // ignore
+      }
+      const nextExclude = new Set<string>(existingEmails);
+      nextExclude.add(proof);
+      const fresh = generateIndianIdentity(nextExclude);
+      setIdentity(fresh);
+      try {
+        localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
+      } catch {
+        // ignore
+      }
+      setFirstCopyAtMs(null);
+      setFirstCopyWaitSec(0);
+      setGmailProof('');
+      setCopiedSteps({});
+    } finally {
+      setIsSecureSubmitting(false);
     }
-    setGmailProof('');
-    setCopiedSteps({});
   };
 
   const handleWhatsAppShareClick = (step = 1) => {
@@ -224,8 +291,9 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleWhatsAppClaim = (e: React.FormEvent) => {
+  const handleWhatsAppClaim = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecureSubmitting) return;
     const reward =
       user.whatsappShares >= 100
         ? 100
@@ -238,30 +306,51 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       onToast('Complete at least 25 shares to claim your milestone reward.');
       return;
     }
-    onSubmitTask({
-      taskCode: 'whatsapp_share',
-      taskTitle: 'WhatsApp & Social Share',
-      proofSummary: `${user.whatsappShares} Shares Milestone${waScreenshotName ? ` · ${waScreenshotName}` : ''}`,
-      amount: reward,
-    });
-    setWaScreenshotName('');
-    setWaScreenshotPreview(null);
+    setIsSecureSubmitting(true);
+    try {
+      await Promise.all([
+        Promise.resolve(
+          onSubmitTask({
+            taskCode: 'whatsapp_share',
+            taskTitle: 'WhatsApp & Social Share',
+            proofSummary: `${user.whatsappShares} Shares Milestone${waScreenshotName ? ` · ${waScreenshotName}` : ''}`,
+            amount: reward,
+          })
+        ),
+        new Promise((resolve) => window.setTimeout(resolve, 1100)),
+      ]);
+      setWaScreenshotName('');
+      setWaScreenshotPreview(null);
+    } finally {
+      setIsSecureSubmitting(false);
+    }
   };
 
-  const handleGenericSubmit = (task: TaskDefinition) => (e: React.FormEvent) => {
+  const handleGenericSubmit = (task: TaskDefinition) => async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecureSubmitting) return;
     if (!genericProof.trim()) {
       onToast('Please enter your proof handle or confirmation code.');
       return;
     }
-    onSubmitTask({
-      taskCode: task.code,
-      taskTitle: task.title,
-      proofSummary: genericProof.trim(),
-      amount: task.minReward,
-    });
-    setGenericProof('');
-    setGenericScreenshot(null);
+    setIsSecureSubmitting(true);
+    try {
+      await Promise.all([
+        Promise.resolve(
+          onSubmitTask({
+            taskCode: task.code,
+            taskTitle: task.title,
+            proofSummary: genericProof.trim(),
+            amount: task.minReward,
+          })
+        ),
+        new Promise((resolve) => window.setTimeout(resolve, 1100)),
+      ]);
+      setGenericProof('');
+      setGenericScreenshot(null);
+    } finally {
+      setIsSecureSubmitting(false);
+    }
   };
 
   const mySubmissions = submissions.filter((s) => s.userId === user.id);
@@ -274,6 +363,24 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
+      {isSecureSubmitting && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-xl border border-emerald-400/35 bg-[#060d1b] p-6 text-center shadow-2xl space-y-4">
+            <div className="relative mx-auto w-14 h-14 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-4 border-emerald-500/20 border-t-emerald-400 animate-spin" />
+              <ShieldCheck className="w-6 h-6 text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-bold text-white">
+                Secure Submitting...
+              </h3>
+              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                Verifying anti-spam check, capturing IP &amp; device security signature, and saving submission safely...
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="inline-flex p-1 rounded-md bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/20">
@@ -445,6 +552,22 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 )}
 
                 <form onSubmit={handleSubmitGmail} className="pt-4 border-t border-sky-400/20 dark:border-sky-400/20 space-y-3">
+                  {firstCopyAtMs !== null && (
+                    <div
+                      className={`flex items-center gap-2 p-2.5 rounded-md border text-xs font-semibold ${
+                        firstCopyWaitSec > 0
+                          ? 'bg-amber-950/40 border-amber-400/35 text-amber-300'
+                          : 'bg-emerald-950/40 border-emerald-400/35 text-emerald-300'
+                      }`}
+                    >
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <span>
+                        {firstCopyWaitSec > 0
+                          ? `60s First-Copy Account Creation Timer: ${firstCopyWaitSec}s remaining before submit unlocks`
+                          : '60s Creation Verification Timer Passed — Ready to Secure Submit'}
+                      </span>
+                    </div>
+                  )}
                   <label className="block space-y-1.5">
                     <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
                       Step 2: Confirm Created Gmail Address
@@ -459,14 +582,18 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </label>
                   <button
                     type="submit"
-                    disabled={!allCopied || isCandidateDuplicate || submitCooldownSec > 0}
+                    disabled={!allCopied || firstCopyWaitSec > 0 || isCandidateDuplicate || submitCooldownSec > 0 || isSecureSubmitting}
                     className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    {submitCooldownSec > 0
+                    {isSecureSubmitting
+                      ? 'Secure Submitting...'
+                      : submitCooldownSec > 0
                       ? `Security Cooldown: Wait ${submitCooldownSec}s`
-                      : allCopied
-                      ? 'Submit Gmail for Verification'
-                      : `Copy All 4 Fields to Unlock (${copiedCount}/4)`}
+                      : !allCopied
+                      ? `Copy All 4 Fields to Unlock (${copiedCount}/4)`
+                      : firstCopyWaitSec > 0
+                      ? `Wait ${firstCopyWaitSec}s Creation Timer...`
+                      : 'Secure Submit Gmail for Verification'}
                   </button>
                 </form>
               </div>

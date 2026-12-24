@@ -94,6 +94,9 @@ export interface TaskSubmission {
   reviewPhone?: string;
   reviewPhoneAt?: string;
   reviewPhoneStatus?: 'success' | 'fail';
+  submittedIp?: string;
+  submittedDeviceId?: string;
+  submittedLocation?: string;
 }
 
 export type WithdrawalMethod = 'UPI' | 'Bank' | 'Voucher' | 'Recharge';
@@ -255,7 +258,7 @@ export interface TelegramSettings {
 
 export interface RecycleItem {
   id: string;
-  kind: 'task' | 'notice' | 'submission' | 'worker';
+  kind: 'task' | 'notice' | 'submission' | 'withdrawal' | 'worker';
   label: string;
   deletedAt: string;
   payload: unknown;

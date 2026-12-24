@@ -15,7 +15,7 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.4';
+const String kAppVersion = 'v1.5.5';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -1691,8 +1691,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   int _waCooldown = 0;
   int _submitCooldown = 0;
   int _spamStrikes = 0;
+  DateTime? _firstCopyAt;
+  int _firstCopyWait = 0;
   Timer? _cooldownTimer;
   Timer? _submitTimer;
+  Timer? _firstCopyTimer;
   Set<String> _existingEmails = {};
 
   @override
@@ -1701,6 +1704,106 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     _loadSavedIdentity();
     _loadExistingEmails();
     _syncSubmitCooldown();
+  }
+
+  Future<void> _syncFirstCopyForIdentity(String emailKey) async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedMs = prefs.getInt('oe_first_copy_ts_$emailKey') ?? 0;
+    if (savedMs > 0) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(savedMs);
+      final rem = max(0, 60 - DateTime.now().difference(dt).inSeconds);
+      if (mounted) {
+        setState(() {
+          _firstCopyAt = dt;
+          _firstCopyWait = rem;
+        });
+        if (rem > 0) _startFirstCopyTimer();
+      }
+    } else if (mounted) {
+      _firstCopyTimer?.cancel();
+      setState(() {
+        _firstCopyAt = null;
+        _firstCopyWait = 0;
+      });
+    }
+  }
+
+  void _startFirstCopyTimer() {
+    _firstCopyTimer?.cancel();
+    _firstCopyTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _firstCopyAt == null) {
+        t.cancel();
+        return;
+      }
+      final rem = max(0, 60 - DateTime.now().difference(_firstCopyAt!).inSeconds);
+      setState(() => _firstCopyWait = rem);
+      if (rem == 0) t.cancel();
+    });
+  }
+
+  Future<void> _markFirstCopyStarted() async {
+    if (_firstCopyAt != null) return;
+    final now = DateTime.now();
+    setState(() {
+      _firstCopyAt = now;
+      _firstCopyWait = 60;
+    });
+    _startFirstCopyTimer();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('oe_first_copy_ts_${_gen.email}', now.millisecondsSinceEpoch);
+  }
+
+  Future<Map<String, String>> _captureSubmissionAudit() async {
+    final prefs = await SharedPreferences.getInstance();
+    var devId = prefs.getString('oe_device_fingerprint_v1') ?? '';
+    if (devId.isEmpty) {
+      final rnd = Random();
+      String hex2() => rnd.nextInt(256).toRadixString(16).padLeft(2, '0').toUpperCase();
+      devId = 'DEV-${hex2()}:${hex2()}:${hex2()}:${hex2()}';
+      await prefs.setString('oe_device_fingerprint_v1', devId);
+    }
+    var ip = prefs.getString('oe_public_ip_cache') ?? '';
+    try {
+      final res = await http.get(Uri.parse('https://api.ipify.org?format=json')).timeout(const Duration(seconds: 2));
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        final fetched = (d is Map ? d['ip'] : '').toString().trim();
+        if (fetched.isNotEmpty) {
+          ip = fetched;
+          await prefs.setString('oe_public_ip_cache', ip);
+        }
+      }
+    } catch (_) {}
+    return {'submittedDeviceId': devId, if (ip.isNotEmpty) 'submittedIp': ip};
+  }
+
+  void _openSecureSubmittingDialog() {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: Color(0xFF060D1B),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(height: 8),
+              CircularProgressIndicator(color: kGreenBright),
+              SizedBox(height: 16),
+              Text('Secure Submitting...', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+              SizedBox(height: 6),
+              Text(
+                'Verifying anti-spam check, capturing IP & device security signature, and saving submission...',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              SizedBox(height: 6),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _syncSubmitCooldown() async {
@@ -1882,6 +1985,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         final parsed = GeneratedGmailIdentity.fromJson(jsonDecode(raw) as Map<String, dynamic>);
         if (parsed != null && mounted) {
           setState(() => _gen = parsed);
+          _syncFirstCopyForIdentity(parsed.email);
           return;
         }
       } catch (_) {}
@@ -1889,6 +1993,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final fresh = GeneratedGmailIdentity.generate(exclude: _existingEmails);
     if (mounted) setState(() => _gen = fresh);
     _persistIdentity(fresh);
+    _syncFirstCopyForIdentity(fresh.email);
   }
 
   Future<void> _persistIdentity(GeneratedGmailIdentity id) async {
@@ -1913,6 +2018,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
   void _copyField(String key, String value, String label) {
     Clipboard.setData(ClipboardData(text: value));
+    _markFirstCopyStarted();
     setState(() => _copied.add(key));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label copied (${_copied.length}/4)'), behavior: SnackBarBehavior.floating, duration: const Duration(milliseconds: 1100)));
   }
@@ -1934,6 +2040,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   void dispose() {
     _cooldownTimer?.cancel();
     _submitTimer?.cancel();
+    _firstCopyTimer?.cancel();
     _emailCtrl.dispose();
     _proofCtrl.dispose();
     super.dispose();
@@ -2006,8 +2113,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       TextButton.icon(
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: 'Name: ${_gen.fullName}\nDOB: ${_gen.dob}\nGmail: ${_gen.email}\nPassword: ${_gen.password}'));
+                          _markFirstCopyStarted();
                           setState(() => _copied.addAll(['name', 'dob', 'email', 'password']));
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All 4 fields copied!')));
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All 4 fields copied! 60s creation timer running.')));
                         },
                         icon: const Icon(Icons.copy_all, size: 16),
                         label: const Text('Copy All'),
@@ -2016,10 +2124,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         onPressed: () async {
                           await _recordUsedGmail(_gen.email);
                           final fresh = GeneratedGmailIdentity.generate(exclude: _existingEmails);
+                          _firstCopyTimer?.cancel();
                           setState(() {
                             _gen = fresh;
                             _copied.clear();
                             _emailCtrl.clear();
+                            _firstCopyAt = null;
+                            _firstCopyWait = 0;
                           });
                           await _persistIdentity(fresh);
                         },
@@ -2050,12 +2161,37 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
+                  if (_firstCopyAt != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: _firstCopyWait > 0 ? const Color(0xFFFEF3C7) : const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _firstCopyWait > 0 ? const Color(0xFFF59E0B) : kGreenPrimary),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.timer_outlined, size: 16, color: _firstCopyWait > 0 ? const Color(0xFFB45309) : kGreenDark),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _firstCopyWait > 0
+                                  ? '60s First-Copy Creation Timer: ${_firstCopyWait}s left'
+                                  : '60s Creation Timer Passed — Ready to Secure Submit',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: _firstCopyWait > 0 ? const Color(0xFF92400E) : kGreenDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   SizedBox(
                     height: 50,
                     child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: allCopied && !isDup && _submitCooldown == 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
-                      onPressed: (!allCopied || isDup || _busy)
+                      style: ElevatedButton.styleFrom(backgroundColor: allCopied && _firstCopyWait == 0 && !isDup && _submitCooldown == 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
+                      onPressed: (!allCopied || _firstCopyWait > 0 || isDup || _busy)
                           ? null
                           : () async {
                               final proof = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
@@ -2064,9 +2200,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 return;
                               }
                               setState(() => _busy = true);
+                              _openSecureSubmittingDialog();
+                              var dialogClosed = false;
                               try {
                                 final ok = await _guardSubmissionSecurity();
-                                if (!ok) return;
+                                if (!ok) {
+                                  if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                  return;
+                                }
+                                final audit = await _captureSubmissionAudit();
+                                await Future.delayed(const Duration(milliseconds: 900));
                                 final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                                 await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                   'id': id,
@@ -2078,6 +2221,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   'proofSummary': proof,
                                   'submittedEmail': proof,
                                   'submittedPassword': _gen.password,
+                                  ...audit,
                                   'amount': max(14, minReward).clamp(14, 500),
                                   'status': 'Pending',
                                   'submittedAt': nowFormatted(),
@@ -2089,22 +2233,33 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 await _persistIdentity(nextId);
                                 if (context.mounted) {
                                   Navigator.pop(context);
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gmail submitted for verification!')));
+                                  dialogClosed = true;
+                                  Navigator.pop(context);
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gmail submitted securely for verification!')));
                                 }
                               } catch (e) {
-                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+                                if (!dialogClosed && context.mounted) {
+                                  Navigator.pop(context);
+                                  dialogClosed = true;
+                                }
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+                                }
                               } finally {
+                                if (!dialogClosed && context.mounted) Navigator.pop(context);
                                 if (mounted) setState(() => _busy = false);
                               }
                             },
                       child: Text(
                         _busy
-                            ? 'Submitting...'
+                            ? 'Secure Submitting...'
                             : _submitCooldown > 0
                                 ? 'Cooldown: Wait ${_submitCooldown}s'
-                                : allCopied
-                                    ? 'Submit Gmail for Verification'
-                                    : 'Copy All 4 Fields (${_copied.length}/4)',
+                                : !allCopied
+                                    ? 'Copy All 4 Fields (${_copied.length}/4)'
+                                    : _firstCopyWait > 0
+                                        ? 'Wait ${_firstCopyWait}s Creation Timer...'
+                                        : 'Secure Submit Gmail',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -2171,9 +2326,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             ? null
                             : () async {
                                 setState(() => _busy = true);
+                                _openSecureSubmittingDialog();
+                                var dialogClosed = false;
                                 try {
                                   final ok = await _guardSubmissionSecurity();
-                                  if (!ok) return;
+                                  if (!ok) {
+                                    if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                    return;
+                                  }
+                                  final audit = await _captureSubmissionAudit();
+                                  await Future.delayed(const Duration(milliseconds: 900));
                                   final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                                   await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                     'id': id,
@@ -2183,6 +2345,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     'taskCode': 'whatsapp_share',
                                     'taskTitle': title,
                                     'proofSummary': '$shares Shares Milestone',
+                                    ...audit,
                                     'amount': claimAmt,
                                     'status': 'Pending',
                                     'submittedAt': nowFormatted(),
@@ -2191,9 +2354,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   });
                                   if (context.mounted) {
                                     Navigator.pop(context);
-                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claimed ₹$claimAmt milestone for review!')));
+                                    dialogClosed = true;
+                                    Navigator.pop(context);
+                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claimed ₹$claimAmt milestone securely!')));
                                   }
                                 } finally {
+                                  if (!dialogClosed && context.mounted) Navigator.pop(context);
                                   if (mounted) setState(() => _busy = false);
                                 }
                               },
@@ -2305,9 +2471,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         : () async {
                             if (_proofCtrl.text.trim().isEmpty) return;
                             setState(() => _busy = true);
+                            _openSecureSubmittingDialog();
+                            var dialogClosed = false;
                             try {
                               final ok = await _guardSubmissionSecurity();
-                              if (!ok) return;
+                              if (!ok) {
+                                if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                return;
+                              }
+                              final audit = await _captureSubmissionAudit();
+                              await Future.delayed(const Duration(milliseconds: 900));
                               final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                               await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                 'id': id,
@@ -2317,6 +2490,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 'taskCode': code,
                                 'taskTitle': title,
                                 'proofSummary': _proofCtrl.text.trim(),
+                                ...audit,
                                 'amount': minReward.clamp(1, 500),
                                 'status': 'Pending',
                                 'submittedAt': nowFormatted(),
@@ -2325,9 +2499,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               });
                               if (context.mounted) {
                                 Navigator.pop(context);
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted!')));
+                                dialogClosed = true;
+                                Navigator.pop(context);
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted securely!')));
                               }
                             } finally {
+                              if (!dialogClosed && context.mounted) Navigator.pop(context);
                               if (mounted) setState(() => _busy = false);
                             }
                           },

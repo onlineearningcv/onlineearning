@@ -24,6 +24,7 @@ import {
   Moon,
   Palette,
   Printer,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldAlert,
@@ -53,6 +54,7 @@ import type {
   TelegramSettings,
   UserAccount,
   UserAccountStatus,
+  WithdrawalRecord,
   WithdrawalStatus,
   WorkerRecord,
 } from '../types';
@@ -101,6 +103,12 @@ interface AdminDeskProps {
   onUpdateUserStatus: (uid: string, status: UserAccountStatus) => void;
   onRestoreRecycleItem: (item: RecycleItem) => void;
   onDeleteRecycleItem: (id: string) => void;
+  onEmptyRecycleBin?: () => void;
+  onDeleteSubmission?: (sub: TaskSubmission) => void;
+  onBulkDeleteRejectedSubs?: () => void;
+  onDeleteWithdrawal?: (wd: WithdrawalRecord) => void;
+  onBulkDeleteRejectedWds?: () => void;
+  onSyncOldPortalData?: () => Promise<void> | void;
   onSeedDefaults: () => void;
   onToast: (msg: string) => void;
 }
@@ -167,6 +175,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onUpdateUserStatus,
     onRestoreRecycleItem,
     onDeleteRecycleItem,
+    onEmptyRecycleBin,
+    onDeleteSubmission,
+    onBulkDeleteRejectedSubs,
+    onDeleteWithdrawal,
+    onBulkDeleteRejectedWds,
+    onSyncOldPortalData,
     onSeedDefaults,
     onToast,
   } = props;
@@ -1641,44 +1655,72 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     Filter: {subStatusFilter} • Category: {subCatFilter} — Click any mini-box to open the Review Drawer.
                   </p>
                 </div>
-                <input
-                  value={subSearch}
-                  onChange={(e) => setSubSearch(e.target.value)}
-                  placeholder="Search email, user, ID..."
-                  className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 text-xs w-60"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {onSyncOldPortalData && (
+                    <button
+                      type="button"
+                      onClick={() => onSyncOldPortalData()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-sky-400/35 bg-[#0284C7]/20 hover:bg-[#0284C7]/35 text-xs font-semibold text-sky-200 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Sync Old Pending (RTDB)
+                    </button>
+                  )}
+                  <input
+                    value={subSearch}
+                    onChange={(e) => setSubSearch(e.target.value)}
+                    placeholder="Search email, user, ID..."
+                    className="px-3 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 bg-[#060d1b] dark:bg-slate-900 text-xs w-60"
+                  />
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 text-xs">
-                {(
-                  [
-                    { key: 'all', label: 'All', count: state.submissions.length },
-                    { key: 'Pending', label: 'Pending', count: state.submissions.filter((s) => s.status === 'Pending').length },
-                    { key: 'Approved', label: 'Approved', count: state.submissions.filter((s) => s.status === 'Approved').length },
-                    { key: 'Rejected', label: 'Rejected', count: state.submissions.filter((s) => s.status === 'Rejected').length },
-                  ] as const
-                ).map((item) => (
-                  <label
-                    key={item.key}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
-                      subStatusFilter === item.key
-                        ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
-                        : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={subStatusFilter === item.key}
-                      onChange={() => {
-                        setSubStatusFilter(item.key);
-                        if (item.key !== 'Approved') setApprovedVerifyFilter('all');
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { key: 'all', label: 'All', count: state.submissions.length },
+                      { key: 'Pending', label: 'Pending', count: state.submissions.filter((s) => s.status === 'Pending').length },
+                      { key: 'Approved', label: 'Approved', count: state.submissions.filter((s) => s.status === 'Approved').length },
+                      { key: 'Rejected', label: 'Rejected', count: state.submissions.filter((s) => s.status === 'Rejected').length },
+                    ] as const
+                  ).map((item) => (
+                    <label
+                      key={item.key}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                        subStatusFilter === item.key
+                          ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
+                          : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={subStatusFilter === item.key}
+                        onChange={() => {
+                          setSubStatusFilter(item.key);
+                          if (item.key !== 'Approved') setApprovedVerifyFilter('all');
+                        }}
+                        className="accent-[#0284C7] cursor-pointer"
+                      />
+                      <span>{item.label}</span>
+                      <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
+                    </label>
+                  ))}
+                </div>
+                {subStatusFilter === 'Rejected' &&
+                  onBulkDeleteRejectedSubs &&
+                  state.submissions.some((s) => s.status === 'Rejected') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Move ALL rejected submissions to Recycle Bin?')) {
+                          onBulkDeleteRejectedSubs();
+                        }
                       }}
-                      className="accent-[#0284C7] cursor-pointer"
-                    />
-                    <span>{item.label}</span>
-                    <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
-                  </label>
-                ))}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Move All Rejected to Recycle Bin
+                    </button>
+                  )}
               </div>
 
               {subStatusFilter === 'Approved' && (() => {
@@ -1775,10 +1817,17 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
                           : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300';
                     return (
-                      <button
+                      <div
                         key={sub.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => openSubDrawer(sub)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openSubDrawer(sub);
+                          }
+                        }}
                         className={`text-left oe-theme-card rounded border p-3 transition cursor-pointer hover:border-[#2563EB] dark:hover:border-cyan-400 ${
                           isDup
                             ? 'border-rose-400 bg-rose-50/40 dark:bg-rose-950/20'
@@ -1796,6 +1845,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             <span className={`px-1.5 py-0.5 rounded uppercase ${statusBadge}`}>
                               {sub.status}
                             </span>
+                            {sub.status === 'Rejected' && onDeleteSubmission && (
+                              <button
+                                type="button"
+                                title="Move Rejected to Recycle Bin"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteSubmission(sub);
+                                }}
+                                className="p-1 rounded bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
                         </div>
                         <div className="mt-2 font-bold text-xs truncate">{sub.userName}</div>
@@ -1805,6 +1867,13 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         {sub.submittedPassword && (
                           <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
                             Pass: ••••••••
+                          </div>
+                        )}
+                        {(sub.submittedIp || sub.submittedDeviceId) && (
+                          <div className="text-[10px] text-amber-300/90 font-mono truncate mt-0.5">
+                            {sub.submittedIp ? `IP: ${sub.submittedIp}` : ''}
+                            {sub.submittedIp && sub.submittedDeviceId ? ' • ' : ''}
+                            {sub.submittedDeviceId || ''}
                           </div>
                         )}
                         {sub.reviewPhone && (sub.status === 'Approved' || sub.status === 'Pending') && (
@@ -1831,7 +1900,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           <span className="truncate text-slate-500">{sub.taskCode}</span>
                           <span className="font-bold tabular-nums">{formatINR(sub.creditedAmount ?? sub.amount)}</span>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1861,33 +1930,50 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 text-xs">
-                {(
-                  [
-                    { key: 'all', label: 'All Withdrawals', count: state.withdrawals.length },
-                    { key: 'Pending', label: 'Pending', count: state.withdrawals.filter((w) => w.status === 'Pending').length },
-                    { key: 'Paid', label: 'Successful', count: state.withdrawals.filter((w) => w.status === 'Paid').length },
-                    { key: 'Rejected', label: 'Unsuccessful', count: state.withdrawals.filter((w) => w.status === 'Rejected').length },
-                  ] as const
-                ).map((item) => (
-                  <label
-                    key={item.key}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
-                      wdFilter === item.key
-                        ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
-                        : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={wdFilter === item.key}
-                      onChange={() => setWdFilter(item.key)}
-                      className="accent-[#0284C7] cursor-pointer"
-                    />
-                    <span>{item.label}</span>
-                    <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
-                  </label>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { key: 'all', label: 'All Withdrawals', count: state.withdrawals.length },
+                      { key: 'Pending', label: 'Pending', count: state.withdrawals.filter((w) => w.status === 'Pending').length },
+                      { key: 'Paid', label: 'Successful', count: state.withdrawals.filter((w) => w.status === 'Paid').length },
+                      { key: 'Rejected', label: 'Unsuccessful', count: state.withdrawals.filter((w) => w.status === 'Rejected').length },
+                    ] as const
+                  ).map((item) => (
+                    <label
+                      key={item.key}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                        wdFilter === item.key
+                          ? 'border-[#0284C7] bg-[#0284C7]/20 text-white'
+                          : 'border-sky-400/25 bg-[#060d1b] text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={wdFilter === item.key}
+                        onChange={() => setWdFilter(item.key)}
+                        className="accent-[#0284C7] cursor-pointer"
+                      />
+                      <span>{item.label}</span>
+                      <span className="text-[10px] font-mono text-sky-300">({item.count})</span>
+                    </label>
+                  ))}
+                </div>
+                {wdFilter === 'Rejected' &&
+                  onBulkDeleteRejectedWds &&
+                  state.withdrawals.some((w) => w.status === 'Rejected') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Move ALL rejected withdrawals to Recycle Bin?')) {
+                          onBulkDeleteRejectedWds();
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Move All Rejected to Recycle Bin
+                    </button>
+                  )}
               </div>
 
               <div className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 overflow-x-auto">
@@ -1941,7 +2027,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               </button>
                             </div>
                           ) : (
-                            <span className="text-[11px] text-slate-500">{w.note || '—'}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] text-slate-500">{w.note || '—'}</span>
+                              {w.status === 'Rejected' && onDeleteWithdrawal && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteWithdrawal(w)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete to Bin
+                                </button>
+                              )}
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -2746,7 +2843,22 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {/* 14. RECYCLE BIN */}
           {tab === 'recycle' && (
             <div className="space-y-3 text-xs">
-              <h1 className="text-lg font-bold">Recycle Bin ({recycleItems.length})</h1>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-lg font-bold">Recycle Bin ({recycleItems.length})</h1>
+                {recycleItems.length > 0 && onEmptyRecycleBin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('Permanently delete ALL items in Recycle Bin?')) {
+                        onEmptyRecycleBin();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Empty Recycle Bin
+                  </button>
+                )}
+              </div>
               {recycleItems.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 border border-dashed border-sky-400/25 dark:border-slate-700 rounded">
                   Recycle bin is empty.
@@ -3786,6 +3898,29 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <span className="text-slate-400 block">Proof Summary:</span>
                 <div className="font-mono mt-0.5 break-all">{activeSub.proofSummary}</div>
               </div>
+              {(activeSub.submittedIp || activeSub.submittedDeviceId || activeSub.submittedLocation) && (
+                <div className="rounded bg-[#030a17] border border-amber-400/25 px-2.5 py-2 space-y-1 text-[11px]">
+                  <div className="text-amber-300 font-bold">Submitter Security Audit (At Submission):</div>
+                  {activeSub.submittedIp && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Live IP Address:</span>
+                      <span className="font-mono text-white font-semibold">{activeSub.submittedIp}</span>
+                    </div>
+                  )}
+                  {activeSub.submittedDeviceId && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Device / MAC ID:</span>
+                      <span className="font-mono text-sky-300 font-semibold">{activeSub.submittedDeviceId}</span>
+                    </div>
+                  )}
+                  {activeSub.submittedLocation && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Location:</span>
+                      <span className="font-mono text-slate-200">{activeSub.submittedLocation}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-2 border-t border-slate-800">
                 <div className="min-w-0">
                   Submitted: {activeSub.submittedAt}
@@ -3880,6 +4015,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               >
                 <AlertTriangle className="w-3.5 h-3.5" /> Warn User
               </button>
+              {activeSub.status === 'Rejected' && onDeleteSubmission && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = activeSub;
+                    setActiveSub(null);
+                    onDeleteSubmission(target);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Move to Recycle Bin
+                </button>
+              )}
               {activeSub.reviewPhone && (
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-bold border ${

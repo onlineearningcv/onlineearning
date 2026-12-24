@@ -55,18 +55,23 @@ import {
   adminApproveAffiliateBatch,
   adminApproveSubmissionBatch,
   adminDeleteNoticeDoc,
+  adminDeleteRecycleItemDoc,
   adminDeleteTaskDoc,
   adminDeleteWorkerDoc,
+  adminEmptyRecycleBinDoc,
+  adminMoveItemToRecycleBin,
   adminPayWithdrawal,
   adminRejectSubmission,
   adminRejectWithdrawalBatch,
   adminResolveComplaint,
+  adminRestoreRecycleItemDoc,
   adminSaveSettingsDoc,
   adminSaveSpecialConfig,
   adminSaveTaskDoc,
   adminSaveTelegramSettings,
   adminSaveWorkerDoc,
   adminSeedDefaultsToFirestore,
+  adminSyncOldRtdbPendingToFirestore,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminWarnUserDoc,
@@ -91,6 +96,7 @@ import {
   subscribeCurrentUser,
   subscribeNoticesPublic,
   subscribePrivateInfo,
+  subscribeRecycleBinAdmin,
   subscribeReferrals,
   subscribeSettingsPublic,
   subscribeSpecialConfig,
@@ -447,6 +453,7 @@ export default function App() {
       unsubs.push(subscribeWorkersAdmin(setWorkers));
       unsubs.push(subscribeAllSpecialRequestsAdmin(setAllSpecialRequests));
       unsubs.push(subscribeTelegramSettingsAdmin(setTelegramSettings));
+      unsubs.push(subscribeRecycleBinAdmin(setRecycleItems));
     }
 
     return () => {
@@ -791,12 +798,14 @@ export default function App() {
   };
 
   const handleRejectSubmission = async (id: string, adminRemark?: string) => {
-    await adminRejectSubmission(id, adminRemark);
+    const sub = submissions.find((s) => s.id === id);
+    await adminRejectSubmission(sub || id, adminRemark);
     showToast(`Submission ${id} rejected`);
   };
 
   const handlePayWithdrawal = async (id: string, note?: string) => {
-    await adminPayWithdrawal(id, note);
+    const wd = withdrawals.find((w) => w.id === id);
+    await adminPayWithdrawal(wd || id, note);
     showToast(`Withdrawal ${id} marked Paid`);
   };
 
@@ -820,19 +829,101 @@ export default function App() {
   const handleDeleteNotice = async (id: string) => {
     const existing = notices.find((n) => n.id === id);
     if (existing) {
-      setRecycleItems((prev) => [
-        {
-          id: `RCY-${Date.now()}`,
-          kind: 'notice',
-          label: existing.title || existing.message.slice(0, 60),
-          deletedAt: nowLabel(),
-          payload: existing,
-        },
-        ...prev,
-      ]);
+      const binItem: RecycleItem = {
+        id: `BIN-NOT-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+        kind: 'notice',
+        label: existing.title || existing.message.slice(0, 60),
+        deletedAt: nowLabel(),
+        payload: existing,
+      };
+      await adminMoveItemToRecycleBin(binItem, { col: 'notices', id });
+    } else {
+      await adminDeleteNoticeDoc(id);
     }
-    await adminDeleteNoticeDoc(id);
     showToast('Notice moved to Recycle Bin');
+  };
+
+  const handleDeleteSubmissionToBin = async (sub: TaskSubmission) => {
+    if (sub.status !== 'Rejected') {
+      showToast('Only Rejected submissions can be moved to Recycle Bin');
+      return;
+    }
+    const binItem: RecycleItem = {
+      id: `BIN-SUB-${sub.id}`,
+      kind: 'submission',
+      label: `${sub.userName || 'Member'} • ${sub.submittedEmail || sub.taskTitle} (Rejected)`,
+      deletedAt: nowLabel(),
+      payload: sub,
+    };
+    await adminMoveItemToRecycleBin(binItem, { col: 'submissions', id: sub.id });
+    setSubmissions((prev) => prev.filter((s) => s.id !== sub.id));
+    showToast(`Rejected submission ${sub.id} moved to Recycle Bin`);
+  };
+
+  const handleBulkDeleteRejectedSubs = async () => {
+    const targets = submissions.filter((s) => s.status === 'Rejected');
+    if (targets.length === 0) {
+      showToast('No Rejected submissions to delete');
+      return;
+    }
+    for (const sub of targets) {
+      const binItem: RecycleItem = {
+        id: `BIN-SUB-${sub.id}`,
+        kind: 'submission',
+        label: `${sub.userName || 'Member'} • ${sub.submittedEmail || sub.taskTitle} (Rejected)`,
+        deletedAt: nowLabel(),
+        payload: sub,
+      };
+      await adminMoveItemToRecycleBin(binItem, { col: 'submissions', id: sub.id });
+    }
+    setSubmissions((prev) => prev.filter((s) => s.status !== 'Rejected'));
+    showToast(`${targets.length} rejected submissions moved to Recycle Bin`);
+  };
+
+  const handleDeleteWithdrawalToBin = async (wd: WithdrawalRecord) => {
+    if (wd.status !== 'Rejected') {
+      showToast('Only Rejected withdrawals can be moved to Recycle Bin');
+      return;
+    }
+    const binItem: RecycleItem = {
+      id: `BIN-WD-${wd.id}`,
+      kind: 'withdrawal',
+      label: `${wd.userName || 'Member'} • ₹${wd.amount} (${wd.method})`,
+      deletedAt: nowLabel(),
+      payload: wd,
+    };
+    await adminMoveItemToRecycleBin(binItem, { col: 'withdrawals', id: wd.id });
+    setWithdrawals((prev) => prev.filter((w) => w.id !== wd.id));
+    showToast(`Rejected withdrawal ${wd.id} moved to Recycle Bin`);
+  };
+
+  const handleBulkDeleteRejectedWds = async () => {
+    const targets = withdrawals.filter((w) => w.status === 'Rejected');
+    if (targets.length === 0) {
+      showToast('No Rejected withdrawals to delete');
+      return;
+    }
+    for (const wd of targets) {
+      const binItem: RecycleItem = {
+        id: `BIN-WD-${wd.id}`,
+        kind: 'withdrawal',
+        label: `${wd.userName || 'Member'} • ₹${wd.amount} (${wd.method})`,
+        deletedAt: nowLabel(),
+        payload: wd,
+      };
+      await adminMoveItemToRecycleBin(binItem, { col: 'withdrawals', id: wd.id });
+    }
+    setWithdrawals((prev) => prev.filter((w) => w.status !== 'Rejected'));
+    showToast(`${targets.length} rejected withdrawals moved to Recycle Bin`);
+  };
+
+  const handleSyncOldRtdbPending = async () => {
+    const res = await adminSyncOldRtdbPendingToFirestore();
+    showToast(
+      res.submissions + res.withdrawals > 0
+        ? `Synced ${res.submissions} old submissions & ${res.withdrawals} old withdrawals into Cloud DB`
+        : 'All Old Portal submissions & withdrawals are already synced'
+    );
   };
 
   const handleResolveComplaint = async (id: string, reply: string) => {
@@ -860,17 +951,14 @@ export default function App() {
   };
 
   const handleDeleteTask = async (task: TaskDefinition) => {
-    setRecycleItems((prev) => [
-      {
-        id: `RCY-${Date.now()}`,
-        kind: 'task',
-        label: task.title,
-        deletedAt: nowLabel(),
-        payload: task,
-      },
-      ...prev,
-    ]);
-    await adminDeleteTaskDoc(task.id);
+    const binItem: RecycleItem = {
+      id: `BIN-TSK-${task.id}`,
+      kind: 'task',
+      label: task.title,
+      deletedAt: nowLabel(),
+      payload: task,
+    };
+    await adminMoveItemToRecycleBin(binItem, { col: 'tasks', id: task.id });
     showToast('Task moved to Recycle Bin');
   };
 
@@ -880,17 +968,14 @@ export default function App() {
   };
 
   const handleDeleteWorker = async (worker: WorkerRecord) => {
-    setRecycleItems((prev) => [
-      {
-        id: `RCY-${Date.now()}`,
-        kind: 'worker',
-        label: `${worker.name} (${worker.role})`,
-        deletedAt: nowLabel(),
-        payload: worker,
-      },
-      ...prev,
-    ]);
-    await adminDeleteWorkerDoc(worker.uid);
+    const binItem: RecycleItem = {
+      id: `BIN-WRK-${worker.uid}`,
+      kind: 'worker',
+      label: `${worker.name} (${worker.role})`,
+      deletedAt: nowLabel(),
+      payload: worker,
+    };
+    await adminMoveItemToRecycleBin(binItem, { col: 'workers', id: worker.uid });
     showToast('Staff record moved to Recycle Bin');
   };
 
@@ -925,26 +1010,19 @@ export default function App() {
   };
 
   const handleRestoreRecycleItem = async (item: RecycleItem) => {
-    if (item.kind === 'task') {
-      await adminSaveTaskDoc(item.payload as TaskDefinition);
-    } else if (item.kind === 'worker') {
-      await adminSaveWorkerDoc(item.payload as WorkerRecord);
-    } else if (item.kind === 'notice') {
-      const n = item.payload as NoticeItem;
-      await adminAddNoticeDoc({
-        category: n.category,
-        title: n.title,
-        message: n.message,
-        isNew: Boolean(n.isNew),
-      });
-    }
-    setRecycleItems((prev) => prev.filter((x) => x.id !== item.id));
+    await adminRestoreRecycleItemDoc(item);
     showToast(`Restored "${item.label}"`);
   };
 
-  const handleDeleteRecycleItem = (id: string) => {
-    setRecycleItems((prev) => prev.filter((x) => x.id !== id));
-    showToast('Removed from Recycle Bin');
+  const handleDeleteRecycleItem = async (id: string) => {
+    await adminDeleteRecycleItemDoc(id);
+    showToast('Permanently deleted from Recycle Bin');
+  };
+
+  const handleEmptyRecycleBin = async () => {
+    if (recycleItems.length === 0) return;
+    await adminEmptyRecycleBinDoc(recycleItems.map((r) => r.id));
+    showToast('Recycle Bin emptied permanently');
   };
 
   const handleSeedDefaults = async () => {
@@ -955,9 +1033,9 @@ export default function App() {
   const mySubsCount = hydratedUser
     ? submissions.filter((s) => s.userId === hydratedUser.id).length
     : 0;
-  const needsFullDetailsAfter2Tasks =
+  const needsProfileFields =
     Boolean(hydratedUser) &&
-    mySubsCount >= 2 &&
+    !isAdmin &&
     (!hydratedUser?.name?.trim() ||
       hydratedUser.name.trim().toLowerCase() === 'member' ||
       !hydratedUser?.email?.trim() ||
@@ -966,12 +1044,16 @@ export default function App() {
   const showMandatoryProfileModal =
     Boolean(hydratedUser) &&
     profileChecked &&
-    (forceProfileOpen || !hydratedUser?.phone || needsFullDetailsAfter2Tasks) &&
+    (forceProfileOpen || needsProfileFields) &&
     (view === 'dashboard' || view === 'admin');
 
   const redirectOldAuth = view === 'auth' && settings.loginStyle === 'old';
   const redirectOldDashboard =
-    view === 'dashboard' && Boolean(hydratedUser) && !isAdmin && settings.userPortalMode === 'old';
+    view === 'dashboard' &&
+    Boolean(hydratedUser) &&
+    !isAdmin &&
+    !showMandatoryProfileModal &&
+    settings.userPortalMode === 'old';
 
   useEffect(() => {
     if (redirectOldAuth || redirectOldDashboard) {
@@ -1082,6 +1164,12 @@ export default function App() {
           onUpdateUserStatus={handleUpdateUserStatus}
           onRestoreRecycleItem={handleRestoreRecycleItem}
           onDeleteRecycleItem={handleDeleteRecycleItem}
+          onEmptyRecycleBin={handleEmptyRecycleBin}
+          onDeleteSubmission={handleDeleteSubmissionToBin}
+          onBulkDeleteRejectedSubs={handleBulkDeleteRejectedSubs}
+          onDeleteWithdrawal={handleDeleteWithdrawalToBin}
+          onBulkDeleteRejectedWds={handleBulkDeleteRejectedWds}
+          onSyncOldPortalData={handleSyncOldRtdbPending}
           onSeedDefaults={handleSeedDefaults}
           onToast={showToast}
         />

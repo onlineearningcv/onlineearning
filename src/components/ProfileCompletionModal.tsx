@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 import { stripIndianPrefix } from './AuthPortal';
 
@@ -36,6 +36,15 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName(initialName);
+      setEmail(initialEmail);
+      setPhone(stripIndianPrefix(initialPhone));
+      setError(null);
+    }
+  }, [open, initialName, initialEmail, initialPhone]);
 
   if (!open) return null;
 
@@ -129,7 +138,7 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
 
           <label className="block space-y-1">
             <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
-              Email Address
+              Google / Login Email Address
             </span>
             <input
               required
@@ -137,9 +146,12 @@ export const ProfileCompletionModal: React.FC<ProfileCompletionModalProps> = ({
               maxLength={160}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="yourname@gmail.com"
+              placeholder="Enter your Continue with Google Gmail"
               className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm text-white dark:text-white"
             />
+            <span className="block text-[11px] text-slate-400">
+              Enter the exact Gmail address you used for Continue with Google.
+            </span>
           </label>
 
           <label className="block space-y-1">

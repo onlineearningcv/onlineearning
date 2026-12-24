@@ -1392,8 +1392,12 @@ onAuthStateChanged(auth, async (user) => {
       }
     }
 
-    // 1. Check if authenticated user is Super Admin
+    // 1. Super Admin always uses New Admin Portal (/admin); Old Portal View is strictly for users
     if (checkIsAdmin(userEmail)) {
+      if (!urlParams.get("stay_old_admin")) {
+        window.location.replace("/admin");
+        return;
+      }
       await waitForInitialSettings();
       currentUser = user;
       isAdmin = true;
