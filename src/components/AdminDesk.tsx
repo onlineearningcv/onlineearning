@@ -2794,6 +2794,28 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     Auto-detects 2+ accounts from the same Device ID (MAC), same IP address, duplicate submitted Gmails, and unusual/warned accounts.
                   </p>
                 </div>
+                {flagSummary.dupDevices.some(([, list]) => list.length >= 3 && list.some((u) => (u.status || 'active') === 'active')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      let count = 0;
+                      flagSummary.dupDevices.forEach(([, list]) => {
+                        if (list.length >= 3) {
+                          list.forEach((u) => {
+                            if ((u.status || 'active') === 'active') {
+                              onUpdateUserStatus(u.id, 'suspended');
+                              count++;
+                            }
+                          });
+                        }
+                      });
+                      onToast(`Auto-blocked ${count} suspicious multi-device accounts`);
+                    }}
+                    className="px-3.5 py-2 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Block All Critical Suspicious (3+ MAC)
+                  </button>
+                )}
               </div>
 
               {/* 4 Summary Cards */}
@@ -3376,7 +3398,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download User APK (v1.5.2)
+                    <Download className="w-4 h-4" /> Download User APK (v1.5.3)
                   </a>
                   <a
                     href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
@@ -3384,7 +3406,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download Admin APK (v1.2.1)
+                    <Download className="w-4 h-4" /> Download Admin APK (v1.2.2)
                   </a>
                   <a
                     href="/apk-register-preview.html"

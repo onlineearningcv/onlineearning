@@ -2415,6 +2415,34 @@ class _FlagsTreeTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        if (dupMacs.any((e) => e.value.length >= 3 && e.value.any((u) => normUserStatus(u['status']) == 'active')))
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+              onPressed: () async {
+                int blocked = 0;
+                for (final e in dupMacs) {
+                  if (e.value.length >= 3) {
+                    for (final u in e.value) {
+                      if (normUserStatus(u['status']) == 'active') {
+                        await FirebaseFirestore.instance.collection('users').doc(u['id'].toString()).update({
+                          'status': 'suspended',
+                          'suspendedAt': nowFormatted(),
+                          'suspiciousReason': 'Multiple accounts (3+) on same device/MAC',
+                          'updatedAt': FieldValue.serverTimestamp(),
+                        });
+                        blocked++;
+                      }
+                    }
+                  }
+                }
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Blocked $blocked suspicious multi-device accounts.')));
+              },
+              icon: const Icon(Icons.block),
+              label: const Text('Block All Critical Suspicious (3+ MAC)', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ),
         _treeHeader('Duplicate Device / MAC Clusters (${dupMacs.length})', kRose),
         ...dupMacs.map((e) => _clusterCard(context, 'Device/MAC: ${e.key}', e.value, isUser: true)),
         const SizedBox(height: 12),
@@ -2739,7 +2767,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.2');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.3');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 

@@ -13,12 +13,14 @@ import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
 import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
 
 const SMART_GMAIL_STORAGE_KEY = 'oe_active_smart_gmail_v1';
+const USED_GMAILS_STORAGE_KEY = 'oe_used_gmails_v1';
 
 interface TaskWorkspaceProps {
   user: UserAccount;
   tasks: TaskDefinition[];
   submissions: TaskSubmission[];
   initialSelectedTask?: TaskDefinition['code'];
+  submitCooldownSec?: number;
   onSubmitTask: (payload: {
     taskCode: TaskDefinition['code'];
     taskTitle: string;
@@ -57,6 +59,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   tasks,
   submissions,
   initialSelectedTask = 'smart_gmail',
+  submitCooldownSec = 0,
   onSubmitTask,
   onToggleSpecialBox,
   onIncrementShare,
@@ -111,8 +114,22 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     onToast(`${label} copied`);
   };
 
-  const handleRegenerateIdentity = () => {
-    const fresh = generateIndianIdentity();
+  const handleRegenerateIdentity = (markCurrentUsed = false) => {
+    const exclude = new Set<string>(existingEmails);
+    try {
+      const savedUsed = JSON.parse(localStorage.getItem(USED_GMAILS_STORAGE_KEY) || '[]') as string[];
+      savedUsed.forEach((e) => exclude.add(String(e).toLowerCase()));
+      if (markCurrentUsed && identity.suggestedEmail) {
+        exclude.add(identity.suggestedEmail.toLowerCase());
+      }
+      localStorage.setItem(
+        USED_GMAILS_STORAGE_KEY,
+        JSON.stringify(Array.from(exclude).slice(-120))
+      );
+    } catch {
+      // ignore
+    }
+    const fresh = generateIndianIdentity(exclude);
     setIdentity(fresh);
     try {
       localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
@@ -121,11 +138,26 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     }
     setCopiedSteps({});
     setGmailProof('');
-    onToast('Fresh Gmail details generated');
+    onToast(markCurrentUsed ? 'Replaced taken Gmail with a fresh 6-digit Indian identity' : 'Fresh 6-digit Indian Gmail details generated');
+  };
+
+  const handleCopyAllFour = async () => {
+    const bundle = `Name: ${identity.fullName}\nDOB: ${identity.dob}\nGmail: ${identity.suggestedEmail}\nPassword: ${identity.password}`;
+    try {
+      await navigator.clipboard.writeText(bundle);
+    } catch {
+      // ignore
+    }
+    setCopiedSteps({ name: true, dob: true, email: true, password: true });
+    onToast('All 4 Gmail credentials copied & unlocked!');
   };
 
   const handleSubmitGmail = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitCooldownSec > 0) {
+      onToast(`Security cooldown: please wait ${submitCooldownSec}s before submitting next task.`);
+      return;
+    }
     if (!allCopied) {
       onToast(`Copy all 4 fields first (${copiedCount}/4 copied).`);
       return;
@@ -148,7 +180,9 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       submittedPassword: identity.password,
       amount: PORTAL_CONFIG.smartTaskMinReward,
     });
-    const fresh = generateIndianIdentity();
+    const nextExclude = new Set<string>(existingEmails);
+    nextExclude.add(proof);
+    const fresh = generateIndianIdentity(nextExclude);
     setIdentity(fresh);
     try {
       localStorage.setItem(SMART_GMAIL_STORAGE_KEY, JSON.stringify(fresh));
@@ -327,17 +361,34 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-white dark:text-white">
-                    Step 1: Copy Credentials Step-by-Step
+                    Step 1: Copy Unique 6-Digit Credentials
                   </h3>
-                  <button
-                    type="button"
-                    onClick={handleRegenerateIdentity}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-slate-200 dark:text-slate-200 hover:bg-[#030a17] dark:hover:bg-[#092646] cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" /> New Details
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyAllFour}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600/20 border border-emerald-400/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy All 4
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRegenerateIdentity(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-amber-400/35 text-xs font-semibold text-amber-300 hover:bg-amber-950/30 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Already Taken? Fresh 6-Digit
+                    </button>
+                    <a
+                      href="https://accounts.google.com/signup"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Create Gmail
+                    </a>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -408,10 +459,14 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </label>
                   <button
                     type="submit"
-                    disabled={!allCopied || isCandidateDuplicate}
+                    disabled={!allCopied || isCandidateDuplicate || submitCooldownSec > 0}
                     className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    {allCopied ? 'Submit Gmail for Verification' : `Copy All 4 Fields to Unlock (${copiedCount}/4)`}
+                    {submitCooldownSec > 0
+                      ? `Security Cooldown: Wait ${submitCooldownSec}s`
+                      : allCopied
+                      ? 'Submit Gmail for Verification'
+                      : `Copy All 4 Fields to Unlock (${copiedCount}/4)`}
                   </button>
                 </form>
               </div>
@@ -596,9 +651,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   )}
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-md bg-[#0F172A] hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                    disabled={submitCooldownSec > 0}
+                    className="px-5 py-2.5 rounded-md bg-[#0F172A] hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    Claim Milestone Reward
+                    {submitCooldownSec > 0 ? `Security Cooldown (${submitCooldownSec}s)` : 'Claim Milestone Reward'}
                   </button>
                 </form>
               </div>
@@ -681,9 +737,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 <div>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors cursor-pointer"
+                    disabled={submitCooldownSec > 0}
+                    className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    Submit Proof for Review
+                    {submitCooldownSec > 0 ? `Security Cooldown (${submitCooldownSec}s)` : 'Submit Proof for Review'}
                   </button>
                 </div>
               </form>

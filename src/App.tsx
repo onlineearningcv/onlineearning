@@ -78,6 +78,7 @@ import {
   dismissUserWarningDoc,
   ensureUserProfile,
   fetchPublicPortalData,
+  flagOrBlockSuspiciousUserDoc,
   markMobileVerifiedDoc,
   savePrivatePaymentDoc,
   saveUserProfileDoc,
@@ -208,6 +209,10 @@ export default function App() {
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
     DEFAULT_TELEGRAM_SETTINGS
   );
+  const [forceProfileOpen, setForceProfileOpen] = useState(false);
+  const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
+  const cooldownStrikesRef = useRef(0);
+  const burstTimestampsRef = useRef<number[]>([]);
 
   // Refs for popstate auth guard
   const authGuardRef = useRef({ signedIn: false, isAdmin: false });
@@ -563,6 +568,7 @@ export default function App() {
 
   const handleSaveProfile = async (payload: {
     name: string;
+    email?: string;
     phone: string;
     newPassword?: string;
   }): Promise<string | null> => {
@@ -570,20 +576,35 @@ export default function App() {
     try {
       await saveUserProfileDoc(hydratedUser, {
         name: payload.name,
+        email: payload.email,
         phone: payload.phone,
       });
       if (payload.newPassword && auth.currentUser) {
         await updatePassword(auth.currentUser, payload.newPassword);
       }
       setCurrentUser((prev) =>
-        prev ? { ...prev, name: payload.name, phone: payload.phone } : prev
+        prev
+          ? {
+              ...prev,
+              name: payload.name,
+              email: payload.email || prev.email,
+              phone: payload.phone,
+            }
+          : prev
       );
+      setForceProfileOpen(false);
       showToast('Profile saved securely');
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Could not update profile.';
     }
   };
+
+  useEffect(() => {
+    if (submitCooldownSec <= 0) return;
+    const id = window.setTimeout(() => setSubmitCooldownSec((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [submitCooldownSec]);
 
   const handleMarkMobileVerified = async (phone: string) => {
     if (!hydratedUser) return;
@@ -606,6 +627,72 @@ export default function App() {
     submittedPassword?: string;
   }) => {
     if (!hydratedUser) return;
+    if (hydratedUser.status === 'suspended') {
+      showToast('Account blocked due to suspicious activity. Contact Support.');
+      return;
+    }
+
+    const mySubs = submissions.filter((s) => s.userId === hydratedUser.id);
+    const hasCompleteProfile =
+      Boolean(hydratedUser.name?.trim()) &&
+      hydratedUser.name.trim().toLowerCase() !== 'member' &&
+      Boolean(hydratedUser.email?.trim()) &&
+      hydratedUser.phone.replace(/\D/g, '').length >= 10;
+
+    if (mySubs.length >= 2 && !hasCompleteProfile) {
+      setForceProfileOpen(true);
+      showToast('Complete Name, Email & 10-digit Mobile after 2 tasks to continue.');
+      return;
+    }
+
+    // Security Cooldown: 60s between consecutive task submissions + auto-block spam bursts
+    const cooldownKey = `oe_last_submit_${hydratedUser.id}`;
+    const nowMs = Date.now();
+    let lastMs = 0;
+    try {
+      lastMs = Number(localStorage.getItem(cooldownKey) || 0);
+    } catch {
+      // ignore
+    }
+    const elapsed = nowMs - lastMs;
+    if (lastMs > 0 && elapsed < 60000) {
+      const rem = Math.ceil((60000 - elapsed) / 1000);
+      setSubmitCooldownSec(rem);
+      cooldownStrikesRef.current += 1;
+      if (cooldownStrikesRef.current >= 4) {
+        await flagOrBlockSuspiciousUserDoc(
+          hydratedUser.id,
+          'Repeated task spam during 60s security cooldown',
+          true
+        );
+        showToast('Account auto-blocked for suspicious rapid spam activity.');
+        return;
+      }
+      showToast(`Security cooldown: please wait ${rem}s before submitting next task.`);
+      return;
+    }
+
+    // 10-minute burst detector (>= 8 submissions inside 10 min -> auto-block)
+    burstTimestampsRef.current = burstTimestampsRef.current.filter((t) => nowMs - t < 600000);
+    burstTimestampsRef.current.push(nowMs);
+    if (burstTimestampsRef.current.length >= 8) {
+      await flagOrBlockSuspiciousUserDoc(
+        hydratedUser.id,
+        'Suspicious automated burst: 8+ submissions inside 10 minutes',
+        true
+      );
+      showToast('Account auto-blocked due to suspicious burst submissions.');
+      return;
+    }
+
+    cooldownStrikesRef.current = 0;
+    try {
+      localStorage.setItem(cooldownKey, String(nowMs));
+    } catch {
+      // ignore
+    }
+    setSubmitCooldownSec(60);
+
     const subId = await createSubmissionDoc(hydratedUser, payload);
     showToast(`Task submitted (${subId}) & synced to Firebase`);
   };
@@ -865,10 +952,21 @@ export default function App() {
     showToast('Default tasks, notices & settings seeded');
   };
 
+  const mySubsCount = hydratedUser
+    ? submissions.filter((s) => s.userId === hydratedUser.id).length
+    : 0;
+  const needsFullDetailsAfter2Tasks =
+    Boolean(hydratedUser) &&
+    mySubsCount >= 2 &&
+    (!hydratedUser?.name?.trim() ||
+      hydratedUser.name.trim().toLowerCase() === 'member' ||
+      !hydratedUser?.email?.trim() ||
+      hydratedUser.phone.replace(/\D/g, '').length < 10);
+
   const showMandatoryProfileModal =
     Boolean(hydratedUser) &&
     profileChecked &&
-    !hydratedUser?.phone &&
+    (forceProfileOpen || !hydratedUser?.phone || needsFullDetailsAfter2Tasks) &&
     (view === 'dashboard' || view === 'admin');
 
   const redirectOldAuth = view === 'auth' && settings.loginStyle === 'old';
@@ -921,6 +1019,7 @@ export default function App() {
           specialRequest={specialRequest}
           isDark={isDark}
           methodAvailability={methodAvailability}
+          submitCooldownSec={submitCooldownSec}
           onOpenThemeStudio={() => setThemeStudioOpen(true)}
           onOpenNotifications={() => setNotifOpen(true)}
           onToggleTheme={handleToggleDarkLight}
@@ -1036,7 +1135,13 @@ export default function App() {
         <ProfileCompletionModal
           open={showMandatoryProfileModal}
           initialName={hydratedUser.name}
+          initialEmail={hydratedUser.email}
           initialPhone={hydratedUser.phone}
+          reasonText={
+            mySubsCount >= 2
+              ? 'You have submitted 2+ tasks! Complete your Full Name, Email Address, and 10-digit Mobile Number to unlock unlimited submissions.'
+              : undefined
+          }
           onSave={handleSaveProfile}
           mandatory={true}
         />

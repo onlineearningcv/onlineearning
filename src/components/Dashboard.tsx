@@ -58,6 +58,7 @@ interface DashboardProps {
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
   methodAvailability: MethodAvailability;
+  submitCooldownSec?: number;
   onOpenThemeStudio: () => void;
   onOpenNotifications: () => void;
   onToggleTheme: () => void;
@@ -330,6 +331,32 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1200px] w-full mx-auto space-y-6">
+          {user.status === 'suspended' && user.role !== 'admin' && tab !== 'support' && (
+            <div className="rounded-lg border border-rose-500/60 bg-rose-950/50 p-6 space-y-4 text-center">
+              <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
+              <h2 className="text-lg font-extrabold text-white">Account Temporarily Blocked / Suspended</h2>
+              <p className="text-xs text-rose-200 max-w-lg mx-auto">
+                {user.adminWarning || 'Your account was flagged by automated security checks (rapid spam or suspicious multi-account activity).'}
+              </p>
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('support')}
+                  className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  Open Support Appeal Ticket
+                </button>
+                <button
+                  type="button"
+                  onClick={props.onLogout}
+                  className="px-4 py-2 rounded border border-rose-400/50 text-rose-200 hover:bg-rose-900/40 text-xs font-bold cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Official Admin Warning Banner */}
           {user.adminWarning && !user.adminWarningDismissed && (
             <div
@@ -486,6 +513,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               tasks={tasks}
               submissions={submissions}
               initialSelectedTask={taskSeed}
+              submitCooldownSec={props.submitCooldownSec || 0}
               onSubmitTask={props.onSubmitTask}
               onToggleSpecialBox={props.onToggleSpecialBox}
               onIncrementShare={props.onIncrementShare}

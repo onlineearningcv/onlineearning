@@ -23,8 +23,8 @@ export const PORTAL_CONFIG = {
   appVersion: 'v11.1.1',
   appFileName: 'OnlineEarning_v11.1.1.apk',
   appDownloadUrl: 'https://onlineearning.cv/services.html',
-  tgChannel: 'https://t.me/OnlineEarningOfficial',
-  tgSupport: 'https://t.me/OnlineEarningSupport',
+  tgChannel: 'https://t.me/onlineearningdesk',
+  tgSupport: 'https://t.me/onlineearningcv',
   tutorialUrl: 'https://youtube.com/shorts/UIsW3hKA3OY?si=kJV1taCwo5oWXk2u',
   affiliateRatePer1k: 10,
   affiliateMinGmails: 6,
@@ -96,32 +96,82 @@ export const FAQ_ITEMS = [
   },
 ];
 
-const FIRST_NAMES = [
-  'Aarav', 'Rohan', 'Priya', 'Sneha', 'Vikram', 'Ananya', 'Karan', 'Neha',
-  'Siddharth', 'Pooja', 'Aditya', 'Kavita', 'Rahul', 'Meera', 'Arjun', 'Divya',
-  'Manish', 'Ritu', 'Deepak', 'Nisha', 'Harsh', 'Komal', 'Varun', 'Sakshi',
+const FIRST_NAMES_MALE = [
+  'Aarav', 'Aakash', 'Abhinav', 'Aditya', 'Ajay', 'Alok', 'Aman', 'Amit', 'Anand', 'Anil',
+  'Ankit', 'Anmol', 'Anurag', 'Arjun', 'Ashish', 'Avinash', 'Ayush', 'Deepak', 'Devendra',
+  'Gaurav', 'Harsh', 'Himanshu', 'Karan', 'Kunal', 'Manish', 'Mayank', 'Mohit', 'Mukesh',
+  'Naveen', 'Nikhil', 'Nitin', 'Pankaj', 'Pradeep', 'Prakash', 'Prashant', 'Praveen',
+  'Rahul', 'Rajnish', 'Rakesh', 'Ramesh', 'Ravi', 'Rishabh', 'Ritesh', 'Rohit', 'Sachin',
+  'Sandeep', 'Sanjay', 'Saurabh', 'Shivam', 'Siddharth', 'Subhash', 'Sujeet', 'Sumit',
+  'Suraj', 'Suresh', 'Tarun', 'Varun', 'Vikas', 'Vikram', 'Vinay', 'Vishal', 'Vivek', 'Yash',
+];
+
+const FIRST_NAMES_FEMALE = [
+  'Aarti', 'Aditi', 'Ananya', 'Anjali', 'Ankita', 'Anushka', 'Divya', 'Garima', 'Isha',
+  'Jyoti', 'Kajal', 'Khushi', 'Kavita', 'Komal', 'Manisha', 'Meera', 'Megha', 'Neha',
+  'Nisha', 'Pooja', 'Pragya', 'Preeti', 'Priya', 'Priyanka', 'Rani', 'Ritu', 'Roshni',
+  'Sakshi', 'Shalini', 'Sheetal', 'Shreya', 'Sneha', 'Sonam', 'Sunita', 'Swati', 'Tanya',
 ];
 
 const LAST_NAMES = [
   'Sharma', 'Verma', 'Patel', 'Singh', 'Gupta', 'Yadav', 'Joshi', 'Mehta',
-  'Nair', 'Kulkarni', 'Chauhan', 'Malhotra', 'Bansal', 'Mishra', 'Dubey', 'Kapoor',
+  'Kumar', 'Roy', 'Mishra', 'Pandey', 'Chaudhary', 'Das', 'Jha', 'Thakur',
+  'Prasad', 'Sinha', 'Shukla', 'Tiwari', 'Dubey', 'Goswami', 'Tripathi', 'Upadhyay',
+  'Sah', 'Mandal', 'Chauhan', 'Malhotra', 'Bansal', 'Kapoor', 'Rathore', 'Maurya',
 ];
 
-export function generateIndianIdentity(): GeneratedIdentity {
-  const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
-  const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
-  const day = String(Math.floor(Math.random() * 28) + 1).padStart(2, '0');
-  const month = String(Math.floor(Math.random() * 12) + 1).padStart(2, '0');
-  const suffix = Math.floor(100 + Math.random() * 899);
-  const randCode = Math.floor(10 + Math.random() * 89);
-  const symbols = ['@', '#', '!'];
-  const sym = symbols[Math.floor(Math.random() * symbols.length)];
+const STRONG_PASS_WORDS = [
+  'Bharat', 'India', 'Smart', 'Secure', 'Lucky', 'Super', 'Master', 'Royal',
+  'Delta', 'Tiger', 'Target', 'Active', 'Bright', 'Shield', 'Falcon', 'Prime',
+];
 
+function secureRandInt(maxExclusive: number): number {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] % maxExclusive;
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+export function generateIndianIdentity(excludeEmails?: Set<string>): GeneratedIdentity {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const isFemale = secureRandInt(10) < 3;
+    const first = isFemale
+      ? FIRST_NAMES_FEMALE[secureRandInt(FIRST_NAMES_FEMALE.length)]
+      : FIRST_NAMES_MALE[secureRandInt(FIRST_NAMES_MALE.length)];
+    const last = LAST_NAMES[secureRandInt(LAST_NAMES.length)];
+    const day = String(secureRandInt(28) + 1).padStart(2, '0');
+    const month = String(secureRandInt(12) + 1).padStart(2, '0');
+    // 6-digit random unique number (100000 - 999999) so suggested Gmails never collide
+    const sixDigit = 100000 + secureRandInt(900000);
+    const useDot = secureRandInt(2) === 0;
+    const email = useDot
+      ? `${first.toLowerCase()}.${last.toLowerCase()}${sixDigit}@gmail.com`
+      : `${first.toLowerCase()}${last.toLowerCase()}${sixDigit}@gmail.com`;
+
+    if (excludeEmails && excludeEmails.has(email.toLowerCase()) && attempt < 20) {
+      continue;
+    }
+
+    const passWord = STRONG_PASS_WORDS[secureRandInt(STRONG_PASS_WORDS.length)];
+    const rand4 = 1000 + secureRandInt(9000);
+    const symbols = ['@', '#', '!', '$'];
+    const sym = symbols[secureRandInt(symbols.length)];
+
+    return {
+      fullName: `${first} ${last}`,
+      dob: `${day}/${month}/2000`,
+      suggestedEmail: email,
+      password: `${passWord}${sym}${rand4}`,
+    };
+  }
+  const fallbackNum = 100000 + secureRandInt(900000);
   return {
-    fullName: `${first} ${last}`,
-    dob: `${day}/${month}/2000`,
-    suggestedEmail: `${first.toLowerCase()}.${last.toLowerCase()}${suffix}@gmail.com`,
-    password: `${first.slice(0, 4)}${sym}${last.slice(0, 3)}${randCode}0`,
+    fullName: 'Rohan Sharma',
+    dob: '15/06/2000',
+    suggestedEmail: `rohansharma${fallbackNum}@gmail.com`,
+    password: `Bharat@${1000 + secureRandInt(9000)}`,
   };
 }
 

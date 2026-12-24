@@ -63,7 +63,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: Online Earning User APK v1.5.2 — Dedicated Wallet tab with Legacy + Firestore + RTDB Withdrawal History & formatted dates, Full Old Task System (4-field copy-gate Gmail, WhatsApp +5 cooldown, Special 100-Box), Auto-Recommended Tasks, Hindi/English Guide, Complaints, Offline Cache, Force OTA Update, and Anti-Mod Security.
+          body: Online Earning User APK v1.5.3 — 60s Anti-Spam Submission Cooldown + Auto-Block Suspicious Bursts, Mandatory Full Details (Name/Email/Mobile) After 2 Tasks, Upgraded 6-Digit Unique Indian Gmail Generator + Copy All, Updated Telegram Links (onlineearningdesk / onlineearningcv), Wallet Tab + Legacy Withdrawal History.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

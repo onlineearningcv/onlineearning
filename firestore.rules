@@ -32,15 +32,23 @@ service cloud.firestore {
     }
 
     // Helper: lock all sensitive server/admin-controlled ledger fields from client tampering
+    // Allow one-way self-lock ('active' -> 'suspended' or 'pending_review') by security checks, NEVER unlock
     function protectedUserFieldsUnchanged() {
+      let curSt = resource.data.get('status', 'active');
+      let nextSt = request.resource.data.get('status', 'active');
+      let statusOk = (nextSt == curSt) || (curSt == 'active' && nextSt in ['suspended', 'pending_review']);
       return request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
-             request.resource.data.get('status', 'active') == resource.data.get('status', 'active') &&
+             statusOk &&
              request.resource.data.get('totalEarned', 0) == resource.data.get('totalEarned', 0) &&
              request.resource.data.get('pendingHold', 0) == resource.data.get('pendingHold', 0) &&
              request.resource.data.get('verifiedGmails', 0) == resource.data.get('verifiedGmails', 0) &&
              request.resource.data.get('activeReferrals', 0) == resource.data.get('activeReferrals', 0) &&
              request.resource.data.get('adminWarning', '') == resource.data.get('adminWarning', '') &&
-             request.resource.data.get('suspendedAt', '') == resource.data.get('suspendedAt', '');
+             (curSt == 'suspended' ? request.resource.data.get('suspendedAt', '') == resource.data.get('suspendedAt', '') : true);
+    }
+
+    function userIsActive() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') == 'active';
     }
 
     // Admins collection (read own/admin, write admin only)
@@ -95,10 +103,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Task submissions — users can ONLY create Pending submissions within valid reward bounds
+    // Task submissions — users can ONLY create Pending submissions when account is active and within valid bounds
     match /submissions/{subId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() &&
+        userIsActive() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'Pending' &&
         request.resource.data.amount is number &&
@@ -109,10 +118,11 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Withdrawals — users can ONLY create Pending requests ₹100–₹1000 with valid method
+    // Withdrawals — blocked users cannot create withdrawals
     match /withdrawals/{wdId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() &&
+        userIsActive() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'Pending' &&
         request.resource.data.method in ['UPI', 'Bank', 'Voucher', 'Recharge'] &&

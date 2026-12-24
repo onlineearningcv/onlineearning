@@ -15,11 +15,11 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.2';
+const String kAppVersion = 'v1.5.3';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
-const String kTgChannel = 'https://t.me/OnlineEarningOfficial';
-const String kTgSupport = 'https://t.me/OnlineEarningSupport';
+const String kTgChannel = 'https://t.me/onlineearningdesk';
+const String kTgSupport = 'https://t.me/onlineearningcv';
 const String kTutorialUrl = 'https://youtube.com/shorts/UIsW3hKA3OY?si=kJV1taCwo5oWXk2u';
 
 const Color kGreenDark = Color(0xFF14532D);
@@ -222,34 +222,64 @@ class GeneratedGmailIdentity {
     return GeneratedGmailIdentity(firstName: fn, lastName: ln, dob: dob, email: em, password: pw);
   }
 
-  static GeneratedGmailIdentity generate() {
-    const firstNames = [
-      'Aarav', 'Rohan', 'Priya', 'Sneha', 'Vikram', 'Ananya', 'Karan', 'Neha',
-      'Siddharth', 'Pooja', 'Aditya', 'Kavita', 'Rahul', 'Meera', 'Arjun', 'Divya',
-      'Manish', 'Ritu', 'Deepak', 'Nisha', 'Harsh', 'Komal', 'Varun', 'Sakshi',
+  static GeneratedGmailIdentity generate({Set<String> exclude = const {}}) {
+    const firstNamesMale = [
+      'Aarav', 'Aakash', 'Abhinav', 'Aditya', 'Ajay', 'Alok', 'Aman', 'Amit', 'Anand', 'Anil',
+      'Ankit', 'Anmol', 'Anurag', 'Arjun', 'Ashish', 'Avinash', 'Ayush', 'Deepak', 'Devendra',
+      'Gaurav', 'Harsh', 'Himanshu', 'Karan', 'Kunal', 'Manish', 'Mayank', 'Mohit', 'Mukesh',
+      'Naveen', 'Nikhil', 'Nitin', 'Pankaj', 'Pradeep', 'Prakash', 'Prashant', 'Praveen',
+      'Rahul', 'Rajnish', 'Rakesh', 'Ramesh', 'Ravi', 'Rishabh', 'Ritesh', 'Rohit', 'Sachin',
+      'Sandeep', 'Sanjay', 'Saurabh', 'Shivam', 'Siddharth', 'Subhash', 'Sujeet', 'Sumit',
+      'Suraj', 'Suresh', 'Tarun', 'Varun', 'Vikas', 'Vikram', 'Vinay', 'Vishal', 'Vivek', 'Yash',
+    ];
+    const firstNamesFemale = [
+      'Aarti', 'Aditi', 'Ananya', 'Anjali', 'Ankita', 'Anushka', 'Divya', 'Garima', 'Isha',
+      'Jyoti', 'Kajal', 'Khushi', 'Kavita', 'Komal', 'Manisha', 'Meera', 'Megha', 'Neha',
+      'Nisha', 'Pooja', 'Pragya', 'Preeti', 'Priya', 'Priyanka', 'Rani', 'Ritu', 'Roshni',
+      'Sakshi', 'Shalini', 'Sheetal', 'Shreya', 'Sneha', 'Sonam', 'Sunita', 'Swati', 'Tanya',
     ];
     const lastNames = [
       'Sharma', 'Verma', 'Patel', 'Singh', 'Gupta', 'Yadav', 'Joshi', 'Mehta',
-      'Nair', 'Kulkarni', 'Chauhan', 'Malhotra', 'Bansal', 'Mishra', 'Dubey', 'Kapoor',
+      'Kumar', 'Roy', 'Mishra', 'Pandey', 'Chaudhary', 'Das', 'Jha', 'Thakur',
+      'Prasad', 'Sinha', 'Shukla', 'Tiwari', 'Dubey', 'Goswami', 'Tripathi', 'Upadhyay',
+      'Sah', 'Mandal', 'Chauhan', 'Malhotra', 'Bansal', 'Kapoor', 'Rathore', 'Maurya',
+    ];
+    const passWords = [
+      'Bharat', 'India', 'Smart', 'Secure', 'Lucky', 'Super', 'Master', 'Royal',
+      'Delta', 'Tiger', 'Target', 'Active', 'Bright', 'Shield', 'Falcon', 'Prime',
     ];
     final rnd = Random.secure();
-    final fn = firstNames[rnd.nextInt(firstNames.length)];
-    final ln = lastNames[rnd.nextInt(lastNames.length)];
-    final day = (1 + rnd.nextInt(28)).toString().padLeft(2, '0');
-    final month = (1 + rnd.nextInt(12)).toString().padLeft(2, '0');
-    final suffix = 100 + rnd.nextInt(899);
-    final randCode = 10 + rnd.nextInt(89);
-    const syms = ['@', '#', '!'];
-    final sym = syms[rnd.nextInt(syms.length)];
-    final email = '${fn.toLowerCase()}.${ln.toLowerCase()}$suffix@gmail.com';
-    final lnPart = ln.length >= 3 ? ln.substring(0, 3) : ln;
-    final fnPart = fn.length >= 4 ? fn.substring(0, 4) : fn;
+    for (int attempt = 0; attempt < 25; attempt++) {
+      final isFem = rnd.nextInt(10) < 3;
+      final fn = isFem ? firstNamesFemale[rnd.nextInt(firstNamesFemale.length)] : firstNamesMale[rnd.nextInt(firstNamesMale.length)];
+      final ln = lastNames[rnd.nextInt(lastNames.length)];
+      final day = (1 + rnd.nextInt(28)).toString().padLeft(2, '0');
+      final month = (1 + rnd.nextInt(12)).toString().padLeft(2, '0');
+      final sixDigit = 100000 + rnd.nextInt(900000); // 6-digit random unique number
+      final useDot = rnd.nextBool();
+      final email = useDot
+          ? '${fn.toLowerCase()}.${ln.toLowerCase()}$sixDigit@gmail.com'
+          : '${fn.toLowerCase()}${ln.toLowerCase()}$sixDigit@gmail.com';
+      if (exclude.contains(email.toLowerCase()) && attempt < 20) continue;
+      final pwWord = passWords[rnd.nextInt(passWords.length)];
+      final rand4 = 1000 + rnd.nextInt(9000);
+      const syms = ['@', '#', '!', r'$'];
+      final sym = syms[rnd.nextInt(syms.length)];
+      return GeneratedGmailIdentity(
+        firstName: fn,
+        lastName: ln,
+        dob: '$day/$month/2000',
+        email: email,
+        password: '$pwWord$sym$rand4',
+      );
+    }
+    final fallback = 100000 + rnd.nextInt(900000);
     return GeneratedGmailIdentity(
-      firstName: fn,
-      lastName: ln,
-      dob: '$day/$month/2000',
-      email: email,
-      password: '$fnPart$sym$lnPart${randCode}0',
+      firstName: 'Rohan',
+      lastName: 'Sharma',
+      dob: '15/06/2000',
+      email: 'rohansharma$fallback@gmail.com',
+      password: 'Bharat@${1000 + rnd.nextInt(9000)}',
     );
   }
 }
@@ -825,6 +855,41 @@ class _MainHomeShellState extends State<MainHomeShell> {
 
         if (u != null && !isOffline) {
           _saveOfflineCache(balance, totalEarned, name, phone, refCode);
+        }
+
+        if (status.toLowerCase() == 'suspended') {
+          final susReason = (u?['suspiciousReason'] ?? u?['adminWarning'] ?? 'Account suspended due to suspicious activity.').toString();
+          return Scaffold(
+            appBar: AppBar(title: const Text('Account Suspended')),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.block, size: 68, color: Color(0xFFDC2626)),
+                    const SizedBox(height: 14),
+                    const Text('Account Blocked / Suspended', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kTextDark)),
+                    const SizedBox(height: 8),
+                    Text(susReason, textAlign: TextAlign.center, style: const TextStyle(color: kTextMuted, fontSize: 13)),
+                    const SizedBox(height: 20),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
+                      icon: const Icon(Icons.support_agent),
+                      label: const Text('Submit Support Appeal', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: () => FirebaseAuth.instance.signOut(),
+                      icon: const Icon(Icons.logout, color: Color(0xFFDC2626)),
+                      label: const Text('Logout', style: TextStyle(color: Color(0xFFDC2626))),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
         }
 
         final pages = <Widget>[
@@ -1624,7 +1689,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final Set<String> _copied = {};
   bool _busy = false;
   int _waCooldown = 0;
+  int _submitCooldown = 0;
+  int _spamStrikes = 0;
   Timer? _cooldownTimer;
+  Timer? _submitTimer;
   Set<String> _existingEmails = {};
 
   @override
@@ -1632,10 +1700,182 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     super.initState();
     _loadSavedIdentity();
     _loadExistingEmails();
+    _syncSubmitCooldown();
+  }
+
+  Future<void> _syncSubmitCooldown() async {
+    final prefs = await SharedPreferences.getInstance();
+    final last = prefs.getInt('oe_last_submit_${widget.uid}') ?? 0;
+    final elapsed = DateTime.now().millisecondsSinceEpoch - last;
+    if (last > 0 && elapsed < 60000 && mounted) {
+      _startSubmitCooldown(((60000 - elapsed) / 1000).ceil());
+    }
+  }
+
+  void _startSubmitCooldown(int secs) {
+    _submitTimer?.cancel();
+    setState(() => _submitCooldown = secs);
+    _submitTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => _submitCooldown = max(0, _submitCooldown - 1));
+      if (_submitCooldown == 0) t.cancel();
+    });
+  }
+
+  Future<bool> _guardSubmissionSecurity() async {
+    final db = FirebaseFirestore.instance;
+    final uSnap = await db.collection('users').doc(widget.uid).get();
+    final uData = uSnap.data() ?? {};
+    if ((uData['status'] ?? 'active').toString().toLowerCase() == 'suspended') {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Account blocked due to suspicious activity.')));
+      return false;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final lastMs = prefs.getInt('oe_last_submit_${widget.uid}') ?? 0;
+    final elapsed = nowMs - lastMs;
+    if (lastMs > 0 && elapsed < 60000) {
+      final rem = ((60000 - elapsed) / 1000).ceil();
+      _startSubmitCooldown(rem);
+      _spamStrikes++;
+      if (_spamStrikes >= 4) {
+        await db.collection('users').doc(widget.uid).update({
+          'status': 'suspended',
+          'suspendedAt': nowFormatted(),
+          'suspiciousReason': 'Repeated task spam during 60s security cooldown',
+          'adminWarning': 'Security Auto-Block: Repeated spam attempts.',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Account auto-blocked for suspicious spam activity!')));
+        return false;
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Security cooldown: wait ${rem}s before next task!')));
+      return false;
+    }
+
+    // 10-minute burst detector (>= 8 submissions inside 10 min -> auto-block)
+    final rawBurst = prefs.getStringList('oe_burst_ts_${widget.uid}') ?? [];
+    final recentBurst = rawBurst.map((e) => int.tryParse(e) ?? 0).where((t) => nowMs - t < 600000).toList()..add(nowMs);
+    await prefs.setStringList('oe_burst_ts_${widget.uid}', recentBurst.map((e) => '$e').toList());
+    if (recentBurst.length >= 8) {
+      await db.collection('users').doc(widget.uid).update({
+        'status': 'suspended',
+        'suspendedAt': nowFormatted(),
+        'suspiciousReason': 'Suspicious burst: 8+ submissions inside 10 minutes',
+        'adminWarning': 'Security Auto-Block: Automated burst detected.',
+        'updatedAt': FieldValue.serverTimestamp(),
+      }).catchError((_) {});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Account auto-blocked due to suspicious burst!')));
+      return false;
+    }
+
+    // Enforce full details (Name, Email, 10-digit Mobile) after 2 submitted tasks
+    final subSnap = await db.collection('submissions').where('userId', isEqualTo: widget.uid).get();
+    if (subSnap.docs.length >= 2) {
+      final privSnap = await db.collection('users').doc(widget.uid).collection('private').doc('info').get();
+      final priv = privSnap.data() ?? {};
+      final curName = (uData['name'] ?? widget.userName).toString().trim();
+      final curEmail = (priv['email'] ?? uData['email'] ?? widget.userEmail).toString().trim();
+      final curPhone = (priv['phone'] ?? uData['phone'] ?? uData['mobile'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+      final incomplete = curName.length < 2 || curName.toLowerCase() == 'member' || !curEmail.contains('@') || curPhone.length < 10;
+      if (incomplete && mounted) {
+        final ok = await _promptMandatoryFullDetails(curName, curEmail, curPhone);
+        if (!ok) return false;
+      }
+    }
+
+    _spamStrikes = 0;
+    await prefs.setInt('oe_last_submit_${widget.uid}', nowMs);
+    _startSubmitCooldown(60);
+    return true;
+  }
+
+  Future<bool> _promptMandatoryFullDetails(String initName, String initEmail, String initPhone) async {
+    final nameCtrl = TextEditingController(text: initName.toLowerCase() == 'member' ? '' : initName);
+    final emailCtrl = TextEditingController(text: initEmail);
+    final phoneCtrl = TextEditingController(text: initPhone.length > 10 ? initPhone.substring(initPhone.length - 10) : initPhone);
+    String? err;
+    final res = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Complete Full Details (Required After 2 Tasks)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Please confirm your Full Name, Email, and 10-digit Mobile Number to submit more tasks.', style: TextStyle(fontSize: 12, color: kTextMuted)),
+                const SizedBox(height: 10),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name')),
+                const SizedBox(height: 8),
+                TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email Address')),
+                const SizedBox(height: 8),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, maxLength: 10, decoration: const InputDecoration(labelText: '10-Digit Mobile Number')),
+                if (err != null) Text(err!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11.5, fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+              onPressed: () async {
+                final n = nameCtrl.text.trim();
+                final em = emailCtrl.text.trim().toLowerCase();
+                final ph = phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+                if (n.length < 2 || n.toLowerCase() == 'member') {
+                  setS(() => err = 'Enter your real Full Name.');
+                  return;
+                }
+                if (!em.contains('@') || !em.contains('.')) {
+                  setS(() => err = 'Enter a valid Email Address.');
+                  return;
+                }
+                if (ph.length != 10) {
+                  setS(() => err = 'Enter a valid 10-digit Mobile Number.');
+                  return;
+                }
+                await FirebaseFirestore.instance.collection('users').doc(widget.uid).update({
+                  'name': n,
+                  'email': em,
+                  'phone': ph,
+                  'updatedAt': FieldValue.serverTimestamp(),
+                });
+                await FirebaseFirestore.instance.collection('users').doc(widget.uid).collection('private').doc('info').set({
+                  'uid': widget.uid,
+                  'email': em,
+                  'phone': ph,
+                  'updatedAt': FieldValue.serverTimestamp(),
+                }, SetOptions(merge: true));
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Save & Continue'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return res == true;
+  }
+
+  Future<void> _recordUsedGmail(String em) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList('oe_used_gmails_v1') ?? [];
+    final clean = em.trim().toLowerCase();
+    if (!list.contains(clean)) list.add(clean);
+    await prefs.setStringList('oe_used_gmails_v1', list.length > 120 ? list.sublist(list.length - 120) : list);
+    if (mounted) setState(() => _existingEmails.add(clean));
   }
 
   Future<void> _loadSavedIdentity() async {
     final prefs = await SharedPreferences.getInstance();
+    final used = prefs.getStringList('oe_used_gmails_v1') ?? [];
+    _existingEmails.addAll(used.map((e) => e.toLowerCase()));
     final raw = prefs.getString('oe_active_gmail_identity');
     if (raw != null) {
       try {
@@ -1646,7 +1886,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         }
       } catch (_) {}
     }
-    _persistIdentity(_gen);
+    final fresh = GeneratedGmailIdentity.generate(exclude: _existingEmails);
+    if (mounted) setState(() => _gen = fresh);
+    _persistIdentity(fresh);
   }
 
   Future<void> _persistIdentity(GeneratedGmailIdentity id) async {
@@ -1657,7 +1899,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Future<void> _loadExistingEmails() async {
     try {
       final snap = await FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).get();
-      final s = <String>{};
+      final s = <String>{..._existingEmails};
       for (final d in snap.docs) {
         final x = d.data();
         if (x['status'] != 'Rejected') {
@@ -1691,6 +1933,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   @override
   void dispose() {
     _cooldownTimer?.cancel();
+    _submitTimer?.cancel();
     _emailCtrl.dispose();
     _proofCtrl.dispose();
     super.dispose();
@@ -1759,16 +2002,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Step 1: Copy All (${_copied.length}/4)', style: const TextStyle(fontWeight: FontWeight.w900, color: kGreenDark, fontSize: 14)),
+                      Expanded(child: Text('Step 1: Copy Unique 6-Digit (${_copied.length}/4)', style: const TextStyle(fontWeight: FontWeight.w900, color: kGreenDark, fontSize: 13.5))),
                       TextButton.icon(
                         onPressed: () {
-                          final fresh = GeneratedGmailIdentity.generate();
+                          Clipboard.setData(ClipboardData(text: 'Name: ${_gen.fullName}\nDOB: ${_gen.dob}\nGmail: ${_gen.email}\nPassword: ${_gen.password}'));
+                          setState(() => _copied.addAll(['name', 'dob', 'email', 'password']));
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All 4 fields copied!')));
+                        },
+                        icon: const Icon(Icons.copy_all, size: 16),
+                        label: const Text('Copy All'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await _recordUsedGmail(_gen.email);
+                          final fresh = GeneratedGmailIdentity.generate(exclude: _existingEmails);
                           setState(() {
                             _gen = fresh;
                             _copied.clear();
                             _emailCtrl.clear();
                           });
-                          _persistIdentity(fresh);
+                          await _persistIdentity(fresh);
                         },
                         icon: const Icon(Icons.refresh, size: 16),
                         label: const Text('New'),
@@ -1801,7 +2054,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   SizedBox(
                     height: 50,
                     child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: allCopied && !isDup ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
+                      style: ElevatedButton.styleFrom(backgroundColor: allCopied && !isDup && _submitCooldown == 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
                       onPressed: (!allCopied || isDup || _busy)
                           ? null
                           : () async {
@@ -1812,6 +2065,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               }
                               setState(() => _busy = true);
                               try {
+                                final ok = await _guardSubmissionSecurity();
+                                if (!ok) return;
                                 final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                                 await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                   'id': id,
@@ -1829,7 +2084,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   'createdAt': FieldValue.serverTimestamp(),
                                   'updatedAt': FieldValue.serverTimestamp(),
                                 });
-                                final nextId = GeneratedGmailIdentity.generate();
+                                await _recordUsedGmail(proof);
+                                final nextId = GeneratedGmailIdentity.generate(exclude: _existingEmails);
                                 await _persistIdentity(nextId);
                                 if (context.mounted) {
                                   Navigator.pop(context);
@@ -1844,9 +2100,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       child: Text(
                         _busy
                             ? 'Submitting...'
-                            : allCopied
-                                ? 'Submit Gmail for Verification'
-                                : 'Copy All 4 Fields (${_copied.length}/4)',
+                            : _submitCooldown > 0
+                                ? 'Cooldown: Wait ${_submitCooldown}s'
+                                : allCopied
+                                    ? 'Submit Gmail for Verification'
+                                    : 'Copy All 4 Fields (${_copied.length}/4)',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -1908,32 +2166,38 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ),
                       const SizedBox(height: 12),
                       ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: claimAmt > 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
+                        style: ElevatedButton.styleFrom(backgroundColor: claimAmt > 0 && _submitCooldown == 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white),
                         onPressed: claimAmt == 0 || _busy
                             ? null
                             : () async {
                                 setState(() => _busy = true);
-                                final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
-                                await FirebaseFirestore.instance.collection('submissions').doc(id).set({
-                                  'id': id,
-                                  'userId': widget.uid,
-                                  'userName': widget.userName,
-                                  'userEmail': widget.userEmail,
-                                  'taskCode': 'whatsapp_share',
-                                  'taskTitle': title,
-                                  'proofSummary': '$shares Shares Milestone',
-                                  'amount': claimAmt,
-                                  'status': 'Pending',
-                                  'submittedAt': nowFormatted(),
-                                  'createdAt': FieldValue.serverTimestamp(),
-                                  'updatedAt': FieldValue.serverTimestamp(),
-                                });
-                                if (context.mounted) {
-                                  Navigator.pop(context);
-                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claimed ₹$claimAmt milestone for review!')));
+                                try {
+                                  final ok = await _guardSubmissionSecurity();
+                                  if (!ok) return;
+                                  final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                                  await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                                    'id': id,
+                                    'userId': widget.uid,
+                                    'userName': widget.userName,
+                                    'userEmail': widget.userEmail,
+                                    'taskCode': 'whatsapp_share',
+                                    'taskTitle': title,
+                                    'proofSummary': '$shares Shares Milestone',
+                                    'amount': claimAmt,
+                                    'status': 'Pending',
+                                    'submittedAt': nowFormatted(),
+                                    'createdAt': FieldValue.serverTimestamp(),
+                                    'updatedAt': FieldValue.serverTimestamp(),
+                                  });
+                                  if (context.mounted) {
+                                    Navigator.pop(context);
+                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claimed ₹$claimAmt milestone for review!')));
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => _busy = false);
                                 }
                               },
-                        child: Text(claimAmt > 0 ? 'Claim ₹$claimAmt Milestone Reward' : 'Reach 25 Shares to Claim'),
+                        child: Text(_submitCooldown > 0 ? 'Cooldown: Wait ${_submitCooldown}s' : claimAmt > 0 ? 'Claim ₹$claimAmt Milestone Reward' : 'Reach 25 Shares to Claim'),
                       ),
                     ],
                   ),
@@ -2035,33 +2299,39 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                    style: ElevatedButton.styleFrom(backgroundColor: _submitCooldown == 0 ? kGreenPrimary : Colors.grey, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
                     onPressed: _busy
                         ? null
                         : () async {
                             if (_proofCtrl.text.trim().isEmpty) return;
                             setState(() => _busy = true);
-                            final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
-                            await FirebaseFirestore.instance.collection('submissions').doc(id).set({
-                              'id': id,
-                              'userId': widget.uid,
-                              'userName': widget.userName,
-                              'userEmail': widget.userEmail,
-                              'taskCode': code,
-                              'taskTitle': title,
-                              'proofSummary': _proofCtrl.text.trim(),
-                              'amount': minReward.clamp(1, 500),
-                              'status': 'Pending',
-                              'submittedAt': nowFormatted(),
-                              'createdAt': FieldValue.serverTimestamp(),
-                              'updatedAt': FieldValue.serverTimestamp(),
-                            });
-                            if (context.mounted) {
-                              Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted!')));
+                            try {
+                              final ok = await _guardSubmissionSecurity();
+                              if (!ok) return;
+                              final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                              await FirebaseFirestore.instance.collection('submissions').doc(id).set({
+                                'id': id,
+                                'userId': widget.uid,
+                                'userName': widget.userName,
+                                'userEmail': widget.userEmail,
+                                'taskCode': code,
+                                'taskTitle': title,
+                                'proofSummary': _proofCtrl.text.trim(),
+                                'amount': minReward.clamp(1, 500),
+                                'status': 'Pending',
+                                'submittedAt': nowFormatted(),
+                                'createdAt': FieldValue.serverTimestamp(),
+                                'updatedAt': FieldValue.serverTimestamp(),
+                              });
+                              if (context.mounted) {
+                                Navigator.pop(context);
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted!')));
+                              }
+                            } finally {
+                              if (mounted) setState(() => _busy = false);
                             }
                           },
-                    child: Text(_busy ? 'Submitting...' : 'Submit Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    child: Text(_busy ? 'Submitting...' : _submitCooldown > 0 ? 'Cooldown: Wait ${_submitCooldown}s' : 'Submit Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),

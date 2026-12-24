@@ -325,7 +325,7 @@ let globalAffiliateRulesEnabled = true; // "Rule On / Off"
 let globalAffiliateMinGmails    = 6;
 let globalAffiliateMinRefers    = 2;
 let globalAffiliateRatePer1k    = 10;
-let globalAffiliateTgLink       = "https://t.me/OfficiaOnlineEarning";
+let globalAffiliateTgLink       = "https://t.me/onlineearningdesk";
 let globalAffiliateWebLink      = "https://OnlineEarning.pp.ua/";
 let globalAffiliateTutorialUrl  = "";
 let globalAffiliateTutorialText = "";
@@ -704,7 +704,7 @@ function renderHostingOffScreen() {
   if (titleEl) titleEl.textContent = globalHostingOffTitle || DEFAULT_HOSTING_OFF_TITLE;
   if (msgEl)   msgEl.textContent   = globalHostingOffMessage || DEFAULT_HOSTING_OFF_MSG;
   if (tgEl) {
-    tgEl.href = (globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/OfficiaOnlineEarning";
+    tgEl.href = (globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/onlineearningdesk";
   }
   if (closeEl) closeEl.classList.toggle("hidden", !isHostingOffPreviewMode);
 }
@@ -752,7 +752,7 @@ function renderSuspendedScreen() {
   if (tgBtn) {
     const tgUrl = (globalTgSupport && globalTgSupport !== "https://t.me/")
       ? globalTgSupport
-      : ((globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/OfficiaOnlineEarning");
+      : ((globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/onlineearningdesk");
     tgBtn.href = tgUrl;
   }
 }
@@ -869,7 +869,7 @@ function renderMaintenanceScreen() {
   if (hindiEl && hNote) hindiEl.textContent = hNote;
 
   if (tgLinkEl) {
-    tgLinkEl.href = (globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/OfficiaOnlineEarning";
+    tgLinkEl.href = (globalTgChannel && globalTgChannel !== "https://t.me/") ? globalTgChannel : "https://t.me/onlineearningdesk";
   }
 
   if (userPill) {
@@ -4260,8 +4260,8 @@ window.generateSmartTaskCredentials = function () {
   const fullDob = `${dayStr}/${monthStr}/${yearStr}`;
 
   // Custom Suggested Gmail Address (e.g. sunny9835022@gmail.com)
-  const randDigits = Math.floor(1000000 + Math.random() * 9000000); // 7-digit random number
-  const username = `${firstName.toLowerCase()}${randDigits}`;
+  const randDigits = Math.floor(100000 + Math.random() * 900000); // 6-digit random unique number
+  const username = `${firstName.toLowerCase()}.${lastName.toLowerCase()}${randDigits}`;
   const email = `${username}@gmail.com`;
 
   // Strong Password
@@ -6473,7 +6473,7 @@ window.applyTaskPreset = function (type) {
     earnmore: {
       category: "earnmore",
       title: "Earn More Special Task (Follow Link & Upload Screenshot)",
-      targetUrl: "https://t.me/OfficiaOnlineEarning",
+      targetUrl: "https://t.me/onlineearningdesk",
       referCode: "",
       fixedPassword: "",
       desc: "1. Neeche diye gaye Task Link ko open karein.\n2. Link par bataye gaye rules / steps ko poori tarah follow karein.\n3. Task complete karne ke baad uska clear Screenshot lein.\n4. Neeche Screenshot upload karke ₹5.00 reward claim karein!",
@@ -10410,7 +10410,7 @@ function applyGlobalSettingsSnapshot(s = {}) {
     globalAffiliateMinGmails    = parseInt(s.affiliateMinGmails !== undefined ? s.affiliateMinGmails : 6);
     globalAffiliateMinRefers    = parseInt(s.affiliateMinRefers !== undefined ? s.affiliateMinRefers : 2);
     globalAffiliateRatePer1k    = parseFloat(s.affiliateRatePer1k !== undefined ? s.affiliateRatePer1k : 10);
-    globalAffiliateTgLink       = s.affiliateTgLink || s.tgChannel || globalTgChannel || "https://t.me/OfficiaOnlineEarning";
+    globalAffiliateTgLink       = s.affiliateTgLink || s.tgChannel || globalTgChannel || "https://t.me/onlineearningdesk";
     globalAffiliateWebLink      = s.affiliateWebLink || "https://OnlineEarning.pp.ua/";
     globalAffiliateTutorialUrl  = s.affiliateTutorialUrl || "";
     globalAffiliateTutorialText = s.affiliateTutorialText || `1. Create a YouTube Short, Long Video, or Instagram Reel demonstrating OnlineEarning micro-tasks and fast payouts.\n2. Paste the official Telegram Channel link in your video description.\n3. Pin your personal referral link in the video comments.\n4. Submit your video's share link in the affiliate dashboard.\n5. Verified views are reviewed every 24 hours and cash is credited at ₹10 per 1,000 views directly to your wallet.`;
@@ -12244,7 +12244,7 @@ window.renderUserAffiliatePortal = async function () {
   if (rateDisplay) rateDisplay.textContent = `₹${fmt(globalAffiliateRatePer1k)}`;
 
   const tgCopyInput = document.getElementById("aff-copy-tg-input");
-  if (tgCopyInput) tgCopyInput.value = globalAffiliateTgLink || globalTgChannel || "https://t.me/OfficiaOnlineEarning";
+  if (tgCopyInput) tgCopyInput.value = globalAffiliateTgLink || globalTgChannel || "https://t.me/onlineearningdesk";
 
   const origin = window.location.origin.includes("localhost") || window.location.origin.includes("127.0.0.1")
     ? window.location.origin
@@ -12879,7 +12879,7 @@ window.saveAffiliateRulesOnly = async function() {
 
 // 2. Save Tutorial, Links & Guidelines Only
 window.saveAffiliateTutorialOnly = async function() {
-  const tgLink       = document.getElementById("aaf-set-tg-link")?.value.trim() || globalTgChannel || "https://t.me/OfficiaOnlineEarning";
+  const tgLink       = document.getElementById("aaf-set-tg-link")?.value.trim() || globalTgChannel || "https://t.me/onlineearningdesk";
   const tutorialUrl  = document.getElementById("aaf-set-tutorial-url")?.value.trim() || "";
   const tutorialText = document.getElementById("aaf-set-tutorial-text")?.value.trim() || "";
 
@@ -13369,8 +13369,8 @@ try {
 // ============================================================
 
 let telegramSettings = {
-  channelUrl: "https://t.me/OfficiaOnlineEarning",
-  groupUrl: "https://t.me/OfficalOnlineEarning",
+  channelUrl: "https://t.me/onlineearningdesk",
+  groupUrl: "https://t.me/onlineearningcv",
   forceTelegramJoin: true
 };
 let cachedTelegramRoster = [];
@@ -13414,13 +13414,13 @@ window.loadTelegramSettings = async function(showFeedback = false) {
     const chanInput = document.getElementById("tg-setting-chan-url");
     const grpInput  = document.getElementById("tg-setting-grp-url");
     const forceTgl  = document.getElementById("tg-setting-force-toggle");
-    if (chanInput) chanInput.value = telegramSettings.channelUrl || "https://t.me/OfficiaOnlineEarning";
-    if (grpInput)  grpInput.value  = telegramSettings.groupUrl  || "https://t.me/OfficalOnlineEarning";
+    if (chanInput) chanInput.value = telegramSettings.channelUrl || "https://t.me/onlineearningdesk";
+    if (grpInput)  grpInput.value  = telegramSettings.groupUrl  || "https://t.me/onlineearningcv";
     if (forceTgl)  forceTgl.checked = telegramSettings.forceTelegramJoin !== false;
 
     // Update global links
-    globalTgChannel = telegramSettings.channelUrl || "https://t.me/OfficiaOnlineEarning";
-    globalTgSupport = telegramSettings.groupUrl || "https://t.me/OfficalOnlineEarning";
+    globalTgChannel = telegramSettings.channelUrl || "https://t.me/onlineearningdesk";
+    globalTgSupport = telegramSettings.groupUrl || "https://t.me/onlineearningcv";
 
     // Update links in DOM
     const mChan = document.getElementById("modal-tg-channel-link");
@@ -13447,8 +13447,8 @@ window.loadTelegramConfig = window.loadTelegramSettings;
 window.saveTelegramSettingsOnly = async function() {
   if (!isAdmin) return showToast("Only Admin can update Telegram settings.", "error");
 
-  const chanUrl = (document.getElementById("tg-setting-chan-url")?.value || "").trim() || "https://t.me/OfficiaOnlineEarning";
-  const grpUrl  = (document.getElementById("tg-setting-grp-url")?.value || "").trim()  || "https://t.me/OfficalOnlineEarning";
+  const chanUrl = (document.getElementById("tg-setting-chan-url")?.value || "").trim() || "https://t.me/onlineearningdesk";
+  const grpUrl  = (document.getElementById("tg-setting-grp-url")?.value || "").trim()  || "https://t.me/onlineearningcv";
   const forceVal = document.getElementById("tg-setting-force-toggle") ? document.getElementById("tg-setting-force-toggle").checked : true;
 
   telegramSettings.channelUrl = chanUrl;
@@ -13550,8 +13550,8 @@ window.openMiniTgJoinPopup = function () {
   if (!popup) return;
   const miniC = document.getElementById("mini-tg-chan-link");
   const miniG = document.getElementById("mini-tg-grp-link");
-  if (miniC) miniC.href = globalTgChannel || "https://t.me/OfficiaOnlineEarning";
-  if (miniG) miniG.href = globalTgSupport || "https://t.me/OfficalOnlineEarning";
+  if (miniC) miniC.href = globalTgChannel || "https://t.me/onlineearningdesk";
+  if (miniG) miniG.href = globalTgSupport || "https://t.me/onlineearningcv";
   popup.classList.remove("hidden");
   popup.style.display = "flex";
 };

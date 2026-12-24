@@ -71,14 +71,14 @@ export const DEFAULT_SPECIAL_TASK_CONFIG: SpecialTaskConfig = {
   app2: 'https://onlineearning.cv/notices.html',
   tutorial: 'https://onlineearning.cv/faq.html',
   adminPass: 'OE@Task2026',
-  tgChannel: 'https://t.me/onlineearning_official',
-  tgGroup: 'https://t.me/onlineearning_help',
+  tgChannel: 'https://t.me/onlineearningdesk',
+  tgGroup: 'https://t.me/onlineearningcv',
 };
 
 export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   botToken: '',
-  channelUrl: 'https://t.me/onlineearning_official',
-  groupUrl: 'https://t.me/onlineearning_help',
+  channelUrl: 'https://t.me/onlineearningdesk',
+  groupUrl: 'https://t.me/onlineearningcv',
   forceJoin: false,
 };
 
@@ -1124,31 +1124,56 @@ export async function savePrivatePaymentDoc(
 
 export async function saveUserProfileDoc(
   user: UserAccount,
-  payload: { name: string; phone: string }
+  payload: { name: string; phone: string; email?: string }
 ) {
   const cleanName = clampStr(payload.name, 80);
   const cleanPhone = clampStr(payload.phone, 20);
+  const cleanEmail = clampStr(payload.email || user.email, 160);
   const batch = writeBatch(db);
   batch.update(doc(db, 'users', user.id), {
     name: cleanName,
+    ...(cleanEmail ? { email: cleanEmail } : {}),
+    ...(cleanPhone ? { phone: cleanPhone } : {}),
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'users', user.id, 'private', 'info'), {
     uid: user.id,
-    email: clampStr(user.email, 160),
+    email: cleanEmail,
     phone: cleanPhone,
     upiId: clampStr(user.savedPayment.upiId, 100),
     bankHolder: clampStr(user.savedPayment.bankHolder || cleanName, 80),
     bankAccount: clampStr(user.savedPayment.bankAccount, 30),
     bankIfsc: clampStr(user.savedPayment.bankIfsc.toUpperCase(), 15),
     voucherType: user.savedPayment.voucherType,
-    voucherEmail: clampStr(user.savedPayment.voucherEmail || user.email, 160),
+    voucherEmail: clampStr(user.savedPayment.voucherEmail || cleanEmail, 160),
     updatedAt: serverTimestamp(),
   });
   try {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
+  }
+}
+
+export async function flagOrBlockSuspiciousUserDoc(
+  uid: string,
+  reason: string,
+  blockAccount = true
+) {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      status: blockAccount ? 'suspended' : 'pending_review',
+      ...(blockAccount ? { suspendedAt: nowLabel() } : {}),
+      suspiciousReason: clampStr(reason, 300),
+      adminWarning: clampStr(
+        `Security Auto-Block: ${reason}. Contact Support if genuine.`,
+        400
+      ),
+      adminWarningDismissed: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // ignore if rules block already-suspended transitions
   }
 }
 

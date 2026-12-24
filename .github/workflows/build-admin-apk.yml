@@ -63,7 +63,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.2.1 — Executive Command Center UI matching AdminDesk + Legacy Firestore & RTDB Withdrawal History merge, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts w/ Reject & Refund, Registered Users w/ Sort + Multi-Compare + Full Inspect, Task Manager, Flags & Duplicates Tree, Warnings, Tickets, Notices, Recycle Bin, Force OTA Update, Anti-Mod Security.
+          body: OE Admin APK v1.2.2 — Full Executive Command Center UI + 1-Tap Block Critical Suspicious (3+ MAC), Legacy Firestore & RTDB Withdrawal History merge, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts w/ Reject & Refund, Registered Users w/ Sort + Multi-Compare + Full Inspect.
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

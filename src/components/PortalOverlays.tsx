@@ -248,7 +248,7 @@ interface TelegramJoinPopupProps {
 }
 
 export const TelegramJoinPopup: React.FC<TelegramJoinPopupProps> = ({
-  channelUrl = PORTAL_CONFIG.tgSupport,
+  channelUrl = PORTAL_CONFIG.tgChannel,
   groupUrl = PORTAL_CONFIG.tgSupport,
 }) => {
   const [visible, setVisible] = useState<boolean>(() => {
