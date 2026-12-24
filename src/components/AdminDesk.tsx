@@ -39,7 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
-import { adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
+import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
 import type { SiteLookMode } from '../data/themes';
 import { formatINR } from '../store/portalStore';
 import type {
@@ -209,6 +209,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       return true;
     }
   });
+  const [userApkVerPush, setUserApkVerPush] = useState('v1.5.5');
+  const [adminApkVerPush, setAdminApkVerPush] = useState('v1.2.4');
+  const [apkPushBusy, setApkPushBusy] = useState(false);
   const [lookLoading, setLookLoading] = useState(false);
   const handleToggleOldLook = () => {
     setLookLoading(true);
@@ -2810,6 +2813,48 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   />
                   Maintenance Mode Banner
                 </label>
+              </div>
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="font-bold text-emerald-300">Push Live APK Versions (Firebase RTDB Auto-Update)</div>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Required User APK Version</span>
+                    <input
+                      value={userApkVerPush}
+                      onChange={(e) => setUserApkVerPush(e.target.value)}
+                      placeholder="v1.5.5"
+                      className="w-full px-3 py-1.5 rounded border border-emerald-400/30 bg-transparent font-mono"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Required Admin APK Version</span>
+                    <input
+                      value={adminApkVerPush}
+                      onChange={(e) => setAdminApkVerPush(e.target.value)}
+                      placeholder="v1.2.4"
+                      className="w-full px-3 py-1.5 rounded border border-sky-400/30 bg-transparent font-mono"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={apkPushBusy}
+                  onClick={async () => {
+                    setApkPushBusy(true);
+                    try {
+                      await adminPushApkVersionsToRtdb(userApkVerPush.trim(), adminApkVerPush.trim());
+                      onToast(`Pushed live APK versions: User ${userApkVerPush} & Admin ${adminApkVerPush}`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Failed to push APK versions');
+                    } finally {
+                      setApkPushBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {apkPushBusy ? 'Pushing Versions...' : 'Push Live APK Versions Now'}
+                </button>
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 <div className="font-bold">Full-Screen Kill-Switch &amp; Overlay Previews</div>
