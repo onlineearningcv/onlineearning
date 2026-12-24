@@ -28,7 +28,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
     <img
       src="/logo.png"
       alt="Online Earning"
-      className={`${className} object-contain`}
+      className={`${className} rounded-full object-cover ring-1 ring-sky-400/40 shadow-sm`}
     />
   );
 };

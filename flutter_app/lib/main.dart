@@ -15,7 +15,7 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.3';
+const String kAppVersion = 'v1.5.4';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';

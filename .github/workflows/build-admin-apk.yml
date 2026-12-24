@@ -36,6 +36,7 @@ jobs:
         run: |
           mkdir -p assets
           cp ../public/logo.png assets/logo.png
+          cp ../public/apk-icon.png assets/apk-icon.png
           flutter create --platforms=android --org cv.onlineearning --project-name online_earning_admin .
           flutter pub get
           dart run flutter_launcher_icons
@@ -63,7 +64,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.2.2 — Full Executive Command Center UI + 1-Tap Block Critical Suspicious (3+ MAC), Legacy Firestore & RTDB Withdrawal History merge, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts w/ Reject & Refund, Registered Users w/ Sort + Multi-Compare + Full Inspect.
+          body: OE Admin APK v1.2.3 — New Round-Cropped Logo & Adaptive Launcher Icon + Executive Command Center UI + 1-Tap Block Critical Suspicious (3+ MAC), Legacy Firestore & RTDB Withdrawal History merge, Verifications w/ Approved+Rejected+Mobile/Web+Success/Fail filters, Masked Email/Pw + Copy tick, Payouts, Users Full Inspect.
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

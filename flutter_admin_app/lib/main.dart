@@ -2767,7 +2767,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.3');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.4');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 

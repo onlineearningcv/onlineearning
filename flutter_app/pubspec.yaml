@@ -1,7 +1,7 @@
 name: online_earning_app
 description: Online Earning — Native Flutter User App (No Admin, Anti-Tamper Secured)
 publish_to: 'none'
-version: 1.5.3+9
+version: 1.5.4+10
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -26,11 +26,12 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/logo.png"
+  image_path: "assets/apk-icon.png"
   adaptive_icon_background: "#030a17"
-  adaptive_icon_foreground: "assets/logo.png"
+  adaptive_icon_foreground: "assets/apk-icon.png"
 
 flutter:
   uses-material-design: true
   assets:
     - assets/logo.png
+    - assets/apk-icon.png

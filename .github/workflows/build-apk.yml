@@ -36,6 +36,7 @@ jobs:
         run: |
           mkdir -p assets
           cp ../public/logo.png assets/logo.png
+          cp ../public/apk-icon.png assets/apk-icon.png
           flutter create --platforms=android --org cv.onlineearning --project-name online_earning_app .
           flutter pub get
           dart run flutter_launcher_icons
@@ -63,7 +64,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: Online Earning User APK v1.5.3 — 60s Anti-Spam Submission Cooldown + Auto-Block Suspicious Bursts, Mandatory Full Details (Name/Email/Mobile) After 2 Tasks, Upgraded 6-Digit Unique Indian Gmail Generator + Copy All, Updated Telegram Links (onlineearningdesk / onlineearningcv), Wallet Tab + Legacy Withdrawal History.
+          body: Online Earning User APK v1.5.4 — New Round-Cropped Logo & Adaptive Launcher Icon, 60s Anti-Spam Cooldown + Auto-Block Suspicious Bursts, Mandatory Full Details After 2 Tasks, 6-Digit Unique Indian Gmail Generator, Updated Telegram Links, Wallet Tab + Legacy Withdrawal History.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
