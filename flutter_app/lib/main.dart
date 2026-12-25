@@ -15,7 +15,7 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.6';
+const String kAppVersion = 'v1.5.7';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -34,7 +34,7 @@ Future<void> main() async {
   await Firebase.initializeApp(options: OnlineEarningFirebaseOptions.android);
   FirebaseFirestore.instance.settings = const Settings(
     persistenceEnabled: true,
-    cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+    cacheSizeBytes: 10 * 1024 * 1024,
   );
   final check = await SecurityGuard.verifyIntegrity(expectedPackage: kExpectedPackage);
   runApp(OnlineEarningUserApp(securityCheck: check));
@@ -652,7 +652,7 @@ class MainHomeShell extends StatefulWidget {
   State<MainHomeShell> createState() => _MainHomeShellState();
 }
 
-class _MainHomeShellState extends State<MainHomeShell> {
+class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserver {
   int _tab = 0;
 
   num _cachedBalance = 0;
@@ -660,6 +660,10 @@ class _MainHomeShellState extends State<MainHomeShell> {
   String _cachedName = 'Member';
   String _cachedPhone = '';
   String _cachedRef = 'OE100';
+
+  List<Map<String, dynamic>> _tasks = [];
+  bool _tasksSyncedFromServer = false;
+  StreamSubscription? _tasksSub;
 
   bool _updateBlocked = false;
   String _remoteVersion = kAppVersion;
@@ -672,12 +676,113 @@ class _MainHomeShellState extends State<MainHomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadOfflineCache();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkStrictUpdate());
+    _bindOnlineTasksStream();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkStrictUpdate();
+      _refreshServerDataInBackground();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tasksSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkStrictUpdate();
+      _refreshServerDataInBackground();
+    }
+  }
+
+  void _bindOnlineTasksStream() {
+    _tasksSub?.cancel();
+    _tasksSub = FirebaseFirestore.instance
+        .collection('tasks')
+        .limit(100)
+        .snapshots(includeMetadataChanges: true)
+        .listen((snap) {
+      // Skip stale disk-cache emissions once server has synced; always drop deleted/inactive tasks
+      if (snap.metadata.isFromCache && _tasksSyncedFromServer) return;
+      final list = snap.docs
+          .map((d) => <String, dynamic>{...d.data(), 'id': d.id})
+          .where((t) => t['active'] != false && t['deleted'] != true)
+          .toList();
+      if (!snap.metadata.isFromCache) {
+        _tasksSyncedFromServer = true;
+        _saveLightweightTaskCache(list);
+      }
+      if (mounted && (!snap.metadata.isFromCache || _tasks.isEmpty)) {
+        setState(() => _tasks = list);
+      }
+    });
+  }
+
+  Future<void> _refreshServerDataInBackground() async {
+    try {
+      final tSnap = await FirebaseFirestore.instance
+          .collection('tasks')
+          .limit(100)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      final list = tSnap.docs
+          .map((d) => <String, dynamic>{...d.data(), 'id': d.id})
+          .where((t) => t['active'] != false && t['deleted'] != true)
+          .toList();
+      _tasksSyncedFromServer = true;
+      await _saveLightweightTaskCache(list);
+      if (mounted) setState(() => _tasks = list);
+    } catch (_) {}
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.user.uid)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  Future<void> _saveLightweightTaskCache(List<Map<String, dynamic>> list) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final slim = list
+          .map((t) => <String, dynamic>{
+                'id': t['id'] ?? '',
+                'code': t['code'] ?? '',
+                'title': t['title'] ?? '',
+                'shortDesc': t['shortDesc'] ?? '',
+                'rewardLabel': t['rewardLabel'] ?? '₹14',
+                'minReward': t['minReward'] ?? 14,
+                'maxReward': t['maxReward'] ?? 35,
+                'active': t['active'] != false,
+              })
+          .toList();
+      await prefs.setString('oe_cache_tasks_v1', jsonEncode(slim));
+    } catch (_) {}
   }
 
   Future<void> _loadOfflineCache() async {
     final prefs = await SharedPreferences.getInstance();
+    List<Map<String, dynamic>> cachedTasks = [];
+    try {
+      final rawTasks = prefs.getString('oe_cache_tasks_v1');
+      if (rawTasks != null && rawTasks.isNotEmpty) {
+        final decoded = jsonDecode(rawTasks);
+        if (decoded is List) {
+          cachedTasks = decoded
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .where((t) => t['active'] != false)
+              .toList();
+        }
+      }
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _cachedBalance = prefs.getDouble('oe_cache_bal_${widget.user.uid}') ?? 0;
@@ -685,6 +790,9 @@ class _MainHomeShellState extends State<MainHomeShell> {
       _cachedName = prefs.getString('oe_cache_name_${widget.user.uid}') ?? (widget.user.displayName ?? 'Member');
       _cachedPhone = prefs.getString('oe_cache_phone_${widget.user.uid}') ?? '';
       _cachedRef = prefs.getString('oe_cache_ref_${widget.user.uid}') ?? 'OE100';
+      if (!_tasksSyncedFromServer && _tasks.isEmpty && cachedTasks.isNotEmpty) {
+        _tasks = cachedTasks;
+      }
     });
   }
 
@@ -927,11 +1035,16 @@ class _MainHomeShellState extends State<MainHomeShell> {
             userEmail: email,
             waShares: waShares,
             specialBoxes: specialBoxes,
+            tasks: _tasks,
+            onRefresh: _refreshServerDataInBackground,
             adminWarning: warningDismissed ? '' : adminWarning,
             onDismissWarning: () {
               FirebaseFirestore.instance.collection('users').doc(widget.user.uid).update({'adminWarningDismissed': true}).catchError((_) {});
             },
-            onNavigate: (i) => setState(() => _tab = i),
+            onNavigate: (i) {
+              setState(() => _tab = i);
+              _refreshServerDataInBackground();
+            },
             onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
             onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
           ),
@@ -941,6 +1054,9 @@ class _MainHomeShellState extends State<MainHomeShell> {
             userEmail: email,
             waShares: waShares,
             specialBoxes: specialBoxes,
+            tasks: _tasks,
+            syncedFromServer: _tasksSyncedFromServer,
+            onRefresh: _refreshServerDataInBackground,
           ),
           _WalletTab(
             uid: widget.user.uid,
@@ -999,7 +1115,10 @@ class _MainHomeShellState extends State<MainHomeShell> {
             selectedIndex: _tab,
             backgroundColor: Colors.white,
             indicatorColor: const Color(0xFFDCFCE7),
-            onDestinationSelected: (i) => setState(() => _tab = i),
+            onDestinationSelected: (i) {
+              setState(() => _tab = i);
+              _refreshServerDataInBackground();
+            },
             destinations: const [
               NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home, color: kGreenDark), label: 'Home'),
               NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt, color: kGreenDark), label: 'Tasks'),
@@ -1152,6 +1271,8 @@ class _HomeTab extends StatelessWidget {
   final String userEmail;
   final int waShares;
   final List<int> specialBoxes;
+  final List<Map<String, dynamic>> tasks;
+  final Future<void> Function() onRefresh;
   final String adminWarning;
   final VoidCallback onDismissWarning;
   final ValueChanged<int> onNavigate;
@@ -1167,6 +1288,8 @@ class _HomeTab extends StatelessWidget {
     required this.userEmail,
     required this.waShares,
     required this.specialBoxes,
+    required this.tasks,
+    required this.onRefresh,
     required this.adminWarning,
     required this.onDismissWarning,
     required this.onNavigate,
@@ -1176,8 +1299,15 @@ class _HomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final activeTasks = tasks.where((t) => t['active'] != false && t['deleted'] != true).toList()
+      ..sort((a, b) => ((b['maxReward'] ?? 0) as num).compareTo((a['maxReward'] ?? 0) as num));
+    final best = activeTasks.isNotEmpty ? activeTasks.first : null;
+
+    return RefreshIndicator(
+      color: kGreenPrimary,
+      onRefresh: onRefresh,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
       children: [
         if (isOffline)
           Container(
@@ -1262,57 +1392,49 @@ class _HomeTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
-        // Auto-Recommended Best Task Banner
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('tasks').limit(50).snapshots(),
-          builder: (context, taskSnap) {
-            final activeTasks = (taskSnap.data?.docs ?? []).map((d) => d.data()).where((t) => t['active'] != false).toList();
-            if (activeTasks.isEmpty) return const SizedBox.shrink();
-            activeTasks.sort((a, b) => ((b['maxReward'] ?? 0) as num).compareTo((a['maxReward'] ?? 0) as num));
-            final best = activeTasks.first;
-            return Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF86EFAC)),
-              ),
-              child: InkWell(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => TaskDetailScreen(
-                      task: best,
-                      uid: uid,
-                      userName: name,
-                      userEmail: userEmail,
-                      waShares: waShares,
-                      specialBoxes: specialBoxes,
-                    ),
+        // Auto-Recommended Best Task Banner (from live server tasks!)
+        if (best != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF86EFAC)),
+            ),
+            child: InkWell(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TaskDetailScreen(
+                    task: best,
+                    uid: uid,
+                    userName: name,
+                    userEmail: userEmail,
+                    waShares: waShares,
+                    specialBoxes: specialBoxes,
                   ),
                 ),
-                child: Row(
-                  children: [
-                    const CircleAvatar(backgroundColor: Color(0xFFDCFCE7), child: Icon(Icons.auto_awesome, color: kGreenDark)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('AUTO RECOMMENDED FOR YOU', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: kGreenPrimary, letterSpacing: 0.6)),
-                          Text((best['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                          Text('Earn ${(best['rewardLabel'] ?? '₹14+')} • Tap to start now', style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.arrow_forward_ios, size: 15, color: kGreenPrimary),
-                  ],
-                ),
               ),
-            );
-          },
-        ),
+              child: Row(
+                children: [
+                  const CircleAvatar(backgroundColor: Color(0xFFDCFCE7), child: Icon(Icons.auto_awesome, color: kGreenDark)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('AUTO RECOMMENDED FOR YOU', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: kGreenPrimary, letterSpacing: 0.6)),
+                        Text((best['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                        Text('Earn ${(best['rewardLabel'] ?? '₹14+')} • Tap to start now', style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.arrow_forward_ios, size: 15, color: kGreenPrimary),
+                ],
+              ),
+            ),
+          ),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
@@ -1332,6 +1454,7 @@ class _HomeTab extends StatelessWidget {
           },
         ),
       ],
+      ),
     );
   }
 
@@ -1374,12 +1497,18 @@ class _TasksTab extends StatefulWidget {
   final String userEmail;
   final int waShares;
   final List<int> specialBoxes;
+  final List<Map<String, dynamic>> tasks;
+  final bool syncedFromServer;
+  final Future<void> Function() onRefresh;
   const _TasksTab({
     required this.uid,
     required this.userName,
     required this.userEmail,
     required this.waShares,
     required this.specialBoxes,
+    required this.tasks,
+    required this.syncedFromServer,
+    required this.onRefresh,
   });
 
   @override
@@ -1442,6 +1571,7 @@ class _TasksTabState extends State<_TasksTab> {
                   : _buildTaskList(),
         ),
       ],
+      ),
     );
   }
 
@@ -1452,106 +1582,123 @@ class _TasksTabState extends State<_TasksTab> {
         final mySubs = (subSnap.data?.docs ?? []).map((d) => d.data()).toList();
         final submittedCodes = mySubs.where((s) => (s['status'] ?? '') == 'Pending').map((s) => (s['taskCode'] ?? '').toString()).toSet();
 
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('tasks').limit(100).snapshots(),
-          builder: (context, snap) {
-            final all = (snap.data?.docs ?? []).map((d) => d.data()).where((d) => d['active'] != false).toList();
-            // Auto-recommendation scoring: prefer Gmail + high reward + not currently pending
-            int score(Map<String, dynamic> t) {
-              int s = ((t['maxReward'] ?? t['minReward'] ?? 10) as num).toInt();
-              final code = (t['code'] ?? '').toString();
-              if (code == 'smart_gmail') s += 40;
-              if (code == 'whatsapp_share') s += 20;
-              if (!submittedCodes.contains(code)) s += 15;
-              return s;
-            }
+        final all = widget.tasks
+            .map((d) => Map<String, dynamic>.from(d))
+            .where((d) => d['active'] != false && d['deleted'] != true)
+            .toList();
 
-            all.sort((a, b) => score(b).compareTo(score(a)));
-            final filtered = all.where((t) {
-              if (_cat == 'all') return true;
-              if (_cat == 'recommended') return score(t) >= 35;
-              return (t['code'] ?? '').toString() == _cat;
-            }).toList();
+        // Auto-recommendation scoring: prefer Gmail + high reward + not currently pending
+        int score(Map<String, dynamic> t) {
+          int s = ((t['maxReward'] ?? t['minReward'] ?? 10) as num).toInt();
+          final code = (t['code'] ?? '').toString();
+          if (code == 'smart_gmail') s += 40;
+          if (code == 'whatsapp_share') s += 20;
+          if (!submittedCodes.contains(code)) s += 15;
+          return s;
+        }
 
-            if (filtered.isEmpty) return const Center(child: Text('No active tasks in this category.', style: TextStyle(color: kTextMuted)));
+        all.sort((a, b) => score(b).compareTo(score(a)));
+        final filtered = all.where((t) {
+          if (_cat == 'all') return true;
+          if (_cat == 'recommended') return score(t) >= 35;
+          return (t['code'] ?? '').toString() == _cat;
+        }).toList();
 
-            return ListView.builder(
-              padding: const EdgeInsets.all(14),
-              itemCount: filtered.length,
-              itemBuilder: (ctx, i) {
-                final d = filtered[i];
-                final code = (d['code'] ?? '').toString();
-                final isBest = i == 0 && _cat != 'smart_gmail';
-                final badgeText = isBest
-                    ? '⭐ Recommended'
-                    : code == 'smart_gmail'
-                        ? 'Best Payout'
-                        : code == 'whatsapp_share'
-                            ? 'Progress ${widget.waShares}/100'
-                            : code == 'special_login'
-                                ? 'Boxes ${widget.specialBoxes.length}/100'
-                                : 'Quick Task';
-                return Card(
-                  elevation: 0,
-                  color: Colors.white,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: isBest ? const Color(0xFF86EFAC) : Colors.transparent),
-                  ),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    leading: CircleAvatar(
-                      backgroundColor: const Color(0xFFDCFCE7),
-                      child: Icon(
-                        code == 'smart_gmail'
-                            ? Icons.mail_outline
-                            : code == 'whatsapp_share'
-                                ? Icons.share
-                                : code == 'special_login'
-                                    ? Icons.grid_view
-                                    : Icons.task_alt,
-                        color: kGreenDark,
-                      ),
-                    ),
-                    title: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          code == 'whatsapp_share'
-                              ? 'WhatsApp ${widget.waShares}/100'
-                              : badgeText,
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: kGreenPrimary),
-                        ),
-                        Text((d['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                      ],
-                    ),
-                    subtitle: Text((d['shortDesc'] ?? 'Tap to open task & submit').toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                    trailing: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text((d['rewardLabel'] ?? '₹14').toString(), style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 13)),
-                        const Icon(Icons.chevron_right, size: 18, color: kTextMuted),
-                      ],
-                    ),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => TaskDetailScreen(
-                          task: d,
-                          uid: widget.uid,
-                          userName: widget.userName,
-                          userEmail: widget.userEmail,
-                          waShares: widget.waShares,
-                          specialBoxes: widget.specialBoxes,
-                        ),
-                      ),
+        if (!widget.syncedFromServer && filtered.isEmpty) {
+          return const Center(child: CircularProgressIndicator(color: kGreenPrimary));
+        }
+        if (filtered.isEmpty) {
+          return RefreshIndicator(
+            color: kGreenPrimary,
+            onRefresh: widget.onRefresh,
+            child: ListView(
+              children: const [
+                SizedBox(height: 120),
+                Center(child: Text('No active tasks available right now.', style: TextStyle(color: kTextMuted))),
+              ],
+            ),
+          );
+        }
+
+        return RefreshIndicator(
+          color: kGreenPrimary,
+          onRefresh: widget.onRefresh,
+          child: ListView.builder(
+            padding: const EdgeInsets.all(14),
+            itemCount: filtered.length,
+            itemBuilder: (ctx, i) {
+              final d = filtered[i];
+              final code = (d['code'] ?? '').toString();
+              final isBest = i == 0 && _cat != 'smart_gmail';
+              final badgeText = isBest
+                  ? '⭐ Recommended'
+                  : code == 'smart_gmail'
+                      ? 'Best Payout'
+                      : code == 'whatsapp_share'
+                          ? 'Progress ${widget.waShares}/100'
+                          : code == 'special_login'
+                              ? 'Boxes ${widget.specialBoxes.length}/100'
+                              : 'Quick Task';
+              return Card(
+                elevation: 0,
+                color: Colors.white,
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: isBest ? const Color(0xFF86EFAC) : Colors.transparent),
+                ),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  leading: CircleAvatar(
+                    backgroundColor: const Color(0xFFDCFCE7),
+                    child: Icon(
+                      code == 'smart_gmail'
+                          ? Icons.mail_outline
+                          : code == 'whatsapp_share'
+                              ? Icons.share
+                              : code == 'special_login'
+                                  ? Icons.grid_view
+                                  : Icons.task_alt,
+                      color: kGreenDark,
                     ),
                   ),
-                );
-              },
-            );
-          },
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        code == 'whatsapp_share'
+                            ? 'WhatsApp ${widget.waShares}/100'
+                            : badgeText,
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: kGreenPrimary),
+                      ),
+                      Text((d['title'] ?? 'Task').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                    ],
+                  ),
+                  subtitle: Text((d['shortDesc'] ?? 'Tap to open task & submit').toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text((d['rewardLabel'] ?? '₹14').toString(), style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w900, fontSize: 13)),
+                      const Icon(Icons.chevron_right, size: 18, color: kTextMuted),
+                    ],
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => TaskDetailScreen(
+                        task: d,
+                        uid: widget.uid,
+                        userName: widget.userName,
+                        userEmail: widget.userEmail,
+                        waShares: widget.waShares,
+                        specialBoxes: widget.specialBoxes,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -1618,6 +1765,7 @@ class _TasksTabState extends State<_TasksTab> {
           label: const Text('Watch Video Tutorial'),
         ),
       ],
+      ),
     );
   }
 
@@ -2775,6 +2923,7 @@ class _InviteTab extends StatelessWidget {
           },
         ),
       ],
+      ),
     );
   }
 }
@@ -3145,6 +3294,7 @@ class _MyTab extends StatelessWidget {
           ),
         ),
       ],
+      ),
     );
   }
 

@@ -18,5 +18,5 @@ class OnlineEarningFirebaseOptions {
   static const String apkDownloadUrl =
       'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk';
 
-  static const String appVersionLabel = 'v1.5.6';
+  static const String appVersionLabel = 'v1.5.7';
 }

@@ -209,7 +209,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       return true;
     }
   });
-  const [userApkVerPush, setUserApkVerPush] = useState('v1.5.6');
+  const [userApkVerPush, setUserApkVerPush] = useState('v1.5.7');
   const [adminApkVerPush, setAdminApkVerPush] = useState('v1.2.5');
   const [apkPushBusy, setApkPushBusy] = useState(false);
   const [showSensitiveData, setShowSensitiveData] = useState(false);

@@ -1801,6 +1801,9 @@ export async function adminMoveItemToRecycleBin(
     if (deleteFrom) {
       const targetId = sanitizeId(deleteFrom.id);
       await deleteDoc(doc(db, deleteFrom.col, targetId)).catch(() => {});
+      if (targetId !== deleteFrom.id) {
+        await deleteDoc(doc(db, deleteFrom.col, deleteFrom.id)).catch(() => {});
+      }
       if (deleteFrom.col === 'submissions') {
         await patchRtdbNode(RTDB_PATHS.submissions(deleteFrom.id), {
           deletedInRecycleBin: true,

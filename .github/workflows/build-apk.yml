@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: Online Earning User APK v1.5.6 — Reliable In-App OTA Update via Firestore + Authenticated RTDB + 60s First-Copy Timer + Secure Submitting + IP/Device Audit.
+          body: Online Earning User APK v1.5.7 — Online-First Task & Data Sync (Admin-Deleted Tasks Never Show from Cache), Lightweight Background Cache, Same Green UI, OTA Update + 60s First-Copy Timer + IP/Device Audit.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
