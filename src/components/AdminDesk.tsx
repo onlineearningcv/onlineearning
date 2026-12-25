@@ -212,6 +212,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [userApkVerPush, setUserApkVerPush] = useState('v1.5.5');
   const [adminApkVerPush, setAdminApkVerPush] = useState('v1.2.4');
   const [apkPushBusy, setApkPushBusy] = useState(false);
+  const [showSensitiveData, setShowSensitiveData] = useState(false);
+
+  const maskMoney = (amt: number) => (showSensitiveData ? formatINR(amt) : '₹ XXXXXX');
+  const maskCount = (val: number | string) => (showSensitiveData ? String(val) : 'XXXX');
+  const maskSensitiveText = (val: string, fallback = 'XXXXXXXXXX') =>
+    showSensitiveData ? val : fallback;
   const [lookLoading, setLookLoading] = useState(false);
   const handleToggleOldLook = () => {
     setLookLoading(true);
@@ -1146,6 +1152,20 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={() => setShowSensitiveData((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
+              showSensitiveData
+                ? 'border-emerald-400/50 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/35'
+                : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+            }`}
+            title={showSensitiveData ? 'Hide Money & Sensitive Details (XXXXXX)' : 'View Money & Sensitive Details'}
+          >
+            {showSensitiveData ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{showSensitiveData ? 'Hide Data' : 'View Data'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setEmailTesterSeed('');
               setEmailTesterOpen(true);
@@ -1252,6 +1272,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    onClick={() => setShowSensitiveData((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                      showSensitiveData
+                        ? 'border-emerald-400/45 bg-emerald-600/20 text-emerald-200'
+                        : 'border-amber-400/45 bg-amber-500/20 text-amber-200'
+                    }`}
+                  >
+                    {showSensitiveData ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <span>{showSensitiveData ? 'Hide Money & Details' : 'View Money & Details'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={onSeedDefaults}
                     className="px-3 py-2 rounded-lg border border-sky-400/30 bg-[#060d1b] text-xs font-semibold hover:bg-sky-950/40 cursor-pointer"
                   >
@@ -1281,36 +1313,36 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   {[
                     {
                       lbl: 'TOTAL PAID OUT',
-                      val: formatINR(hisab.totalPaidOut),
-                      sub: `${state.withdrawals.filter((w) => w.status === 'Paid').length} payouts settled`,
+                      val: maskMoney(hisab.totalPaidOut),
+                      sub: `${maskCount(state.withdrawals.filter((w) => w.status === 'Paid').length)} payouts settled`,
                       dot: 'bg-emerald-400',
                       border: 'border-t-emerald-400',
                     },
                     {
                       lbl: 'GMAIL PAID',
-                      val: formatINR(hisab.gmailPaid),
-                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'smart_gmail').length} tasks`,
+                      val: maskMoney(hisab.gmailPaid),
+                      sub: `${maskCount(state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'smart_gmail').length)} tasks`,
                       dot: 'bg-sky-400',
                       border: 'border-t-sky-400',
                     },
                     {
                       lbl: 'WHATSAPP PAID',
-                      val: formatINR(hisab.waPaid),
-                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'whatsapp_share').length} tasks`,
+                      val: maskMoney(hisab.waPaid),
+                      sub: `${maskCount(state.submissions.filter((s) => s.status === 'Approved' && s.taskCode === 'whatsapp_share').length)} tasks`,
                       dot: 'bg-teal-400',
                       border: 'border-t-teal-400',
                     },
                     {
                       lbl: 'OTHER / VIDEO PAID',
-                      val: formatINR(hisab.otherPaid),
-                      sub: `${state.submissions.filter((s) => s.status === 'Approved' && s.taskCode !== 'smart_gmail' && s.taskCode !== 'whatsapp_share').length} tasks`,
+                      val: maskMoney(hisab.otherPaid),
+                      sub: `${maskCount(state.submissions.filter((s) => s.status === 'Approved' && s.taskCode !== 'smart_gmail' && s.taskCode !== 'whatsapp_share').length)} tasks`,
                       dot: 'bg-purple-400',
                       border: 'border-t-purple-400',
                     },
                     {
                       lbl: 'PENDING QUEUE',
-                      val: formatINR(hisab.pendingTotal),
-                      sub: `${pendingSubs.length} tasks to review`,
+                      val: maskMoney(hisab.pendingTotal),
+                      sub: `${maskCount(pendingSubs.length)} tasks to review`,
                       dot: 'bg-amber-400',
                       border: 'border-t-amber-400',
                     },
@@ -1333,10 +1365,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               {/* 4 Centered KPI Stat Cards (Old Website Look) */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
-                  { label: 'Registered Users', val: String(state.users.length), cls: 'text-sky-400' },
-                  { label: 'Pending Submissions', val: String(pendingSubs.length), cls: 'text-amber-400' },
-                  { label: 'Pending Withdrawals', val: String(pendingWds.length), cls: 'text-rose-400' },
-                  { label: 'Total Paid Out', val: formatINR(hisab.totalPaidOut), cls: 'text-emerald-400' },
+                  { label: 'Registered Users', val: maskCount(state.users.length), cls: 'text-sky-400' },
+                  { label: 'Pending Submissions', val: maskCount(pendingSubs.length), cls: 'text-amber-400' },
+                  { label: 'Pending Withdrawals', val: maskCount(pendingWds.length), cls: 'text-rose-400' },
+                  { label: 'Total Paid Out', val: maskMoney(hisab.totalPaidOut), cls: 'text-emerald-400' },
                 ].map((kpi) => (
                   <div
                     key={kpi.label}
@@ -1901,7 +1933,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         )}
                         <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
                           <span className="truncate text-slate-500">{sub.taskCode}</span>
-                          <span className="font-bold tabular-nums">{formatINR(sub.creditedAmount ?? sub.amount)}</span>
+                          <span className="font-bold tabular-nums">{maskMoney(sub.creditedAmount ?? sub.amount)}</span>
                         </div>
                       </div>
                     );
@@ -2001,9 +2033,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         <td className="p-3 font-semibold">{w.userName}</td>
                         <td className="p-3">
                           <div className="font-bold">{w.method}</div>
-                          <div className="text-[11px] font-mono break-all text-slate-500">{w.destination}</div>
+                          <div className="text-[11px] font-mono break-all text-slate-500">{maskSensitiveText(w.destination, 'XXXXXXXXXXXX')}</div>
                         </td>
-                        <td className="p-3 font-bold tabular-nums">{formatINR(w.amount)}</td>
+                        <td className="p-3 font-bold tabular-nums">{maskMoney(w.amount)}</td>
                         <td className="p-3 font-bold">{w.status}</td>
                         <td className="p-3">
                           {w.status === 'Pending' ? (
@@ -2154,10 +2186,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           <td className="p-3">
                             <div className="font-bold text-white">{u.name}</div>
                             <div className="text-[11px] text-sky-300 truncate max-w-[220px]">
-                              {u.email || 'No Gmail'}
+                              {u.email ? (showSensitiveData ? u.email : maskEmail(u.email)) : 'No Gmail'}
                             </div>
                             <div className="text-[10px] text-emerald-300 font-mono">
-                              {u.phone || 'No Phone'}
+                              {u.phone ? maskSensitiveText(u.phone, 'XXXXXXXXXX') : 'No Phone'}
                               {u.joinedAt ? <span className="text-slate-400"> • Joined {u.joinedAt}</span> : null}
                             </div>
                             {st === 'suspended' && u.suspendedAt && (
@@ -2183,9 +2215,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               <option value="suspended">Suspended</option>
                             </select>
                           </td>
-                          <td className="p-3 font-bold tabular-nums text-white">{formatINR(u.balance)}</td>
-                          <td className="p-3 tabular-nums text-emerald-300">{formatINR(u.totalEarned)}</td>
-                          <td className="p-3 tabular-nums text-amber-300">{formatINR(wdTotal)}</td>
+                          <td className="p-3 font-bold tabular-nums text-white">{maskMoney(u.balance)}</td>
+                          <td className="p-3 tabular-nums text-emerald-300">{maskMoney(u.totalEarned)}</td>
+                          <td className="p-3 tabular-nums text-amber-300">{maskMoney(wdTotal)}</td>
                           <td className="p-3 font-mono text-[11px] whitespace-nowrap">
                             <span className="text-emerald-400">{appCount}</span>
                             <span className="text-slate-500"> / </span>
@@ -4466,6 +4498,15 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   </select>
                   <button
                     type="button"
+                    onClick={() => setShowSensitiveData((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/35 hover:bg-slate-800 cursor-pointer text-sky-200 text-xs font-bold"
+                    title={showSensitiveData ? 'Hide Money & Details' : 'View Money & Details'}
+                  >
+                    {showSensitiveData ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <span>{showSensitiveData ? 'Hide' : 'View'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setInspectUid(null)}
                     className="p-1.5 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer text-white"
                   >
@@ -4478,19 +4519,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Balance</div>
-                  <div className="font-bold text-sm tabular-nums text-white">{formatINR(inspectedUser.balance)}</div>
+                  <div className="font-bold text-sm tabular-nums text-white">{maskMoney(inspectedUser.balance)}</div>
                 </div>
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Total Earned</div>
-                  <div className="font-bold text-sm tabular-nums text-emerald-400">{formatINR(inspectedUser.totalEarned)}</div>
+                  <div className="font-bold text-sm tabular-nums text-emerald-400">{maskMoney(inspectedUser.totalEarned)}</div>
                 </div>
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Total Withdrawn</div>
-                  <div className="font-bold text-sm tabular-nums text-amber-400">{formatINR(uPaidWd)}</div>
+                  <div className="font-bold text-sm tabular-nums text-amber-400">{maskMoney(uPaidWd)}</div>
                 </div>
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Pending WD</div>
-                  <div className="font-bold text-sm tabular-nums text-sky-400">{formatINR(uPendWd)}</div>
+                  <div className="font-bold text-sm tabular-nums text-sky-400">{maskMoney(uPendWd)}</div>
                 </div>
                 <div className="p-2.5 rounded border border-sky-400/20 bg-[#030a17]">
                   <div className="text-[10px] text-slate-400">Tasks (A/P/R)</div>
