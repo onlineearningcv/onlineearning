@@ -41,7 +41,7 @@ import {
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
 import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
 import type { SiteLookMode } from '../data/themes';
-import { formatINR } from '../store/portalStore';
+import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
   AdminTab,
   NoticeCategory,
@@ -209,8 +209,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       return true;
     }
   });
-  const [userApkVerPush, setUserApkVerPush] = useState('v1.5.7');
-  const [adminApkVerPush, setAdminApkVerPush] = useState('v1.2.5');
+  const [userApkVerPush, setUserApkVerPush] = useState<string>(PORTAL_CONFIG.userApkVersion);
+  const [adminApkVerPush, setAdminApkVerPush] = useState<string>(PORTAL_CONFIG.adminApkVersion);
+  const [apkPushStatus, setApkPushStatus] = useState<string | null>(null);
   const [apkPushBusy, setApkPushBusy] = useState(false);
   const [showSensitiveData, setShowSensitiveData] = useState(false);
 
@@ -2847,14 +2848,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </label>
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <div className="font-bold text-emerald-300">Push Live APK Versions (Firebase RTDB Auto-Update)</div>
+                <div className="font-bold text-emerald-300">Push Live APK Versions (Auto-Update Sync)</div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <label className="block space-y-1">
                     <span className="font-semibold">Required User APK Version</span>
                     <input
                       value={userApkVerPush}
                       onChange={(e) => setUserApkVerPush(e.target.value)}
-                      placeholder="v1.5.5"
+                      placeholder={PORTAL_CONFIG.userApkVersion}
                       className="w-full px-3 py-1.5 rounded border border-emerald-400/30 bg-transparent font-mono"
                     />
                   </label>
@@ -2863,30 +2864,43 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <input
                       value={adminApkVerPush}
                       onChange={(e) => setAdminApkVerPush(e.target.value)}
-                      placeholder="v1.2.4"
+                      placeholder={PORTAL_CONFIG.adminApkVersion}
                       className="w-full px-3 py-1.5 rounded border border-sky-400/30 bg-transparent font-mono"
                     />
                   </label>
                 </div>
-                <button
-                  type="button"
-                  disabled={apkPushBusy}
-                  onClick={async () => {
-                    setApkPushBusy(true);
-                    try {
-                      await adminPushApkVersionsToRtdb(userApkVerPush.trim(), adminApkVerPush.trim());
-                      onToast(`Pushed live APK versions: User ${userApkVerPush} & Admin ${adminApkVerPush}`);
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : 'Failed to push APK versions');
-                    } finally {
-                      setApkPushBusy(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {apkPushBusy ? 'Pushing Versions...' : 'Push Live APK Versions Now'}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={apkPushBusy}
+                    onClick={async () => {
+                      setApkPushBusy(true);
+                      try {
+                        const res = await adminPushApkVersionsToRtdb(userApkVerPush.trim(), adminApkVerPush.trim());
+                        if (res.rtdbOk) {
+                          setApkPushStatus(`Firestore & RTDB updated (${userApkVerPush} / ${adminApkVerPush}). Both old & new APKs will prompt update.`);
+                          onToast(`Pushed ${userApkVerPush} & ${adminApkVerPush} to Firestore & RTDB!`);
+                        } else {
+                          setApkPushStatus(`Firestore updated (${userApkVerPush} / ${adminApkVerPush}) — v1.5.6+ APKs will update! Note: RTDB returned HTTP ${res.rtdbStatus} (for older v1.5.4 APKs, allow appVersion/adminAppVersion in Firebase Console RTDB Rules).`);
+                          onToast(`Firestore updated (${userApkVerPush}); RTDB returned ${res.rtdbStatus}`);
+                        }
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : 'Failed to push APK versions');
+                      } finally {
+                        setApkPushBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {apkPushBusy ? 'Pushing Versions...' : 'Push Live APK Versions Now'}
+                  </button>
+                </div>
+                {apkPushStatus && (
+                  <div className="p-2.5 rounded border border-sky-400/30 bg-[#030a17] text-[11px] text-sky-200 leading-relaxed">
+                    {apkPushStatus}
+                  </div>
+                )}
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 <div className="font-bold">Full-Screen Kill-Switch &amp; Overlay Previews</div>
@@ -3587,7 +3601,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download User APK (v1.5.4)
+                    <Download className="w-4 h-4" /> Download User APK ({PORTAL_CONFIG.userApkVersion})
                   </a>
                   <a
                     href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
@@ -3595,7 +3609,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
                   >
-                    <Download className="w-4 h-4" /> Download Admin APK (v1.2.3)
+                    <Download className="w-4 h-4" /> Download Admin APK ({PORTAL_CONFIG.adminApkVersion})
                   </a>
                   <a
                     href="/apk-register-preview.html"

@@ -3131,7 +3131,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.6');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.7');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 
@@ -3219,11 +3219,24 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
     try {
       final userVer = _userApkVerCtrl.text.trim();
       final adminVer = _adminApkVerCtrl.text.trim();
-      final uUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json');
-      final aUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json');
-      await http.put(uUrl, body: jsonEncode({'version': userVer, 'notes': 'Update $userVer available with Wallet tab & latest fixes.'}));
-      await http.put(aUrl, body: jsonEncode({'version': adminVer, 'notes': 'Update $adminVer available with Executive Command Center UI.'}));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('APK versions synced to RTDB!')));
+      await FirebaseFirestore.instance.collection('settings').doc('portal').set({
+        'userApkVersion': userVer,
+        'adminApkVersion': adminVer,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      final q = token != null && token.isNotEmpty ? '?auth=$token' : '';
+      final uUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json$q');
+      final aUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json$q');
+      final uRes = await http.put(uUrl, body: jsonEncode({'version': userVer, 'notes': 'Update $userVer available with online-first tasks & latest fixes.'}));
+      final aRes = await http.put(aUrl, body: jsonEncode({'version': adminVer, 'notes': 'Update $adminVer available with Executive Command Center UI.'}));
+      if (mounted) {
+        final msg = (uRes.statusCode == 200 && aRes.statusCode == 200)
+            ? 'Synced to BOTH Firestore & RTDB ($userVer / $adminVer)!'
+            : 'Firestore updated ($userVer / $adminVer)! RTDB returned ${uRes.statusCode}.';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
     } finally {

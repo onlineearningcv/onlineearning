@@ -435,8 +435,8 @@ export async function fetchPublicPortalData(): Promise<{
     if (setSnap.exists()) {
       const s = setSnap.data();
       settings = {
-        appVersion: String(s.appVersion || 'v11.1.1'),
-        versionDate: String(s.versionDate || '19 Dec 2026'),
+        appVersion: String(s.appVersion || 'v11.2.0'),
+        versionDate: String(s.versionDate || '26 Dec 2026'),
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
@@ -1131,8 +1131,8 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
       if (!snap.exists()) return;
       const s = snap.data();
       onData({
-        appVersion: String(s.appVersion || 'v11.1.1'),
-        versionDate: String(s.versionDate || '19 Dec 2026'),
+        appVersion: String(s.appVersion || 'v11.2.0'),
+        versionDate: String(s.versionDate || '26 Dec 2026'),
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
@@ -2233,7 +2233,7 @@ export async function adminSeedDefaultsToFirestore(): Promise<void> {
 export async function adminPushApkVersionsToRtdb(
   userVersion: string,
   adminVersion: string
-): Promise<void> {
+): Promise<{ firestoreOk: boolean; rtdbOk: boolean; rtdbStatus: number }> {
   await setDoc(
     doc(db, 'settings', 'portal'),
     {
@@ -2247,13 +2247,13 @@ export async function adminPushApkVersionsToRtdb(
   const token = await auth.currentUser?.getIdToken();
   const q = token ? `?auth=${encodeURIComponent(token)}` : '';
   const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
-  await Promise.all([
+  const [uRes, aRes] = await Promise.all([
     fetch(`${base}/appVersion.json${q}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         version: clampStr(userVersion, 24),
-        notes: `Update ${clampStr(userVersion, 24)} available with 60s creation timer, Secure Submitting & live IP/device verification.`,
+        notes: `Update ${clampStr(userVersion, 24)} available with online-first task sync, 60s creation timer, Secure Submitting & IP/device audit.`,
       }),
     }).catch(() => null),
     fetch(`${base}/adminAppVersion.json${q}`, {
@@ -2265,4 +2265,9 @@ export async function adminPushApkVersionsToRtdb(
       }),
     }).catch(() => null),
   ]);
+  return {
+    firestoreOk: true,
+    rtdbOk: Boolean(uRes?.ok && aRes?.ok),
+    rtdbStatus: uRes?.status ?? 0,
+  };
 }

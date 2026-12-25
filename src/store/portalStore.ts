@@ -20,8 +20,10 @@ export const WITHDRAWAL_METHOD_PRESETS = {
 } as const;
 
 export const PORTAL_CONFIG = {
-  appVersion: 'v11.1.1',
-  appFileName: 'OnlineEarning_v11.1.1.apk',
+  appVersion: 'v11.2.0',
+  appFileName: 'OnlineEarning_v11.2.0.apk',
+  userApkVersion: 'v1.5.7',
+  adminApkVersion: 'v1.2.6',
   appDownloadUrl: 'https://onlineearning.cv/services.html',
   tgChannel: 'https://t.me/onlineearningdesk',
   tgSupport: 'https://t.me/onlineearningcv',
@@ -492,8 +494,8 @@ export function createInitialState(): PortalState {
     ],
     contactMessages: [],
     settings: {
-      appVersion: 'v11.1.1',
-      versionDate: '20 Dec 2026',
+      appVersion: PORTAL_CONFIG.appVersion,
+      versionDate: '26 Dec 2026',
       withdrawalsEnabled: true,
       maintenanceMode: false,
       minWithdrawal: 100,

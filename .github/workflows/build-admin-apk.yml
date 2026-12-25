@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.2.5 — Reliable In-App OTA Update via Firestore + Authenticated RTDB + Cloud Recycle Bin + Old RTDB Sync + IP/Device Audit.
+          body: OE Admin APK v1.2.6 — Push Live APK Versions writes BOTH Firestore settings/portal + Authenticated RTDB + Cloud Recycle Bin + Old RTDB Sync + IP/Device Audit.
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
