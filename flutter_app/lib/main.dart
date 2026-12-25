@@ -1765,7 +1765,6 @@ class _TasksTabState extends State<_TasksTab> {
           label: const Text('Watch Video Tutorial'),
         ),
       ],
-      ),
     );
   }
 
@@ -2923,7 +2922,6 @@ class _InviteTab extends StatelessWidget {
           },
         ),
       ],
-      ),
     );
   }
 }
@@ -3294,7 +3292,6 @@ class _MyTab extends StatelessWidget {
           ),
         ),
       ],
-      ),
     );
   }
 
