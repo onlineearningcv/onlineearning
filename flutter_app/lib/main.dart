@@ -15,7 +15,7 @@ import 'firebase_options.dart';
 import 'security_guard.dart';
 
 // Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.5';
+const String kAppVersion = 'v1.5.6';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -699,20 +699,45 @@ class _MainHomeShellState extends State<MainHomeShell> {
 
   Future<void> _checkStrictUpdate({bool manual = false}) async {
     try {
-      final res = await http
-          .get(Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json'))
-          .timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return;
-      final raw = jsonDecode(res.body);
-      final ver = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-      final notes = raw is Map
-          ? (raw['notes'] ?? raw['message'] ?? 'A new version is required. Please update now to continue.').toString()
-          : 'A new version is required. Please update now to continue.';
-      final candidateUrl = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
-      // Security: allow ONLY official GitHub release URLs for OTA APK downloads
-      final apkUrl = candidateUrl.startsWith(kTrustedReleasePrefix)
-          ? candidateUrl
-          : OnlineEarningFirebaseOptions.apkDownloadUrl;
+      String ver = '';
+      String notes = 'A new version is required. Please update now to continue.';
+      String apkUrl = OnlineEarningFirebaseOptions.apkDownloadUrl;
+
+      // 1. Primary: Cloud Firestore settings/portal (public read allowed in rules, no 401!)
+      try {
+        final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get();
+        if (fsSnap.exists) {
+          final d = fsSnap.data() ?? {};
+          final fsVer = (d['userApkVersion'] ?? '').toString().trim();
+          if (fsVer.isNotEmpty) {
+            ver = fsVer;
+            notes = 'Update $fsVer is ready with latest features & security improvements.';
+          }
+        }
+      } catch (_) {}
+
+      // 2. Secondary/Override: Firebase RTDB earningPlatform/appVersion (with auth token)
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        final uri = Uri.parse(
+          '${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}',
+        );
+        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        if (res.statusCode == 200) {
+          final raw = jsonDecode(res.body);
+          final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
+          if (rtVer.isNotEmpty && rtVer != 'null') {
+            ver = rtVer;
+            if (raw is Map) {
+              notes = (raw['notes'] ?? raw['message'] ?? notes).toString();
+              final candidateUrl = (raw['apkUrl'] ?? '').toString().trim();
+              if (candidateUrl.startsWith(kTrustedReleasePrefix)) {
+                apkUrl = candidateUrl;
+              }
+            }
+          }
+        }
+      } catch (_) {}
 
       if (ver.isEmpty || ver == 'null') return;
       if (ver != kAppVersion) {

@@ -2231,30 +2231,6 @@ export async function adminPushApkVersionsToRtdb(
   userVersion: string,
   adminVersion: string
 ): Promise<void> {
-  const token = await auth.currentUser?.getIdToken();
-  const q = token ? `?auth=${encodeURIComponent(token)}` : '';
-  const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
-  const [uRes, aRes] = await Promise.all([
-    fetch(`${base}/appVersion.json${q}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        version: clampStr(userVersion, 24),
-        notes: `Update ${clampStr(userVersion, 24)} available with 60s creation timer, Secure Submitting & live IP/device verification.`,
-      }),
-    }),
-    fetch(`${base}/adminAppVersion.json${q}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        version: clampStr(adminVersion, 24),
-        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Cloud Recycle Bin, Old Portal RTDB Sync & Live Submitter IP/MAC audit.`,
-      }),
-    }),
-  ]);
-  if (!uRes.ok || !aRes.ok) {
-    throw new Error(`RTDB push failed (user: ${uRes.status}, admin: ${aRes.status}). Sign in as Admin.`);
-  }
   await setDoc(
     doc(db, 'settings', 'portal'),
     {
@@ -2264,4 +2240,26 @@ export async function adminPushApkVersionsToRtdb(
     },
     { merge: true }
   );
+
+  const token = await auth.currentUser?.getIdToken();
+  const q = token ? `?auth=${encodeURIComponent(token)}` : '';
+  const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
+  await Promise.all([
+    fetch(`${base}/appVersion.json${q}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        version: clampStr(userVersion, 24),
+        notes: `Update ${clampStr(userVersion, 24)} available with 60s creation timer, Secure Submitting & live IP/device verification.`,
+      }),
+    }).catch(() => null),
+    fetch(`${base}/adminAppVersion.json${q}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        version: clampStr(adminVersion, 24),
+        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Cloud Recycle Bin, Old Portal RTDB Sync & Live Submitter IP/MAC audit.`,
+      }),
+    }).catch(() => null),
+  ]);
 }

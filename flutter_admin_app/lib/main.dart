@@ -588,17 +588,40 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
 
   Future<void> _checkAdminUpdate({bool manual = false}) async {
     try {
-      final res = await http
-          .get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json'))
-          .timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return;
-      final raw = jsonDecode(res.body);
-      final ver = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-      final notes = raw is Map ? (raw['notes'] ?? 'New Admin APK update is ready.').toString() : 'New Admin APK update is ready.';
-      final candidate = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
-      final url = candidate.startsWith(AdminFirebaseOptions.trustedReleasePrefix)
-          ? candidate
-          : AdminFirebaseOptions.adminApkDownloadUrl;
+      String ver = '';
+      String notes = 'New Admin APK update is ready.';
+      String url = AdminFirebaseOptions.adminApkDownloadUrl;
+
+      try {
+        final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get();
+        if (fsSnap.exists) {
+          final fsVer = (fsSnap.data()?['adminApkVersion'] ?? '').toString().trim();
+          if (fsVer.isNotEmpty) {
+            ver = fsVer;
+            notes = 'Admin Update $fsVer is ready with Recycle Bin, RTDB Sync & Submitter Security Audit.';
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final token = await widget.adminUser.getIdToken();
+        final res = await http
+            .get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'))
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode == 200) {
+          final raw = jsonDecode(res.body);
+          final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
+          if (rtVer.isNotEmpty && rtVer != 'null') {
+            ver = rtVer;
+            if (raw is Map) {
+              notes = (raw['notes'] ?? notes).toString();
+              final candidate = (raw['apkUrl'] ?? '').toString().trim();
+              if (candidate.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) url = candidate;
+            }
+          }
+        }
+      } catch (_) {}
+
       if (ver.isEmpty || ver == 'null') return;
       if (ver != AdminFirebaseOptions.appVersion) {
         if (mounted) {
@@ -3108,7 +3131,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.5');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.6');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
 

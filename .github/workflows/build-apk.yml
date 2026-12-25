@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-apk
           name: Online Earning Native Flutter APK (Latest)
-          body: Online Earning User APK v1.5.5 — First-Copy 60s Gmail Creation Timer + Secure Submitting Verification Overlay + Live IP & Device ID Audit on Submissions + New Round-Cropped Logo + Anti-Spam & Full Details Gate.
+          body: Online Earning User APK v1.5.6 — Reliable In-App OTA Update via Firestore + Authenticated RTDB + 60s First-Copy Timer + Secure Submitting + IP/Device Audit.
           files: OnlineEarning.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
