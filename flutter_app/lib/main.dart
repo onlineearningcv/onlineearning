@@ -1571,7 +1571,6 @@ class _TasksTabState extends State<_TasksTab> {
                   : _buildTaskList(),
         ),
       ],
-      ),
     );
   }
 
