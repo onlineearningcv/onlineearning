@@ -25,6 +25,7 @@ import {
 } from '../firebase';
 import { createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import type {
+  AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
   ComplaintTicket,
@@ -33,6 +34,7 @@ import type {
   NoticeItem,
   RecycleItem,
   ReferralEntry,
+  RegisteredL1Device,
   SavedPaymentDetails,
   SpecialTaskConfig,
   SpecialTaskRequest,
@@ -2270,4 +2272,94 @@ export async function adminPushApkVersionsToRtdb(
     rtdbOk: Boolean(uRes?.ok && aRes?.ok),
     rtdbStatus: uRes?.status ?? 0,
   };
+}
+
+export const DEFAULT_ADMIN_BIOMETRIC_CONFIG: AdminBiometricConfig = {
+  enforceOnLogin: false,
+  devices: [],
+};
+
+export function subscribeAdminBiometricConfig(
+  onData: (cfg: AdminBiometricConfig, loaded: boolean) => void
+) {
+  return onSnapshot(
+    doc(db, 'admins', 'biometricLock'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_ADMIN_BIOMETRIC_CONFIG }, true);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      const rawDevices = Array.isArray(d.devices) ? d.devices : [];
+      const devices: RegisteredL1Device[] = rawDevices
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x) => ({
+          id: String(x.id || ''),
+          label: String(x.label || 'L1 Device'),
+          srno: String(x.srno || ''),
+          dc: String(x.dc || ''),
+          dpId: String(x.dpId || ''),
+          mi: String(x.mi || ''),
+          rdsId: String(x.rdsId || ''),
+          rdsVer: String(x.rdsVer || ''),
+          vendor: (x.vendor === 'Morpho' ? 'Morpho' : x.vendor === 'Mantra' ? 'Mantra' : 'L1 Device'),
+          lastQuality: x.lastQuality ? String(x.lastQuality) : undefined,
+          registeredAt: String(x.registeredAt || ''),
+          lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
+        }));
+      onData(
+        {
+          enforceOnLogin: Boolean(d.enforceOnLogin && devices.length > 0),
+          devices,
+          updatedAt: d.updatedAt ? formatTimestamp(d.updatedAt) : undefined,
+          lastVerifiedAt: d.lastVerifiedAt ? formatTimestamp(d.lastVerifiedAt) : undefined,
+          lastVerifiedDeviceSrno: d.lastVerifiedDeviceSrno ? String(d.lastVerifiedDeviceSrno) : undefined,
+        },
+        true
+      );
+    },
+    () => {
+      onData({ ...DEFAULT_ADMIN_BIOMETRIC_CONFIG }, true);
+    }
+  );
+}
+
+export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promise<void> {
+  try {
+    await setDoc(doc(db, 'admins', 'biometricLock'), {
+      enforceOnLogin: Boolean(cfg.enforceOnLogin && cfg.devices.length > 0),
+      devices: cfg.devices.slice(0, 10),
+      updatedAt: serverTimestamp(),
+      ...(cfg.lastVerifiedAt ? { lastVerifiedAt: cfg.lastVerifiedAt } : {}),
+      ...(cfg.lastVerifiedDeviceSrno ? { lastVerifiedDeviceSrno: clampStr(cfg.lastVerifiedDeviceSrno, 80) } : {}),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock');
+  }
+}
+
+export async function recordAdminBiometricUnlock(
+  cfg: AdminBiometricConfig,
+  device: RegisteredL1Device,
+  pidDigest: string
+): Promise<void> {
+  const stamp = nowLabel();
+  const nextDevices = cfg.devices.map((d) =>
+    d.id === device.id ? { ...d, lastVerifiedAt: stamp } : d
+  );
+  try {
+    await setDoc(
+      doc(db, 'admins', 'biometricLock'),
+      {
+        devices: nextDevices,
+        lastVerifiedAt: stamp,
+        lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80),
+        lastPidDigest: clampStr(pidDigest, 48),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // non-fatal
+  }
 }

@@ -14,10 +14,12 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Fingerprint,
   Flag,
   LayoutDashboard,
   Layers,
   ListChecks,
+  Lock,
   MailSearch,
   Menu,
   MessageSquare,
@@ -43,6 +45,7 @@ import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../serv
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
+  AdminBiometricConfig,
   AdminTab,
   NoticeCategory,
   PortalState,
@@ -59,6 +62,7 @@ import type {
   WorkerRecord,
 } from '../types';
 import { BrandMark } from './BrandMark';
+import { AdminBiometricManager } from './AdminBiometricModal';
 import { EmailTesterModal } from './EmailTesterModal';
 import type { ScreenPreviewMode } from './PortalOverlays';
 import type { MethodAvailability } from './WalletSection';
@@ -109,6 +113,9 @@ interface AdminDeskProps {
   onDeleteWithdrawal?: (wd: WithdrawalRecord) => void;
   onBulkDeleteRejectedWds?: () => void;
   onSyncOldPortalData?: () => Promise<void> | void;
+  bioConfig?: AdminBiometricConfig;
+  onSaveBioConfig?: (cfg: AdminBiometricConfig) => Promise<void>;
+  onLockAdmin?: () => void;
   onSeedDefaults: () => void;
   onToast: (msg: string) => void;
 }
@@ -181,6 +188,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onDeleteWithdrawal,
     onBulkDeleteRejectedWds,
     onSyncOldPortalData,
+    bioConfig,
+    onSaveBioConfig,
+    onLockAdmin,
     onSeedDefaults,
     onToast,
   } = props;
@@ -1151,6 +1161,34 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('settings')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
+              bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
+                ? 'border-emerald-400/50 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/35'
+                : 'border-sky-400/40 bg-sky-600/20 text-sky-200 hover:bg-sky-600/35'
+            }`}
+            title="Register & manage Mantra / Morpho L1 Biometric Admin Lock"
+          >
+            <Fingerprint className="w-3.5 h-3.5" />
+            <span>
+              {bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0 ? 'L1 Locked' : 'L1 Setup'}
+            </span>
+          </button>
+
+          {bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0 && onLockAdmin && (
+            <button
+              type="button"
+              onClick={onLockAdmin}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-400/50 bg-rose-600/20 text-rose-200 hover:bg-rose-600/35 text-xs font-bold cursor-pointer"
+              title="Lock Admin Panel now (require L1 finger scan)"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Lock</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowSensitiveData((v) => !v)}
@@ -2704,6 +2742,13 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {tab === 'settings' && (
             <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
+              {bioConfig && onSaveBioConfig && (
+                <AdminBiometricManager
+                  config={bioConfig}
+                  onSaveConfig={onSaveBioConfig}
+                  onToast={onToast}
+                />
+              )}
               {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}
               <div className="p-4 rounded-lg border border-sky-400/30 bg-[#030a17] space-y-4">
                 <div>

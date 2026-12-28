@@ -14,6 +14,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { AdminDesk } from './components/AdminDesk';
+import { AdminBiometricGate } from './components/AdminBiometricModal';
 import { AuthPortal } from './components/AuthPortal';
 import { triggerLogoRotate } from './components/BrandMark';
 import { Dashboard } from './components/Dashboard';
@@ -49,6 +50,7 @@ import {
 } from './data/themes';
 import { auth, googleProvider } from './firebase';
 import {
+  DEFAULT_ADMIN_BIOMETRIC_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
   DEFAULT_TELEGRAM_SETTINGS,
   adminAddNoticeDoc,
@@ -85,6 +87,8 @@ import {
   fetchPublicPortalData,
   flagOrBlockSuspiciousUserDoc,
   markMobileVerifiedDoc,
+  recordAdminBiometricUnlock,
+  saveAdminBiometricConfig,
   savePrivatePaymentDoc,
   saveUserProfileDoc,
   submitSpecialRequestDoc,
@@ -103,6 +107,7 @@ import {
   subscribeSpecialRequestForUser,
   subscribeSubmissions,
   subscribeTasks,
+  subscribeAdminBiometricConfig,
   subscribeTelegramSettingsAdmin,
   subscribeWithdrawals,
   subscribeWorkersAdmin,
@@ -112,6 +117,7 @@ import {
 } from './services/firestoreSync';
 import { createInitialState, nowLabel } from './store/portalStore';
 import type {
+  AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
   AppView,
@@ -215,6 +221,15 @@ export default function App() {
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
     DEFAULT_TELEGRAM_SETTINGS
   );
+  const [bioConfig, setBioConfig] = useState<AdminBiometricConfig>(DEFAULT_ADMIN_BIOMETRIC_CONFIG);
+  const [bioConfigLoaded, setBioConfigLoaded] = useState(false);
+  const [adminBioUnlocked, setAdminBioUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oe_admin_l1_unlocked_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [forceProfileOpen, setForceProfileOpen] = useState(false);
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
@@ -402,6 +417,14 @@ export default function App() {
         setWorkers([]);
         setSpecialRequest(null);
         setAllSpecialRequests([]);
+        setBioConfig(DEFAULT_ADMIN_BIOMETRIC_CONFIG);
+        setBioConfigLoaded(false);
+        setAdminBioUnlocked(false);
+        try {
+          sessionStorage.removeItem('oe_admin_l1_unlocked_v1');
+        } catch {
+          // ignore
+        }
         setAuthReady(true);
         return;
       }
@@ -454,6 +477,12 @@ export default function App() {
       unsubs.push(subscribeAllSpecialRequestsAdmin(setAllSpecialRequests));
       unsubs.push(subscribeTelegramSettingsAdmin(setTelegramSettings));
       unsubs.push(subscribeRecycleBinAdmin(setRecycleItems));
+      unsubs.push(
+        subscribeAdminBiometricConfig((cfg, loaded) => {
+          setBioConfig(cfg);
+          setBioConfigLoaded(loaded);
+        })
+      );
     }
 
     return () => {
@@ -568,6 +597,13 @@ export default function App() {
   const handleLogout = async () => {
     await signOut(auth);
     triggerLogoRotate();
+    setAdminBioUnlocked(false);
+    setBioConfigLoaded(false);
+    try {
+      sessionStorage.removeItem('oe_admin_l1_unlocked_v1');
+    } catch {
+      // ignore
+    }
     authGuardRef.current = { signedIn: false, isAdmin: false };
     navigateWithHistory('landing', undefined, true);
     showToast('Signed out securely');
@@ -1126,7 +1162,38 @@ export default function App() {
         />
       )}
 
-      {view === 'admin' && isAdmin && (
+      {view === 'admin' && isAdmin && !bioConfigLoaded && (
+        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+          <div className="w-10 h-10 rounded-full border-4 border-emerald-500/30 border-t-emerald-400 animate-spin" />
+          <span>Checking Mantra / Morpho L1 Security Lock...</span>
+        </div>
+      )}
+      {view === 'admin' &&
+        isAdmin &&
+        bioConfigLoaded &&
+        bioConfig.enforceOnLogin &&
+        bioConfig.devices.length > 0 &&
+        !adminBioUnlocked && (
+          <AdminBiometricGate
+            adminEmail={hydratedUser?.email || auth.currentUser?.email || ''}
+            config={bioConfig}
+            onUnlock={async (device, pidDigest) => {
+              await recordAdminBiometricUnlock(bioConfig, device, pidDigest);
+              try {
+                sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
+              } catch {
+                // ignore
+              }
+              setAdminBioUnlocked(true);
+              showToast(`Admin unlocked with ${device.label}`);
+            }}
+            onLogout={handleLogout}
+          />
+        )}
+      {view === 'admin' &&
+        isAdmin &&
+        bioConfigLoaded &&
+        (!bioConfig.enforceOnLogin || bioConfig.devices.length === 0 || adminBioUnlocked) && (
         <AdminDesk
           state={portalState}
           isDark={isDark}
@@ -1170,6 +1237,17 @@ export default function App() {
           onDeleteWithdrawal={handleDeleteWithdrawalToBin}
           onBulkDeleteRejectedWds={handleBulkDeleteRejectedWds}
           onSyncOldPortalData={handleSyncOldRtdbPending}
+          bioConfig={bioConfig}
+          onSaveBioConfig={saveAdminBiometricConfig}
+          onLockAdmin={() => {
+            try {
+              sessionStorage.removeItem('oe_admin_l1_unlocked_v1');
+            } catch {
+              // ignore
+            }
+            setAdminBioUnlocked(false);
+            showToast('Admin Panel locked — L1 finger scan required to unlock');
+          }}
           onSeedDefaults={handleSeedDefaults}
           onToast={showToast}
         />

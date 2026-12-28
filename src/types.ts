@@ -264,6 +264,29 @@ export interface RecycleItem {
   payload: unknown;
 }
 
+export interface RegisteredL1Device {
+  id: string;
+  label: string;
+  srno: string;
+  dc: string;
+  dpId: string;
+  mi: string;
+  rdsId: string;
+  rdsVer: string;
+  vendor: 'Mantra' | 'Morpho' | 'L1 Device';
+  lastQuality?: string;
+  registeredAt: string;
+  lastVerifiedAt?: string;
+}
+
+export interface AdminBiometricConfig {
+  enforceOnLogin: boolean;
+  devices: RegisteredL1Device[];
+  updatedAt?: string;
+  lastVerifiedAt?: string;
+  lastVerifiedDeviceSrno?: string;
+}
+
 export interface PortalState {
   users: UserAccount[];
   currentUserId: string | null;
