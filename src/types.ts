@@ -37,6 +37,7 @@ export type AdminTab =
   | 'workers_create'
   | 'workers_roster'
   | 'telegram'
+  | 'finger_setup'
   | 'settings'
   | 'recycle'
   | 'reports'
@@ -267,6 +268,7 @@ export interface RecycleItem {
 export interface RegisteredL1Device {
   id: string;
   label: string;
+  fingerSlotLabel?: string;
   srno: string;
   dc: string;
   dpId: string;
@@ -275,6 +277,10 @@ export interface RegisteredL1Device {
   rdsVer: string;
   vendor: 'Mantra' | 'Morpho' | 'L1 Device';
   lastQuality?: string;
+  lastNmPoints?: string;
+  fTypeUsed?: '2' | '0';
+  lastPidDigest?: string;
+  registeredByEmail?: string;
   registeredAt: string;
   lastVerifiedAt?: string;
 }
@@ -297,6 +303,9 @@ export interface AdminBiometricConfig {
   lastVerifiedAt?: string;
   lastVerifiedDeviceSrno?: string;
   lastVerifiedPasskeyLabel?: string;
+  lastPidDigest?: string;
+  lastVerifiedQuality?: string;
+  lastVerifiedNmPoints?: string;
 }
 
 export interface PortalState {

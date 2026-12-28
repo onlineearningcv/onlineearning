@@ -2299,6 +2299,7 @@ export function subscribeAdminBiometricConfig(
         .map((x) => ({
           id: String(x.id || ''),
           label: String(x.label || 'L1 Device'),
+          fingerSlotLabel: x.fingerSlotLabel ? String(x.fingerSlotLabel) : undefined,
           srno: String(x.srno || ''),
           dc: String(x.dc || ''),
           dpId: String(x.dpId || ''),
@@ -2307,6 +2308,10 @@ export function subscribeAdminBiometricConfig(
           rdsVer: String(x.rdsVer || ''),
           vendor: (x.vendor === 'Morpho' ? 'Morpho' : x.vendor === 'Mantra' ? 'Mantra' : 'L1 Device'),
           lastQuality: x.lastQuality ? String(x.lastQuality) : undefined,
+          lastNmPoints: x.lastNmPoints ? String(x.lastNmPoints) : undefined,
+          fTypeUsed: x.fTypeUsed === '0' ? '0' : x.fTypeUsed === '2' ? '2' : undefined,
+          lastPidDigest: x.lastPidDigest ? String(x.lastPidDigest) : undefined,
+          registeredByEmail: x.registeredByEmail ? String(x.registeredByEmail) : undefined,
           registeredAt: String(x.registeredAt || ''),
           lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
         }));
@@ -2332,6 +2337,9 @@ export function subscribeAdminBiometricConfig(
           lastVerifiedAt: d.lastVerifiedAt ? formatTimestamp(d.lastVerifiedAt) : undefined,
           lastVerifiedDeviceSrno: d.lastVerifiedDeviceSrno ? String(d.lastVerifiedDeviceSrno) : undefined,
           lastVerifiedPasskeyLabel: d.lastVerifiedPasskeyLabel ? String(d.lastVerifiedPasskeyLabel) : undefined,
+          lastPidDigest: d.lastPidDigest ? String(d.lastPidDigest) : undefined,
+          lastVerifiedQuality: d.lastVerifiedQuality ? String(d.lastVerifiedQuality) : undefined,
+          lastVerifiedNmPoints: d.lastVerifiedNmPoints ? String(d.lastVerifiedNmPoints) : undefined,
         },
         true
       );
@@ -2346,6 +2354,7 @@ function cleanDevicesForFirestore(devices: RegisteredL1Device[]): Record<string,
   return devices.slice(0, 10).map((d) => ({
     id: d.id,
     label: d.label,
+    ...(d.fingerSlotLabel ? { fingerSlotLabel: clampStr(d.fingerSlotLabel, 60) } : {}),
     srno: d.srno,
     dc: d.dc,
     dpId: d.dpId,
@@ -2355,6 +2364,10 @@ function cleanDevicesForFirestore(devices: RegisteredL1Device[]): Record<string,
     vendor: d.vendor,
     registeredAt: d.registeredAt,
     ...(d.lastQuality ? { lastQuality: d.lastQuality } : {}),
+    ...(d.lastNmPoints ? { lastNmPoints: d.lastNmPoints } : {}),
+    ...(d.fTypeUsed ? { fTypeUsed: d.fTypeUsed } : {}),
+    ...(d.lastPidDigest ? { lastPidDigest: clampStr(d.lastPidDigest, 48) } : {}),
+    ...(d.registeredByEmail ? { registeredByEmail: clampStr(d.registeredByEmail, 120) } : {}),
     ...(d.lastVerifiedAt ? { lastVerifiedAt: d.lastVerifiedAt } : {}),
   }));
 }
@@ -2383,6 +2396,9 @@ export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promi
       ...(cfg.lastVerifiedAt ? { lastVerifiedAt: cfg.lastVerifiedAt } : {}),
       ...(cfg.lastVerifiedDeviceSrno ? { lastVerifiedDeviceSrno: clampStr(cfg.lastVerifiedDeviceSrno, 80) } : {}),
       ...(cfg.lastVerifiedPasskeyLabel ? { lastVerifiedPasskeyLabel: clampStr(cfg.lastVerifiedPasskeyLabel, 80) } : {}),
+      ...(cfg.lastPidDigest ? { lastPidDigest: clampStr(cfg.lastPidDigest, 48) } : {}),
+      ...(cfg.lastVerifiedQuality ? { lastVerifiedQuality: clampStr(cfg.lastVerifiedQuality, 20) } : {}),
+      ...(cfg.lastVerifiedNmPoints ? { lastVerifiedNmPoints: clampStr(cfg.lastVerifiedNmPoints, 20) } : {}),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock');
@@ -2397,7 +2413,18 @@ export async function recordAdminBiometricUnlock(
 ): Promise<void> {
   const stamp = nowLabel();
   const nextDevices = device
-    ? cfg.devices.map((d) => (d.id === device.id ? { ...d, lastVerifiedAt: stamp } : d))
+    ? cfg.devices.map((d) =>
+        d.id === device.id
+          ? {
+              ...d,
+              lastVerifiedAt: stamp,
+              ...(device.lastQuality ? { lastQuality: device.lastQuality } : {}),
+              ...(device.lastNmPoints ? { lastNmPoints: device.lastNmPoints } : {}),
+              ...(device.fTypeUsed ? { fTypeUsed: device.fTypeUsed } : {}),
+              lastPidDigest: pidDigest || d.lastPidDigest,
+            }
+          : d
+      )
     : cfg.devices;
   const nextPasskeys = matchedPasskey
     ? (cfg.passkeys || []).map((p) => (p.id === matchedPasskey.id ? { ...p, lastVerifiedAt: stamp } : p))
@@ -2410,7 +2437,11 @@ export async function recordAdminBiometricUnlock(
         passkeys: cleanPasskeysForFirestore(nextPasskeys),
         lastVerifiedAt: stamp,
         ...(device
-          ? { lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80) }
+          ? {
+              lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80),
+              ...(device.lastQuality ? { lastVerifiedQuality: clampStr(device.lastQuality, 20) } : {}),
+              ...(device.lastNmPoints ? { lastVerifiedNmPoints: clampStr(device.lastNmPoints, 20) } : {}),
+            }
           : {}),
         ...(matchedPasskey
           ? { lastVerifiedPasskeyLabel: clampStr(matchedPasskey.label, 80) }

@@ -178,7 +178,14 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
       setStatusMsg(
         `Verified ${verifiedDev.label}${verifiedPasskey ? ` + ${verifiedPasskey.label}` : ''} (Quality: ${cap.qScore || 'OK'}). Unlocking Admin Command Center...`
       );
-      await onUnlock(verifiedDev, cap.pidDigest, verifiedPasskey);
+      const enrichedDev: RegisteredL1Device = {
+        ...verifiedDev,
+        lastQuality: cap.qScore || verifiedDev.lastQuality,
+        lastNmPoints: cap.nmPoints || verifiedDev.lastNmPoints,
+        fTypeUsed: cap.fTypeUsed || verifiedDev.fTypeUsed,
+        lastPidDigest: cap.pidDigest || verifiedDev.lastPidDigest,
+      };
+      await onUnlock(enrichedDev, cap.pidDigest, verifiedPasskey);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Biometric verification failed.');
     } finally {
@@ -232,7 +239,13 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
 
         {otherHostPasskeyOnly && (
           <div className="rounded-lg border border-amber-400/35 bg-amber-950/20 p-2.5 text-[11px] text-amber-200 leading-relaxed">
-            Passkey "{allPasskeys[0].rpId}" domain par bana hai. Unlock ke baad Settings mein "{currentHost}" ke liye bhi ek Passkey add karein.
+            Passkey "{allPasskeys[0].rpId}" domain par bana hai. Unlock ke baad Admin Finger Setup mein "{currentHost}" ke liye bhi ek Passkey add karein.
+          </div>
+        )}
+
+        {hasDevices && !passkeyRequired && !otherHostPasskeyOnly && (
+          <div className="rounded-lg border border-amber-400/45 bg-amber-950/30 p-2.5 text-[11px] text-amber-200 leading-relaxed">
+            ⚠️ <strong>Passkey Not Registered:</strong> Abhi sirf L1 hardware serial check ho raha hai, isliye L1 sensor par kisi bhi finger se scan pass ho sakta hai. Unlock ke baad <strong>Admin Finger Setup → Step A (Register My Passkey)</strong> zaroor ON karein!
           </div>
         )}
 
@@ -353,7 +366,24 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
   const [detected, setDetected] = useState<RdDeviceDetails | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [deviceLabel, setDeviceLabel] = useState('');
+  const [fingerSlotLabel, setFingerSlotLabel] = useState('Right Thumb (Admin)');
   const [lastProof, setLastProof] = useState<string | null>(null);
+  const [lastCapturedInfo, setLastCapturedInfo] = useState<{
+    fingerSlotLabel: string;
+    quality: string;
+    nmPoints: string;
+    fTypeUsed: '2' | '0';
+    pidDigest: string;
+    srno: string;
+    dc: string;
+    vendor: string;
+    mi: string;
+    dpId: string;
+    rdsId: string;
+    rdsVer: string;
+    capturedAt: string;
+    email: string;
+  } | null>(null);
 
   const [passkeyLabel, setPasskeyLabel] = useState('');
   const [pkBusy, setPkBusy] = useState(false);
@@ -470,9 +500,13 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         return;
       }
 
+      const enrolledEmail = auth.currentUser?.email || 'superadmin@onlineearning.cv';
+      const stamped = nowLabel();
+      const chosenFinger = fingerSlotLabel.trim() || 'Right Thumb (Admin)';
       const newEntry: RegisteredL1Device = {
         id: `L1-${serial.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)}`,
         label: deviceLabel.trim() || `${d.vendor} ${d.mi || 'L1'}`,
+        fingerSlotLabel: chosenFinger,
         srno: d.srno || serial,
         dc: d.dc || serial,
         dpId: d.dpId || d.vendor,
@@ -481,8 +515,12 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         rdsVer: d.rdsVer || '',
         vendor: d.vendor,
         lastQuality: cap.qScore || 'OK',
-        registeredAt: nowLabel(),
-        lastVerifiedAt: nowLabel(),
+        lastNmPoints: cap.nmPoints || '—',
+        fTypeUsed: cap.fTypeUsed,
+        lastPidDigest: cap.pidDigest,
+        registeredByEmail: enrolledEmail,
+        registeredAt: stamped,
+        lastVerifiedAt: stamped,
       };
 
       const filteredExisting = config.devices.filter(
@@ -495,14 +533,33 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         ...config,
         enforceOnLogin: true,
         devices: [newEntry, ...filteredExisting],
-        updatedAt: nowLabel(),
-        lastVerifiedAt: nowLabel(),
+        updatedAt: stamped,
+        lastVerifiedAt: stamped,
         lastVerifiedDeviceSrno: newEntry.srno,
+        lastPidDigest: cap.pidDigest,
+        lastVerifiedQuality: cap.qScore || 'OK',
+        lastVerifiedNmPoints: cap.nmPoints || '—',
       });
 
       setDetected(d);
+      setLastCapturedInfo({
+        fingerSlotLabel: chosenFinger,
+        quality: cap.qScore || 'OK',
+        nmPoints: cap.nmPoints || '—',
+        fTypeUsed: cap.fTypeUsed,
+        pidDigest: cap.pidDigest,
+        srno: newEntry.srno,
+        dc: newEntry.dc,
+        vendor: newEntry.vendor,
+        mi: newEntry.mi,
+        dpId: newEntry.dpId,
+        rdsId: newEntry.rdsId,
+        rdsVer: newEntry.rdsVer,
+        capturedAt: stamped,
+        email: enrolledEmail,
+      });
       setLastProof(
-        `Registered & Saved to Firestore! Serial: ${newEntry.srno} • Quality: ${cap.qScore || 'OK'} • Digest: ${cap.pidDigest}`
+        `Registered & Saved to Firestore! Serial: ${newEntry.srno} • Finger: ${chosenFinger} • Quality: ${cap.qScore || 'OK'} • Minutiae: ${cap.nmPoints || '—'}`
       );
       onToast(`${newEntry.vendor} L1 device Cloud Database mein register ho gaya!`);
     } catch (err) {
@@ -689,10 +746,10 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
 
       <div className="pt-1 border-t border-slate-800 space-y-3">
         <div className="font-extrabold text-sky-300 text-xs flex items-center gap-1.5">
-          <Usb className="w-3.5 h-3.5" /> Step B — Mantra / Morpho L1 Hardware Registration (127.0.0.1:11100–11105)
+          <Usb className="w-3.5 h-3.5" /> Step B — Mantra / Morpho L1 Hardware &amp; Admin Finger Capture (127.0.0.1:11100–11105)
         </div>
 
-      <div className="grid sm:grid-cols-2 gap-3">
+      <div className="grid sm:grid-cols-3 gap-3">
         <label className="block space-y-1">
           <span className="font-semibold text-slate-300">Device Nickname (Label)</span>
           <input
@@ -702,6 +759,20 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
             className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white"
           />
         </label>
+        <label className="block space-y-1">
+          <span className="font-semibold text-slate-300">Admin Finger Slot</span>
+          <select
+            value={fingerSlotLabel}
+            onChange={(e) => setFingerSlotLabel(e.target.value)}
+            className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white"
+          >
+            <option value="Right Thumb (Admin)">Right Thumb (Admin)</option>
+            <option value="Right Index Finger">Right Index Finger</option>
+            <option value="Left Thumb (Admin)">Left Thumb (Admin)</option>
+            <option value="Left Index Finger">Left Index Finger</option>
+            <option value="Custom Admin Finger">Custom Admin Finger</option>
+          </select>
+        </label>
         <div className="flex flex-wrap items-end gap-2">
           <button
             type="button"
@@ -710,7 +781,7 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
             className="px-3.5 py-2 rounded bg-[#0284C7] hover:bg-sky-500 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Usb className="w-3.5 h-3.5" />
-            {probing ? 'Scanning Ports...' : '1. Detect Localhost L1'}
+            {probing ? 'Scanning Ports...' : '1. Detect L1'}
           </button>
           <button
             type="button"
@@ -723,6 +794,59 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
           </button>
         </div>
       </div>
+
+      {lastCapturedInfo && (
+        <div className="rounded-xl border border-emerald-400/40 bg-emerald-950/25 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                <Fingerprint className="w-7 h-7" />
+              </div>
+              <div>
+                <div className="font-extrabold text-emerald-300 text-xs">
+                  Admin Finger Captured (L1 Telemetry Preview)
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Enrolled Finger: <strong className="text-white">{lastCapturedInfo.fingerSlotLabel}</strong> • {lastCapturedInfo.capturedAt}
+                </div>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-bold text-[10px]">
+              STQC L1 Hardware Proof Saved
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+            <div className="rounded border border-emerald-500/25 bg-[#030a17] p-2">
+              <span className="text-slate-400 block text-[10px]">Finger Quality</span>
+              <span className="text-emerald-300 font-bold">{lastCapturedInfo.quality}%</span>
+            </div>
+            <div className="rounded border border-emerald-500/25 bg-[#030a17] p-2">
+              <span className="text-slate-400 block text-[10px]">Minutiae Points</span>
+              <span className="text-white font-bold">{lastCapturedInfo.nmPoints}</span>
+            </div>
+            <div className="rounded border border-emerald-500/25 bg-[#030a17] p-2">
+              <span className="text-slate-400 block text-[10px]">PID Format</span>
+              <span className="text-sky-300 font-bold">fType={lastCapturedInfo.fTypeUsed}</span>
+            </div>
+            <div className="rounded border border-emerald-500/25 bg-[#030a17] p-2">
+              <span className="text-slate-400 block text-[10px]">Scanner</span>
+              <span className="text-white font-bold">{lastCapturedInfo.vendor} {lastCapturedInfo.mi}</span>
+            </div>
+          </div>
+
+          <div className="rounded border border-emerald-500/20 bg-[#030a17] px-3 py-2 text-[10px] font-mono text-slate-300 space-y-0.5 break-all">
+            <div>Hardware Serial: <span className="text-sky-300">{lastCapturedInfo.srno}</span> • DC: {lastCapturedInfo.dc}</div>
+            <div>RD Service: {lastCapturedInfo.rdsId || '—'} ({lastCapturedInfo.rdsVer || '—'}) • Provider: {lastCapturedInfo.dpId}</div>
+            <div>PID Proof Digest: <span className="text-emerald-300">{lastCapturedInfo.pidDigest}</span></div>
+            <div>Enrolled By: {lastCapturedInfo.email}</div>
+          </div>
+
+          <div className="rounded border border-amber-400/30 bg-amber-950/20 p-2 text-[11px] text-amber-200 leading-relaxed">
+            <strong>Important (L1 Privacy Lock):</strong> Mantra/Morpho L1 hardware UIDAI keys ke andar finger image (BMP) aur raw ISO template lock rakhta hai, isliye browser par photo ya 50% local finger similarity check L1 scan se impossible hai. Dusre logo ki finger rokne ke liye upar <strong>Step A (Personal Passkey)</strong> zaroor register karein!
+          </div>
+        </div>
+      )}
 
       {detected && (
         <div className="rounded-lg border border-sky-400/30 bg-[#030a17] p-3 grid sm:grid-cols-3 gap-2 font-mono text-[11px]">
@@ -762,8 +886,15 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
       )}
 
       <div className="space-y-2">
-        <div className="font-bold text-slate-300">
-          Saved L1 Devices in Database ({config.devices.length})
+        <div className="font-bold text-slate-300 flex flex-wrap items-center justify-between gap-2">
+          <span>Saved Admin Finger &amp; L1 Devices in Database ({config.devices.length})</span>
+          {config.lastVerifiedAt && (
+            <span className="text-[10px] font-mono text-emerald-300">
+              Last Login Unlock: {config.lastVerifiedAt}
+              {config.lastVerifiedPasskeyLabel ? ` • Passkey: ${config.lastVerifiedPasskeyLabel}` : ''}
+              {config.lastVerifiedQuality ? ` • Quality: ${config.lastVerifiedQuality}%` : ''}
+            </span>
+          )}
         </div>
         {config.devices.length === 0 ? (
           <div className="p-3 rounded border border-dashed border-sky-400/25 text-slate-400 text-center">
@@ -776,9 +907,14 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
                 key={d.id}
                 className="rounded-lg border border-sky-400/20 bg-[#030a17] p-3 flex flex-wrap items-center justify-between gap-2"
               >
-                <div className="space-y-0.5">
-                  <div className="font-bold text-white flex items-center gap-2">
+                <div className="space-y-1">
+                  <div className="font-bold text-white flex flex-wrap items-center gap-2">
                     <span>{d.label}</span>
+                    {d.fingerSlotLabel && (
+                      <span className="px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 text-[10px] font-bold">
+                        {d.fingerSlotLabel}
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
                       {d.vendor} • {d.mi}
                     </span>
@@ -786,10 +922,16 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
                   <div className="text-[11px] font-mono text-sky-300">
                     Serial: {d.srno} • DC: {d.dc}
                   </div>
+                  <div className="text-[10px] font-mono text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>Quality: {d.lastQuality || '—'}%</span>
+                    <span>Minutiae: {d.lastNmPoints || '—'}</span>
+                    <span>Format: fType={d.fTypeUsed || '2'}</span>
+                    {d.lastPidDigest && <span>Proof: {d.lastPidDigest}</span>}
+                  </div>
                   <div className="text-[10px] text-slate-400">
                     Registered: {d.registeredAt}
+                    {d.registeredByEmail ? ` (${d.registeredByEmail})` : ''}
                     {d.lastVerifiedAt ? ` • Last Scan: ${d.lastVerifiedAt}` : ''}
-                    {d.lastQuality ? ` • Quality: ${d.lastQuality}` : ''}
                   </div>
                 </div>
                 <button
