@@ -1115,6 +1115,73 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <Smartphone className="w-4 h-4 shrink-0" /> APK &amp; Testing
       </button>
 
+      {/* Quick Tools & Downloads (Moved from Header into 3-Line Menu) */}
+      <div className="pt-3 mt-3 border-t border-sky-400/20 space-y-1.5">
+        <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-sky-400/80">
+          Quick Tools &amp; APKs
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setEmailTesterSeed('');
+            setEmailTesterOpen(true);
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold text-slate-200 hover:bg-[#030a17] dark:hover:bg-slate-800 border border-sky-400/20 cursor-pointer transition-colors"
+          title="Email Format Tester"
+        >
+          <MailSearch className="w-4 h-4 shrink-0 text-sky-300" /> Email Tester
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setBroadcastOpen(true);
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold text-purple-200 bg-purple-600/15 hover:bg-purple-600/30 border border-purple-400/30 cursor-pointer transition-colors"
+          title="Broadcast instant announcement to all users"
+        >
+          <Bell className="w-4 h-4 shrink-0 text-purple-300" /> Broadcast Notice
+        </button>
+
+        <a
+          href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setMobileMenuOpen(false)}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-emerald-200 bg-emerald-600/15 hover:bg-emerald-600/30 border border-emerald-400/35 transition-colors"
+          title="Download User Android APK (OnlineEarning.apk)"
+        >
+          <Download className="w-4 h-4 shrink-0 text-emerald-300" /> User APK ({PORTAL_CONFIG.userApkVersion})
+        </a>
+
+        <a
+          href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setMobileMenuOpen(false)}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-sky-200 bg-sky-600/15 hover:bg-sky-600/30 border border-sky-400/35 transition-colors"
+          title="Download Admin Android APK (OnlineEarningAdmin.apk)"
+        >
+          <Download className="w-4 h-4 shrink-0 text-sky-300" /> Admin APK ({PORTAL_CONFIG.adminApkVersion})
+        </a>
+
+        <button
+          type="button"
+          onClick={() => navigate('reports')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer border transition-colors ${
+            tab === 'reports'
+              ? 'bg-[#0284C7] text-white border-sky-400'
+              : 'text-slate-200 hover:bg-[#030a17] dark:hover:bg-slate-800 border-sky-400/20'
+          }`}
+          title="Admin Reports & PDF Export"
+        >
+          <Printer className="w-4 h-4 shrink-0 text-sky-300" /> PDF Reports
+        </button>
+      </div>
+
       <div className="pt-3 mt-3 border-t border-sky-400/15">
         <button
           type="button"
@@ -1133,22 +1200,23 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   return (
     <div className="min-h-screen bg-[#030a17] dark:bg-[#060d1b] text-white dark:text-slate-100 flex flex-col">
       {/* Sticky Command Center Header */}
-      <header className="sticky top-0 z-30 h-14 bg-[#060d1b] dark:bg-slate-950/95 border-b border-sky-400/25 dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-2 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-14 bg-[#060d1b] dark:bg-slate-950/95 border-b border-sky-400/25 dark:border-sky-400/20 px-3 sm:px-5 flex items-center justify-between gap-3 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="lg:hidden p-1.5 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer"
-            aria-label="Toggle admin menu"
+            className="lg:hidden p-2 rounded border border-sky-400/30 bg-[#0b182f] hover:bg-sky-500/20 text-sky-200 cursor-pointer shrink-0"
+            aria-label="Open admin 3-line menu"
+            title="Open Admin Menu (Tester, Broadcast, APKs, PDF)"
           >
             <Menu className="w-4 h-4" />
           </button>
           <div className="gpe-brand-logo-slot shrink-0">
             <BrandMark className="h-9 w-auto" />
           </div>
-          <div className="truncate">
-            <div className="font-bold text-sm leading-none truncate">OnlineEarning Admin</div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+          <div className="min-w-0">
+            <div className="font-bold text-sm text-white leading-tight truncate">OnlineEarning Admin</div>
+            <div className="text-[10px] text-slate-400 truncate mt-0.5">
               Command Center • {state.settings.appVersion}
             </div>
           </div>
@@ -1166,11 +1234,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowSensitiveData((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
               showSensitiveData
                 ? 'border-emerald-400/50 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/35'
                 : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
@@ -1179,56 +1247,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           >
             {showSensitiveData ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             <span>{showSensitiveData ? 'Hide Data' : 'View Data'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEmailTesterSeed('');
-              setEmailTesterOpen(true);
-            }}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
-            title="Email Format Tester"
-          >
-            <MailSearch className="w-3.5 h-3.5" /> Tester
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBroadcastOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-purple-400/40 bg-purple-600/20 text-purple-200 text-xs font-bold hover:bg-purple-600/35 cursor-pointer"
-            title="Broadcast instant announcement to all users"
-          >
-            Broadcast
-          </button>
-
-          <a
-            href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-emerald-400/40 bg-emerald-600/20 text-emerald-200 text-xs font-bold hover:bg-emerald-600/35"
-            title="Download User Android APK (OnlineEarning.apk)"
-          >
-            User APK
-          </a>
-
-          <a
-            href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/40 bg-sky-600/20 text-sky-200 text-xs font-bold hover:bg-sky-600/35"
-            title="Download Admin Android APK (OnlineEarningAdmin.apk)"
-          >
-            Admin APK
-          </a>
-
-          <button
-            type="button"
-            onClick={() => navigate('reports')}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-400/25 dark:border-slate-700 text-xs font-semibold hover:bg-[#030a17] dark:hover:bg-slate-800 cursor-pointer"
-            title="Admin Reports & PDF Export"
-          >
-            <Printer className="w-3.5 h-3.5" /> PDF
           </button>
 
           <button
@@ -1250,7 +1268,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-500/50 bg-rose-600/20 hover:bg-rose-600 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-rose-500/50 bg-rose-600/20 hover:bg-rose-600 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
             title="Logout Admin & open Admin Login Portal"
           >
             <LogOut className="w-3.5 h-3.5" />

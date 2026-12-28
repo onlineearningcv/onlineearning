@@ -411,9 +411,9 @@ _ExtractedFaceFrame? _extractFaceFeatures(Face face, _PackedCameraFrame frame, i
   final geom = <double>[];
   const lmkTypes = [
     FaceLandmarkType.noseBase,
-    FaceLandmarkType.mouthLeft,
-    FaceLandmarkType.mouthRight,
-    FaceLandmarkType.mouthBottom,
+    FaceLandmarkType.leftMouth,
+    FaceLandmarkType.rightMouth,
+    FaceLandmarkType.bottomMouth,
     FaceLandmarkType.leftCheek,
     FaceLandmarkType.rightCheek,
     FaceLandmarkType.leftEar,
@@ -433,9 +433,9 @@ _ExtractedFaceFrame? _extractFaceFeatures(Face face, _PackedCameraFrame frame, i
 
   // Structural facial proportions
   final nNose = toFaceFrame(nose.x, nose.y);
-  final mL = face.landmarks[FaceLandmarkType.mouthLeft]?.position;
-  final mR = face.landmarks[FaceLandmarkType.mouthRight]?.position;
-  final mB = face.landmarks[FaceLandmarkType.mouthBottom]?.position;
+  final mL = face.landmarks[FaceLandmarkType.leftMouth]?.position;
+  final mR = face.landmarks[FaceLandmarkType.rightMouth]?.position;
+  final mB = face.landmarks[FaceLandmarkType.bottomMouth]?.position;
   double mouthWidth = 0.0;
   double mouthDrop = 0.0;
   if (mL != null && mR != null) {
