@@ -15,6 +15,7 @@ import {
 } from 'firebase/auth';
 import { AdminDesk } from './components/AdminDesk';
 import { AdminBiometricGate } from './components/AdminBiometricModal';
+import { AdminPortalLogin } from './components/AdminPortalLogin';
 import { AuthPortal } from './components/AuthPortal';
 import { triggerLogoRotate } from './components/BrandMark';
 import { Dashboard } from './components/Dashboard';
@@ -48,7 +49,8 @@ import {
   type PlatformThemeId,
   type SiteLookMode,
 } from './data/themes';
-import { auth, googleProvider } from './firebase';
+import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
+import type { RdCaptureResult } from './services/rdService';
 import {
   DEFAULT_ADMIN_BIOMETRIC_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
@@ -154,8 +156,23 @@ function viewToPath(view: AppView, authMode: AuthMode): string {
 }
 
 export default function App() {
-  const [view, setView] = useState<AppView>('landing');
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [view, setView] = useState<AppView>(() => {
+    try {
+      const p = window.location.pathname.toLowerCase();
+      if (p === '/admin' || p === '/admin/') return 'admin';
+      if (p === '/login' || p === '/register') return 'auth';
+    } catch {
+      // ignore
+    }
+    return 'landing';
+  });
+  const [authMode, setAuthMode] = useState<AuthMode>(() => {
+    try {
+      return window.location.pathname.toLowerCase() === '/register' ? 'signup' : 'login';
+    } catch {
+      return 'login';
+    }
+  });
   const [toast, setToast] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
@@ -234,6 +251,7 @@ export default function App() {
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
   const burstTimestampsRef = useRef<number[]>([]);
+  const pendingAdminCaptureRef = useRef<RdCaptureResult | null>(null);
 
   // Refs for popstate auth guard
   const authGuardRef = useRef({ signedIn: false, isAdmin: false });
@@ -260,13 +278,9 @@ export default function App() {
   const navigateWithHistory = useCallback(
     (nextView: AppView, nextAuthMode?: AuthMode, replace = false) => {
       const mode = nextAuthMode ?? authMode;
-      // Strict auth guard: never expose dashboard or admin when logged out
+      // Strict auth guard: never expose dashboard when logged out;
+      // /admin renders AdminPortalLogin when logged out and AdminDesk when verified as Admin
       if (nextView === 'dashboard' && !authGuardRef.current.signedIn) {
-        setView('landing');
-        window.history.replaceState({ view: 'landing' }, '', '/');
-        return;
-      }
-      if (nextView === 'admin' && (!authGuardRef.current.signedIn || !authGuardRef.current.isAdmin)) {
         setView('landing');
         window.history.replaceState({ view: 'landing' }, '', '/');
         return;
@@ -304,12 +318,8 @@ export default function App() {
           setView('landing');
           window.history.replaceState({ view: 'landing' }, '', '/');
         }
-      } else if (path === '/admin') {
-        if (signedIn && adminFlag) setView('admin');
-        else {
-          setView('landing');
-          window.history.replaceState({ view: 'landing' }, '', '/');
-        }
+      } else if (path === '/admin' || path === '/admin/') {
+        setView('admin');
       } else {
         setView('landing');
       }
@@ -594,9 +604,10 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (stayOnAdminLogin = false) => {
     await signOut(auth);
     triggerLogoRotate();
+    pendingAdminCaptureRef.current = null;
     setAdminBioUnlocked(false);
     setBioConfigLoaded(false);
     try {
@@ -605,9 +616,128 @@ export default function App() {
       // ignore
     }
     authGuardRef.current = { signedIn: false, isAdmin: false };
-    navigateWithHistory('landing', undefined, true);
-    showToast('Signed out securely');
+    navigateWithHistory(stayOnAdminLogin ? 'admin' : 'landing', undefined, true);
+    showToast(stayOnAdminLogin ? 'Admin signed out securely' : 'Signed out securely');
   };
+
+  const handleAdminPasswordLogin = async (email: string, password: string): Promise<string | null> => {
+    setAuthBusy(true);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const { profile, isAdmin: adminFlag } = await ensureUserProfile(cred.user);
+      if (!adminFlag) {
+        await signOut(auth);
+        return 'Unauthorized account. Only Super Admin credentials can access the Admin Portal.';
+      }
+      setIsAdmin(true);
+      setCurrentUser(profile);
+      setProfileChecked(true);
+      authGuardRef.current = { signedIn: true, isAdmin: true };
+      navigateWithHistory('admin');
+      showToast(`Welcome Admin, ${profile.name}`);
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Admin authentication failed.';
+      return msg.replace('Firebase: ', '');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleAdminGoogleLogin = async (capturedRd?: RdCaptureResult | null): Promise<string | null> => {
+    setAuthBusy(true);
+    try {
+      if (capturedRd && capturedRd.success) {
+        pendingAdminCaptureRef.current = capturedRd;
+      }
+      const cred = await signInWithPopup(auth, googleProvider);
+      const { profile, isAdmin: adminFlag } = await ensureUserProfile(cred.user);
+      if (!adminFlag) {
+        pendingAdminCaptureRef.current = null;
+        await signOut(auth);
+        return `Unauthorized Google account (${cred.user.email || 'unknown'}). Only ${ADMIN_EMAIL} is allowed.`;
+      }
+      setIsAdmin(true);
+      setCurrentUser(profile);
+      setProfileChecked(true);
+      authGuardRef.current = { signedIn: true, isAdmin: true };
+      navigateWithHistory('admin');
+      showToast(`Admin verified: ${profile.name}`);
+      return null;
+    } catch (err) {
+      pendingAdminCaptureRef.current = null;
+      const msg = err instanceof Error ? err.message : 'Google Admin sign-in failed.';
+      if (msg.includes('popup-closed-by-user')) return 'Sign-in popup was closed before completing.';
+      if (msg.includes('popup-blocked')) {
+        return 'Popup was blocked by your browser. Please allow popups and try again.';
+      }
+      return msg;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleBiometricSessionUnlock = async (capturedRd: RdCaptureResult): Promise<string | null> => {
+    const activeEmail = auth.currentUser?.email?.toLowerCase();
+    if (!activeEmail || activeEmail !== ADMIN_EMAIL || !isAdmin) {
+      return 'NEED_FIREBASE_AUTH';
+    }
+    pendingAdminCaptureRef.current = capturedRd;
+    return null;
+  };
+
+  useEffect(() => {
+    if (!isAdmin || !bioConfigLoaded || !pendingAdminCaptureRef.current) return;
+    const cap = pendingAdminCaptureRef.current;
+    pendingAdminCaptureRef.current = null;
+
+    if (!bioConfig.enforceOnLogin || bioConfig.devices.length === 0) {
+      setAdminBioUnlocked(true);
+      return;
+    }
+
+    const matchedDev = bioConfig.devices.find((d) => {
+      const cSr = (cap.device.srno || '').trim().toUpperCase();
+      const cDc = (cap.device.dc || '').trim().toUpperCase();
+      const dSr = (d.srno || '').trim().toUpperCase();
+      const dDc = (d.dc || '').trim().toUpperCase();
+      return (Boolean(cSr && dSr && cSr === dSr)) || (Boolean(cDc && dDc && cDc === dDc));
+    });
+
+    if (!matchedDev) {
+      showToast('Hardware Mismatch: Captured L1 scanner Admin DB mein registered nahi hai.');
+      return;
+    }
+
+    const currentHost = window.location.hostname || 'localhost';
+    const hasHostPasskey =
+      Boolean(bioConfig.requirePasskeyWithL1) &&
+      (bioConfig.passkeys || []).some((p) => !p.rpId || p.rpId === currentHost);
+
+    if (hasHostPasskey) {
+      showToast('L1 Hardware Verified! Personal Passkey verify karke unlock karein.');
+      return;
+    }
+
+    recordAdminBiometricUnlock(
+      bioConfig,
+      {
+        ...matchedDev,
+        lastQuality: cap.qScore || matchedDev.lastQuality,
+        lastNmPoints: cap.nmPoints || matchedDev.lastNmPoints,
+        fTypeUsed: cap.fTypeUsed || matchedDev.fTypeUsed,
+        lastPidDigest: cap.pidDigest || matchedDev.lastPidDigest,
+      },
+      cap.pidDigest
+    ).catch(() => {});
+    try {
+      sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
+    } catch {
+      // ignore
+    }
+    setAdminBioUnlocked(true);
+    showToast(`Admin unlocked via Biometric (${matchedDev.label})`);
+  }, [isAdmin, bioConfigLoaded, bioConfig]);
 
   const handleSaveProfile = async (payload: {
     name: string;
@@ -1145,7 +1275,7 @@ export default function App() {
           onSwitchToAdmin={() => {
             if (isAdmin) navigateWithHistory('admin');
           }}
-          onLogout={handleLogout}
+          onLogout={() => handleLogout(false)}
           onSubmitTask={handleSubmitTask}
           onToggleSpecialBox={handleToggleSpecialBox}
           onSubmitSpecialRequest={handleSubmitSpecialRequest}
@@ -1162,6 +1292,23 @@ export default function App() {
         />
       )}
 
+      {view === 'admin' && !authReady && (
+        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+          <div className="w-10 h-10 rounded-full border-4 border-indigo-500/30 border-t-indigo-400 animate-spin" />
+          <span>Loading Secure Admin Portal...</span>
+        </div>
+      )}
+      {view === 'admin' && authReady && !isAdmin && (
+        <AdminPortalLogin
+          busy={authBusy}
+          currentNonAdminEmail={hydratedUser?.email || auth.currentUser?.email || null}
+          onPasswordLogin={handleAdminPasswordLogin}
+          onGoogleAdminLogin={handleAdminGoogleLogin}
+          onBiometricSessionUnlock={handleBiometricSessionUnlock}
+          onSignOutCurrent={() => handleLogout(true)}
+          onBackPublic={() => navigateWithHistory('landing')}
+        />
+      )}
       {view === 'admin' && isAdmin && !bioConfigLoaded && (
         <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-emerald-500/30 border-t-emerald-400 animate-spin" />
@@ -1192,7 +1339,7 @@ export default function App() {
                   : `Admin unlocked with ${device.label}`
               );
             }}
-            onLogout={handleLogout}
+            onLogout={() => handleLogout(true)}
           />
         )}
       {view === 'admin' &&
@@ -1247,6 +1394,7 @@ export default function App() {
           onSyncOldPortalData={handleSyncOldRtdbPending}
           bioConfig={bioConfig}
           onSaveBioConfig={saveAdminBiometricConfig}
+          onLogout={() => handleLogout(true)}
           onLockAdmin={() => {
             try {
               sessionStorage.removeItem('oe_admin_l1_unlocked_v1');
@@ -1261,7 +1409,7 @@ export default function App() {
         />
       )}
 
-      {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && !(view === 'admin' && isAdmin) && (
+      {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && view !== 'admin' && (
         <PublicLayout
           currentView={view}
           onNavigate={(v) => navigateWithHistory(v)}

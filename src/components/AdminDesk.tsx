@@ -20,6 +20,7 @@ import {
   Layers,
   ListChecks,
   Lock,
+  LogOut,
   MailSearch,
   Menu,
   MessageSquare,
@@ -116,6 +117,7 @@ interface AdminDeskProps {
   bioConfig?: AdminBiometricConfig;
   onSaveBioConfig?: (cfg: AdminBiometricConfig) => Promise<void>;
   onLockAdmin?: () => void;
+  onLogout: () => void;
   onSeedDefaults: () => void;
   onToast: (msg: string) => void;
 }
@@ -191,6 +193,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     bioConfig,
     onSaveBioConfig,
     onLockAdmin,
+    onLogout,
     onSeedDefaults,
     onToast,
   } = props;
@@ -1146,6 +1149,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       >
         <Smartphone className="w-4 h-4 shrink-0" /> APK &amp; Testing
       </button>
+
+      <div className="pt-3 mt-3 border-t border-sky-400/15">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            onLogout();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded font-bold text-rose-300 bg-rose-600/15 hover:bg-rose-600 hover:text-white border border-rose-500/35 cursor-pointer transition-colors"
+        >
+          <LogOut className="w-4 h-4 shrink-0" /> Admin Logout
+        </button>
+      </div>
     </nav>
   );
 
@@ -1305,6 +1321,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             className="hidden md:inline-flex items-center px-2.5 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
           >
             Site
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-500/50 bg-rose-600/20 hover:bg-rose-600 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+            title="Logout Admin & open Admin Login Portal"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Logout</span>
           </button>
         </div>
       </header>
