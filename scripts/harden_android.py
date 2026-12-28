@@ -19,10 +19,16 @@ with open(manifest_path, "r", encoding="utf-8") as f:
 
 manifest = re.sub(r'android:label="[^"]*"', f'android:label="{APP_LABEL}"', manifest, count=1)
 
-for perm in [
+perms = [
     "android.permission.INTERNET",
     "android.permission.REQUEST_INSTALL_PACKAGES",
-]:
+]
+if os.path.exists("pubspec.yaml"):
+    with open("pubspec.yaml", "r", encoding="utf-8") as pf:
+        if "camera:" in pf.read():
+            perms.append("android.permission.CAMERA")
+
+for perm in perms:
     if perm not in manifest:
         manifest = manifest.replace(
             "<application",
@@ -62,6 +68,13 @@ proguard_rules = """# Flutter wrapper & embedding
 -keep class sk.fourq.otaupdate.** { *; }
 -keep class androidx.core.content.FileProvider { *; }
 -dontwarn sk.fourq.otaupdate.**
+
+# Google ML Kit Face Detection & CameraX keep rules
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_face.** { *; }
+-keepclassmembers class * { @com.google.mlkit.** <methods>; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { public <init>(); }
+-dontwarn com.google.mlkit.**
 
 # Play Core deferred components (referenced by Flutter embedding)
 -dontwarn com.google.android.play.core.**

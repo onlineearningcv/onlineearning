@@ -14,12 +14,10 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Fingerprint,
   Flag,
   LayoutDashboard,
   Layers,
   ListChecks,
-  Lock,
   LogOut,
   MailSearch,
   Menu,
@@ -46,7 +44,6 @@ import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../serv
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
-  AdminBiometricConfig,
   AdminTab,
   NoticeCategory,
   PortalState,
@@ -63,7 +60,6 @@ import type {
   WorkerRecord,
 } from '../types';
 import { BrandMark } from './BrandMark';
-import { AdminBiometricManager } from './AdminBiometricModal';
 import { EmailTesterModal } from './EmailTesterModal';
 import type { ScreenPreviewMode } from './PortalOverlays';
 import type { MethodAvailability } from './WalletSection';
@@ -114,9 +110,6 @@ interface AdminDeskProps {
   onDeleteWithdrawal?: (wd: WithdrawalRecord) => void;
   onBulkDeleteRejectedWds?: () => void;
   onSyncOldPortalData?: () => Promise<void> | void;
-  bioConfig?: AdminBiometricConfig;
-  onSaveBioConfig?: (cfg: AdminBiometricConfig) => Promise<void>;
-  onLockAdmin?: () => void;
   onLogout: () => void;
   onSeedDefaults: () => void;
   onToast: (msg: string) => void;
@@ -190,9 +183,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onDeleteWithdrawal,
     onBulkDeleteRejectedWds,
     onSyncOldPortalData,
-    bioConfig,
-    onSaveBioConfig,
-    onLockAdmin,
     onLogout,
     onSeedDefaults,
     onToast,
@@ -204,7 +194,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
         'users', 'complaints', 'affiliate', 'workers_create', 'workers_roster',
-        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
+        'telegram', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
     } catch {
@@ -1041,35 +1031,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
       <button
         type="button"
-        onClick={() => navigate('finger_setup')}
-        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
-          tab === 'finger_setup'
-            ? 'bg-[#0284C7] text-white'
-            : 'hover:bg-[#030a17] dark:hover:bg-slate-800 text-emerald-300'
-        }`}
-      >
-        <span className="inline-flex items-center gap-2.5">
-          <Fingerprint className="w-4 h-4 shrink-0" /> Admin Finger Setup
-        </span>
-        {bioConfig?.enforceOnLogin ? (
-          Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0 ? (
-            <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-bold">
-              ISO
-            </span>
-          ) : bioConfig.requirePasskeyWithL1 && (bioConfig.passkeys?.length || 0) > 0 ? (
-            <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-bold">
-              2FA
-            </span>
-          ) : (
-            <span className="px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 text-[9px] font-bold">
-              !
-            </span>
-          )
-        ) : null}
-      </button>
-
-      <button
-        type="button"
         onClick={() => navigate('settings')}
         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
           tab === 'settings'
@@ -1206,52 +1167,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => navigate('finger_setup')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
-              bioConfig?.enforceOnLogin &&
-              ((Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0) ||
-                (bioConfig.requirePasskeyWithL1 && (bioConfig.passkeys?.length || 0) > 0))
-                ? 'border-emerald-400/50 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/35'
-                : bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
-                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-                  : 'border-sky-400/40 bg-sky-600/20 text-sky-200 hover:bg-sky-600/35'
-            }`}
-            title="Open Admin Finger Setup & Finger Info"
-          >
-            <Fingerprint className="w-3.5 h-3.5" />
-            <span>
-              {bioConfig?.enforceOnLogin &&
-              Boolean(bioConfig.requireMfs100Match ?? true) &&
-              (bioConfig.mfs100Fingers?.length || 0) > 0
-                ? 'MFS 1:1 Locked'
-                : bioConfig?.enforceOnLogin &&
-                    bioConfig.requirePasskeyWithL1 &&
-                    (bioConfig.passkeys?.length || 0) > 0
-                  ? 'Double Locked'
-                  : bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
-                    ? 'L1 Only ⚠️'
-                    : 'Finger Setup'}
-            </span>
-          </button>
-
-          {bioConfig?.enforceOnLogin &&
-            ((bioConfig?.devices.length || 0) > 0 ||
-              (Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0) ||
-              (Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) &&
-            onLockAdmin && (
-            <button
-              type="button"
-              onClick={onLockAdmin}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-400/50 bg-rose-600/20 text-rose-200 hover:bg-rose-600/35 text-xs font-bold cursor-pointer"
-              title="Lock Admin Panel now (require L1 finger scan)"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Lock</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setShowSensitiveData((v) => !v)}
@@ -2811,63 +2726,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
-          {/* 12B. ADMIN FINGER SETUP & FINGER INFO */}
-          {tab === 'finger_setup' && (
-            <div className="max-w-3xl oe-theme-card rounded border border-emerald-400/30 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h1 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Fingerprint className="w-5 h-5 text-emerald-400" /> Admin Finger Setup &amp; Biometric Info
-                  </h1>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Personal Passkey (Windows Hello / Phone Finger) aur Mantra/Morpho L1 Hardware Telemetry yahan configure karein.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('settings')}
-                  className="px-3 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-sky-300 font-bold cursor-pointer"
-                >
-                  Open Portal Settings →
-                </button>
-              </div>
-
-              {bioConfig && onSaveBioConfig ? (
-                <AdminBiometricManager
-                  config={bioConfig}
-                  onSaveConfig={onSaveBioConfig}
-                  onToast={onToast}
-                />
-              ) : (
-                <div className="p-4 rounded border border-amber-400/30 bg-amber-950/20 text-amber-200">
-                  Biometric config loader initialize ho raha hai...
-                </div>
-              )}
-            </div>
-          )}
-
           {/* 13. SETTINGS */}
           {tab === 'settings' && (
             <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
-              <div className="p-4 rounded-lg border border-emerald-400/30 bg-[#030a17] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-bold text-sm text-emerald-300 flex items-center gap-1.5">
-                    <Fingerprint className="w-4 h-4" /> Admin Finger Setup &amp; Finger Info
-                  </div>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
-                    Saved devices: {bioConfig?.devices.length || 0} • Passkeys: {bioConfig?.passkeys?.length || 0} •{' '}
-                    {bioConfig?.requirePasskeyWithL1 ? 'Double Lock Active ✅' : 'Passkey Not Registered ⚠️'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('finger_setup')}
-                  className="px-3.5 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                >
-                  Open Finger Setup →
-                </button>
-              </div>
               {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}
               <div className="p-4 rounded-lg border border-sky-400/30 bg-[#030a17] space-y-4">
                 <div>

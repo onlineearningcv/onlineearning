@@ -1,70 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2,
   Eye,
   EyeOff,
-  Fingerprint,
   Globe,
   KeyRound,
   Lock,
-  LogOut,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import { ADMIN_EMAIL } from '../firebase';
-import {
-  captureMfs100Finger,
-  discoverMfs100Service,
-  verifyAgainstSavedMfs100Fingers,
-  type Mfs100CaptureResult,
-  type Mfs100DeviceInfo,
-} from '../services/mfs100Service';
-import {
-  captureRdFinger,
-  discoverRdService,
-  type RdCaptureResult,
-  type RdDeviceDetails,
-} from '../services/rdService';
-import { verifyAdminPasskey } from '../services/webAuthnService';
-import { nowLabel } from '../store/portalStore';
-import type {
-  AdminBiometricConfig,
-  RegisteredL1Device,
-  RegisteredPasskey,
-} from '../types';
 import { BrandMark } from './BrandMark';
 
-export type AdminBiometricLoginCapture =
-  | { kind: 'mfs100'; capture: Mfs100CaptureResult }
-  | { kind: 'rd'; capture: RdCaptureResult };
-
-type LoginTabMode = 'biometric' | 'otp_password';
 type LangMode = 'en' | 'hi';
 
 interface AdminPortalLoginProps {
-  stage: 'step1_credentials' | 'step2_verify';
   busy: boolean;
-  verifiedAdminEmail?: string;
   currentNonAdminEmail?: string | null;
-  bioConfig?: AdminBiometricConfig;
-  // Stage 1 actions (before Firebase Admin Auth succeeds)
-  onStep1PasswordSignIn: (email: string, password: string) => Promise<string | null>;
-  onStep1GoogleSignIn: () => Promise<string | null>;
+  onPasswordLogin: (email: string, password: string) => Promise<string | null>;
+  onGoogleLogin: () => Promise<string | null>;
   onSignOutUser?: () => Promise<void>;
   onBackPublic: () => void;
-  // Stage 2 actions (after Firebase Admin Auth succeeds)
-  onStage2BiometricUnlock?: (
-    device: RegisteredL1Device,
-    pidDigest: string,
-    matchedPasskey?: RegisteredPasskey | null,
-    matchedMfsFingerId?: string | null
-  ) => Promise<void> | void;
-  onStage2PasswordReauth?: (password: string) => Promise<string | null>;
-  onStage2GoogleReauth?: () => Promise<string | null>;
-  onAdminLogout?: () => void;
 }
 
 const CAPTCHA_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -82,16 +39,6 @@ function resolveAdminEmailInput(raw: string): string {
   if (!clean) return '';
   if (clean === 'admin' || clean === 'superadmin') return ADMIN_EMAIL;
   return clean;
-}
-
-function matchesRegisteredDevice(live: RdDeviceDetails, reg: RegisteredL1Device): boolean {
-  const liveSr = (live.srno || '').trim().toUpperCase();
-  const liveDc = (live.dc || '').trim().toUpperCase();
-  const regSr = (reg.srno || '').trim().toUpperCase();
-  const regDc = (reg.dc || '').trim().toUpperCase();
-  if (regSr && liveSr && regSr === liveSr) return true;
-  if (regDc && liveDc && regDc === liveDc) return true;
-  return false;
 }
 
 function drawCaptchaCanvas(canvas: HTMLCanvasElement | null, code: string) {
@@ -137,90 +84,57 @@ function drawCaptchaCanvas(canvas: HTMLCanvasElement | null, code: string) {
 }
 
 export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
-  stage,
   busy,
-  verifiedAdminEmail,
   currentNonAdminEmail,
-  bioConfig,
-  onStep1PasswordSignIn,
-  onStep1GoogleSignIn,
+  onPasswordLogin,
+  onGoogleLogin,
   onSignOutUser,
   onBackPublic,
-  onStage2BiometricUnlock,
-  onStage2PasswordReauth,
-  onStage2GoogleReauth,
-  onAdminLogout,
 }) => {
   const [lang, setLang] = useState<LangMode>('en');
-  const [tab, setTab] = useState<LoginTabMode>('biometric');
-
-  // Shared / Step 1 & Step 2 fields
-  const [emailInput, setEmailInput] = useState(verifiedAdminEmail || '');
+  const [emailInput, setEmailInput] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
 
-  // CAPTCHA state
   const [captchaCode, setCaptchaCode] = useState(() => makeCaptchaCode(5));
   const [captchaInput, setCaptchaInput] = useState('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Biometric discovery & capture state
-  const [rdProbing, setRdProbing] = useState(false);
-  const [rdCapturing, setRdCapturing] = useState(false);
-  const [discoveredDevice, setDiscoveredDevice] = useState<RdDeviceDetails | null>(null);
-  const [mfsDevice, setMfsDevice] = useState<Mfs100DeviceInfo | null>(null);
-  const [rdModalOpen, setRdModalOpen] = useState(false);
-  const [capturedBio, setCapturedBio] = useState<AdminBiometricLoginCapture | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const isHi = lang === 'hi';
 
-  useEffect(() => {
-    if (verifiedAdminEmail) {
-      setEmailInput(verifiedAdminEmail);
-    }
-  }, [verifiedAdminEmail]);
-
   const refreshCaptcha = useCallback(() => {
-    const next = makeCaptchaCode(5);
-    setCaptchaCode(next);
+    setCaptchaCode(makeCaptchaCode(5));
     setCaptchaInput('');
   }, []);
 
   useEffect(() => {
-    if (stage === 'step2_verify' && tab === 'otp_password') {
-      drawCaptchaCanvas(canvasRef.current, captchaCode);
-    }
-  }, [stage, tab, captchaCode]);
+    drawCaptchaCanvas(canvasRef.current, captchaCode);
+  }, [captchaCode]);
 
   const handleReset = () => {
-    if (stage === 'step1_credentials') setEmailInput('');
+    setEmailInput('');
     setPassword('');
     setCaptchaInput('');
-    setDiscoveredDevice(null);
-    setMfsDevice(null);
-    setCapturedBio(null);
     setErrorMsg(null);
-    setInfoMsg(null);
     refreshCaptcha();
   };
 
-  // ---------- STAGE 1: Gmail + Password / Google (Like User Login) ----------
-  const handleStep1Submit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     const resolved = resolveAdminEmailInput(emailInput);
     if (!resolved) {
-      setErrorMsg(isHi ? 'Kripya apna Admin Gmail daalein.' : 'Please enter Admin Gmail address.');
+      setErrorMsg(isHi ? 'Kripya Admin Gmail daalein.' : 'Please enter Admin Gmail.');
       return;
     }
     if (resolved !== ADMIN_EMAIL) {
       setErrorMsg(
         isHi
-          ? 'Yeh sahi Admin Gmail nahi hai. Sirf authorized Admin login kar sakte hain.'
-          : 'Invalid Admin Gmail. Only authorized Admin can access this portal.'
+          ? 'Authorized Admin Gmail sahi nahi hai.'
+          : 'Unauthorized Gmail. Only Super Admin can log in here.'
       );
       return;
     }
@@ -228,269 +142,15 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
       setErrorMsg(isHi ? 'Kripya Password daalein.' : 'Please enter Password.');
       return;
     }
-    setSubmitting(true);
-    try {
-      const err = await onStep1PasswordSignIn(resolved, password);
-      if (err) {
-        setErrorMsg(err);
-      } else {
-        setPassword('');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // ---------- STAGE 2: Device Verify + Biometric Capture + Final Unlock ----------
-  const handleVerifyBiometricDevice = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setRdProbing(true);
-    try {
-      const mfs = await discoverMfs100Service();
-      if (mfs && mfs.ready) {
-        setMfsDevice(mfs);
-        setDiscoveredDevice(null);
-        setCapturedBio(null);
-        setRdModalOpen(true);
-        setInfoMsg(
-          isHi
-            ? `MFS100 Local Match SDK तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें।`
-            : `MFS100 Local Match SDK ready (${mfs.serialNo || 'USB'}). Please capture biometric.`
-        );
-        return;
-      }
-
-      const disc = await discoverRdService();
-      const dev = disc.readyDevice || disc.notReadyDevice;
-      if (!dev) {
-        setDiscoveredDevice(null);
-        setMfsDevice(mfs && !mfs.ready ? mfs : null);
-        setErrorMsg(
-          mfs && !mfs.ready
-            ? `${mfs.make} ${mfs.model} mila (${mfs.baseUrl}), lekin status ${mfs.errorCode}: ${mfs.errorDescription}`
-            : isHi
-              ? 'Na MFS100 Service (8003/8004) aur na RD Service (11100–11105) mili. Scanner USB lagakar service chalu karein.'
-              : 'No MFS100 Service (8003/8004) or RD Service (11100–11105) found. Connect scanner and start service.'
-        );
-        return;
-      }
-      if (dev.rdStatus !== 'READY') {
-        setDiscoveredDevice(dev);
-        setMfsDevice(null);
-        setErrorMsg(
-          isHi
-            ? `${dev.vendor} RD Service mila (${dev.baseUrl}), lekin device READY nahi hai (${dev.rdStatus}).`
-            : `${dev.vendor} RD Service found at ${dev.baseUrl}, but device status is ${dev.rdStatus}.`
-        );
-        return;
-      }
-      setMfsDevice(null);
-      setDiscoveredDevice(dev);
-      setCapturedBio(null);
-      setRdModalOpen(true);
-      setInfoMsg(
-        isHi
-          ? 'RD Service mil gaya. Ab Capture Biometric dabayein.'
-          : 'RD Service discovered. Please capture biometric.'
-      );
-    } finally {
-      setRdProbing(false);
-    }
-  };
-
-  const handleCaptureBiometric = async () => {
-    if (!mfsDevice && !discoveredDevice) {
-      await handleVerifyBiometricDevice();
-      return;
-    }
-    setErrorMsg(null);
-    setRdCapturing(true);
-    try {
-      if (mfsDevice) {
-        const minQ = bioConfig?.mfs100MinQuality ?? 50;
-        const cap = await captureMfs100Finger(mfsDevice.baseUrl, minQ, 15);
-        if (!cap.success) {
-          setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
-          return;
-        }
-        setCapturedBio({ kind: 'mfs100', capture: cap });
-        setInfoMsg(
-          isHi
-            ? `Finger कैप्चर हुई (Quality: ${cap.quality}%)। अब Verify & Login दबाएँ।`
-            : `Finger captured (Quality: ${cap.quality}%). Click Verify & Login now.`
-        );
-        return;
-      }
-
-      if (discoveredDevice) {
-        const cap = await captureRdFinger(discoveredDevice);
-        if (!cap.success) {
-          setErrorMsg(`Finger Capture Failed (${cap.errCode}): ${cap.errInfo}`);
-          return;
-        }
-        setCapturedBio({ kind: 'rd', capture: cap });
-        setInfoMsg(
-          isHi
-            ? `Biometric कैप्चर हुआ (Quality: ${cap.qScore || 'OK'}%)। अब Verify & Login दबाएँ।`
-            : `Biometric captured (Quality: ${cap.qScore || 'OK'}%). Click Verify & Login now.`
-        );
-      }
-    } finally {
-      setRdCapturing(false);
-    }
-  };
-
-  const handleStage2BiometricLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    if (!capturedBio || !capturedBio.capture.success) {
-      setErrorMsg(
-        isHi
-          ? 'Pehle Verify Biometric Device aur Capture Biometric poora karein.'
-          : 'Please verify device and capture biometric finger first.'
-      );
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const cfg = bioConfig;
-      const currentHost = window.location.hostname || 'localhost';
-      const allPasskeys = cfg?.passkeys || [];
-      const hostPasskeys = allPasskeys.filter((p) => !p.rpId || p.rpId === currentHost);
-      const passkeyRequired = Boolean(cfg?.requirePasskeyWithL1 && hostPasskeys.length > 0);
-      const mfsFingers = cfg?.mfs100Fingers || [];
-      const mfsRequired = Boolean((cfg?.requireMfs100Match ?? true) && mfsFingers.length > 0);
-
-      // 1) Verify Personal Passkey immediately on click if Double-Lock enabled
-      let matchedPasskey: RegisteredPasskey | null = null;
-      if (passkeyRequired) {
-        const pk = await verifyAdminPasskey(hostPasskeys);
-        if (!pk.ok || !pk.matched) {
-          setErrorMsg(pk.error || 'Personal Passkey verification fail ho gaya.');
-          return;
-        }
-        matchedPasskey = pk.matched;
-      }
-
-      // 2) If MFS100 ISO 1:1 Match is required, run /mfs100/verify & reject Wrong Finger!
-      if (mfsRequired) {
-        if (capturedBio.kind !== 'mfs100') {
-          setErrorMsg('MFS100 ISO 1:1 Lock active hai — MFS100 device se finger scan karein.');
-          return;
-        }
-        const minQ = cfg?.mfs100MinQuality ?? 50;
-        if (capturedBio.capture.quality < minQ) {
-          setErrorMsg(`Finger quality (${capturedBio.capture.quality}%) minimum ${minQ}% se kam hai.`);
-          return;
-        }
-        const vr = await verifyAgainstSavedMfs100Fingers(
-          capturedBio.capture.baseUrl,
-          capturedBio.capture.isoTemplate,
-          mfsFingers
-        );
-        if (!vr.matched || !vr.matchedFinger) {
-          setErrorMsg(
-            vr.error ||
-              '❌ WRONG FINGER! Yeh finger saved Admin ISO template se match nahi hui — Login Rejected.'
-          );
-          return;
-        }
-        await onStage2BiometricUnlock?.(
-          {
-            id: `MFS100-${capturedBio.capture.serialNo || 'LOCAL'}`,
-            label: `${capturedBio.capture.make} ${capturedBio.capture.model}`,
-            fingerSlotLabel: vr.matchedFinger.fingerSlotLabel,
-            srno: capturedBio.capture.serialNo || 'MFS100',
-            dc: capturedBio.capture.baseUrl,
-            dpId: 'MFS100-LOCAL',
-            mi: capturedBio.capture.model || 'MFS100',
-            rdsId: 'MFS100ClientService',
-            rdsVer: '1.0',
-            vendor: 'Mantra',
-            lastQuality: String(capturedBio.capture.quality),
-            registeredAt: nowLabel(),
-            lastVerifiedAt: nowLabel(),
-          },
-          `mfs_${vr.matchedFinger.id}`,
-          matchedPasskey,
-          vr.matchedFinger.id
-        );
-        return;
-      }
-
-      // 3) Standard RD Service L1 hardware verification
-      if (capturedBio.kind === 'rd') {
-        const cap = capturedBio.capture;
-        const devices = cfg?.devices || [];
-        if (devices.length > 0) {
-          const matchedDev = devices.find((d) => matchesRegisteredDevice(cap.device, d));
-          if (!matchedDev) {
-            setErrorMsg(
-              'Hardware Mismatch! Connected biometric device Admin Database mein registered nahi hai.'
-            );
-            return;
-          }
-          await onStage2BiometricUnlock?.(
-            {
-              ...matchedDev,
-              lastQuality: cap.qScore || matchedDev.lastQuality,
-              lastNmPoints: cap.nmPoints || matchedDev.lastNmPoints,
-              fTypeUsed: cap.fTypeUsed || matchedDev.fTypeUsed,
-              lastPidDigest: cap.pidDigest || matchedDev.lastPidDigest,
-            },
-            cap.pidDigest,
-            matchedPasskey
-          );
-          return;
-        }
-      }
-
-      await onStage2BiometricUnlock?.(
-        {
-          id: 'VERIFIED-SCAN',
-          label: 'Admin Biometric',
-          srno: capturedBio.kind === 'mfs100' ? capturedBio.capture.serialNo : capturedBio.capture.device.srno,
-          dc: '',
-          dpId: '',
-          mi: '',
-          rdsId: '',
-          rdsVer: '',
-          vendor: 'Mantra',
-          registeredAt: nowLabel(),
-          lastVerifiedAt: nowLabel(),
-        },
-        capturedBio.kind === 'rd' ? capturedBio.capture.pidDigest : 'mfs_verified',
-        matchedPasskey
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleStage2PasswordOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    const resolved = resolveAdminEmailInput(emailInput);
-    if (!resolved || resolved !== ADMIN_EMAIL) {
-      setErrorMsg(isHi ? 'Valid Admin Gmail daalein.' : 'Enter valid Admin Gmail.');
-      return;
-    }
-    if (!password) {
-      setErrorMsg(isHi ? 'Password daalein.' : 'Enter password.');
-      return;
-    }
     if (captchaInput.trim().toUpperCase() !== captchaCode) {
-      setErrorMsg(isHi ? 'Captcha galat hai.' : 'Invalid Captcha. Try again.');
+      setErrorMsg(isHi ? 'Captcha galat hai. Phir se try karein.' : 'Invalid Captcha code.');
       refreshCaptcha();
       return;
     }
+
     setSubmitting(true);
     try {
-      const err = onStage2PasswordReauth
-        ? await onStage2PasswordReauth(password)
-        : null;
+      const err = await onPasswordLogin(resolved, password);
       if (err) {
         setErrorMsg(err);
         refreshCaptcha();
@@ -502,7 +162,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#030a17] text-white">
-      {/* Left Dark Showcase Panel */}
+      {/* Left Dark Gradient Showcase */}
       <div className="relative lg:w-1/2 min-h-[210px] lg:min-h-screen bg-gradient-to-br from-[#07112b] via-[#131d47] to-[#271659] border-b lg:border-b-0 lg:border-r border-indigo-400/25 flex flex-col items-center justify-center p-8 overflow-hidden select-none">
         <div className="pointer-events-none absolute -top-24 -right-20 w-80 h-80 rounded-full bg-sky-500/15 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-20 w-80 h-80 rounded-full bg-violet-500/20 blur-2xl" />
@@ -516,13 +176,9 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
               Online Earning Desk
             </h1>
             <p className="text-xs sm:text-sm text-sky-200 font-medium">
-              {stage === 'step1_credentials'
-                ? isHi
-                  ? 'चरण 1: पहले सही Admin Gmail और Password से लॉगिन करें'
-                  : 'Step 1: Sign in with Admin Gmail & Password first'
-                : isHi
-                  ? 'चरण 2: अब Biometric या Password/OTP से Admin अनलॉक करें'
-                  : 'Step 2: Complete Biometric or Password Verification'}
+              {isHi
+                ? 'एडमिन कमांड सेंटर • Gmail, Password एवं Google सुरक्षा लॉगिन'
+                : 'Administration & Verification Command Center'}
             </p>
           </div>
           <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-slate-900/80 border border-emerald-400/40 text-xs font-extrabold tracking-[0.18em] uppercase text-emerald-300 shadow-lg">
@@ -532,30 +188,17 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
         </div>
       </div>
 
-      {/* Right High-Contrast Dark Card Area */}
+      {/* Right High-Contrast Dark Card */}
       <div className="flex-1 flex flex-col items-center justify-center p-5 sm:p-10 bg-[#030a17]">
-        <div className="w-full max-w-[445px] rounded-3xl bg-[#071226] border border-sky-400/35 shadow-[0_24px_80px_rgba(2,132,199,0.22)] p-6 sm:p-8 space-y-5">
-          {/* Top Bar */}
+        <div className="w-full max-w-[440px] rounded-3xl bg-[#071226] border border-sky-400/35 shadow-[0_24px_80px_rgba(2,132,199,0.22)] p-6 sm:p-8 space-y-5">
           <div className="flex items-center justify-between gap-2">
-            {stage === 'step2_verify' && onAdminLogout ? (
-              <button
-                type="button"
-                onClick={onAdminLogout}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600 border border-rose-400/50 text-rose-200 hover:text-white text-xs font-bold cursor-pointer transition-colors"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                {isHi ? 'लॉगआउट' : 'Admin Logout'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onBackPublic}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-600 text-sky-200 text-xs font-bold cursor-pointer"
-              >
-                ← {isHi ? 'वेबसाइट' : 'Public Site'}
-              </button>
-            )}
-
+            <button
+              type="button"
+              onClick={onBackPublic}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-600 text-sky-200 text-xs font-bold cursor-pointer"
+            >
+              ← {isHi ? 'वेबसाइट' : 'Public Site'}
+            </button>
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
@@ -566,7 +209,6 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
             </button>
           </div>
 
-          {/* Center Welcome Header */}
           <div className="flex flex-col items-center text-center space-y-2.5">
             <div className="w-16 h-16 rounded-full bg-sky-500/15 border border-sky-400/40 flex items-center justify-center shadow-[0_0_24px_rgba(56,189,248,0.2)]">
               <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0284C7] to-[#6366F1] flex items-center justify-center text-white shadow-lg">
@@ -575,28 +217,17 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
             </div>
             <div>
               <h2 className="text-2xl font-extrabold text-white">
-                {stage === 'step1_credentials'
-                  ? isHi
-                    ? 'Admin Gmail लॉगिन'
-                    : 'Admin Sign In'
-                  : isHi
-                    ? 'स्वागत है • वेरिफाई करें'
-                    : 'Welcome • Verify Access'}
+                {isHi ? 'Admin लॉगिन' : 'Admin Sign In'}
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                {stage === 'step1_credentials'
-                  ? isHi
-                    ? 'सही Gmail और Password डालें, उसके बाद Biometric विंडो खुलेगी'
-                    : 'Enter Admin Gmail & Password first to unlock the Biometric / OTP window'
-                  : isHi
-                    ? 'नीचे से Biometric या Password/OTP से एडमिन डेस्क खोलें'
-                    : 'Choose Biometric or Password / OTP below to open Admin Desk'}
+                {isHi
+                  ? 'Gmail + Password से लॉगिन करें (Face Lock OTP APK में उपलब्ध है)'
+                  : 'Sign in with Super Admin Gmail & Password or Google'}
               </p>
             </div>
           </div>
 
-          {/* Warning if logged in as normal non-admin user */}
-          {stage === 'step1_credentials' && currentNonAdminEmail && (
+          {currentNonAdminEmail && (
             <div className="rounded-xl border border-amber-400/50 bg-amber-950/40 p-3 text-xs text-amber-200 space-y-2">
               <div className="font-semibold">
                 {isHi
@@ -615,18 +246,6 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
             </div>
           )}
 
-          {/* Step 1 Verified Indicator in Stage 2 */}
-          {stage === 'step2_verify' && verifiedAdminEmail && (
-            <div className="rounded-xl border border-emerald-400/40 bg-emerald-950/35 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
-              <span className="truncate font-semibold">
-                ✅ Gmail Verified: <strong className="text-white">{verifiedAdminEmail}</strong>
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[10px] font-bold shrink-0">
-                STEP 2
-              </span>
-            </div>
-          )}
-
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/55 bg-rose-950/45 p-3 text-xs text-rose-200 flex items-start gap-2 font-medium">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -634,413 +253,118 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
             </div>
           )}
 
-          {/* ================= STAGE 1: USER-STYLE GMAIL + PASSWORD LOGIN ================= */}
-          {stage === 'step1_credentials' ? (
-            <form onSubmit={handleStep1Submit} className="space-y-4">
-              <label className="block space-y-1.5">
-                <span className="text-xs font-bold text-sky-200 block">
-                  {isHi ? 'Admin Gmail पता' : 'Admin Gmail'} <span className="text-rose-400">*</span>
-                </span>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-sky-200 block">
+                {isHi ? 'Admin Gmail' : 'Admin Gmail'} <span className="text-rose-400">*</span>
+              </span>
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="sunnyroy121521@gmail.com"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-sky-200 block">
+                {isHi ? 'पासवर्ड' : 'Password'} <span className="text-rose-400">*</span>
+              </span>
+              <div className="relative">
                 <input
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="sunnyroy121521@gmail.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
+                  type={showPass ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isHi ? 'अपना पासवर्ड दर्ज करें' : 'Enter password'}
+                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
                 />
-              </label>
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
+                  aria-label="Toggle password visibility"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </label>
 
-              <label className="block space-y-1.5">
-                <span className="text-xs font-bold text-sky-200 block">
-                  {isHi ? 'पासवर्ड' : 'Password'} <span className="text-rose-400">*</span>
-                </span>
-                <div className="relative">
-                  <input
-                    type={showPass ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={isHi ? 'अपना पासवर्ड दर्ज करें' : 'Enter your password'}
-                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
-                    aria-label="Toggle password visibility"
-                  >
-                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </label>
+            <div className="space-y-1.5">
+              <span className="text-xs font-bold text-sky-200 block">
+                {isHi ? 'कैप्चा' : 'Captcha'} <span className="text-rose-400">*</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <canvas
+                  ref={canvasRef}
+                  width={126}
+                  height={40}
+                  className="rounded-xl border border-sky-400/40 shrink-0"
+                />
+                <input
+                  type="text"
+                  value={captchaInput}
+                  onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                  placeholder={isHi ? 'कैप्चा' : 'Enter Captcha'}
+                  maxLength={6}
+                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  type="button"
+                  onClick={refreshCaptcha}
+                  className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 cursor-pointer shrink-0"
+                  title="Refresh Captcha"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
 
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleReset}
+                className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {isHi ? 'रीसेट' : 'Reset'}
+              </button>
               <button
                 type="submit"
                 disabled={submitting || busy}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#0284C7] via-[#4f46e5] to-[#7c3aed] hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-xs tracking-wide shadow-lg border border-indigo-400/40 cursor-pointer"
+                className="py-2.5 rounded-xl bg-gradient-to-r from-[#0284C7] via-[#4f46e5] to-[#7c3aed] hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-xs shadow-lg border border-indigo-400/40 cursor-pointer"
               >
-                {submitting || busy
-                  ? isHi
-                    ? 'Gmail और Password जाँचा जा रहा है...'
-                    : 'Verifying Gmail & Password...'
-                  : isHi
-                    ? 'लॉगिन करें और Biometric विंडो खोलें →'
-                    : 'Sign In & Open Verification Window →'}
+                {submitting || busy ? (isHi ? 'लॉगिन हो रहा है...' : 'Signing In...') : isHi ? 'लॉगिन' : 'Login'}
               </button>
+            </div>
 
-              <div className="flex items-center gap-3 text-[11px] text-slate-400">
-                <div className="flex-1 h-px bg-slate-700" />
-                <span>OR</span>
-                <div className="flex-1 h-px bg-slate-700" />
-              </div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1">
+              <div className="flex-1 h-px bg-slate-700" />
+              <span>OR</span>
+              <div className="flex-1 h-px bg-slate-700" />
+            </div>
 
-              <button
-                type="button"
-                disabled={submitting || busy}
-                onClick={async () => {
-                  setErrorMsg(null);
-                  setSubmitting(true);
-                  try {
-                    const err = await onStep1GoogleSignIn();
-                    if (err) setErrorMsg(err);
-                  } finally {
-                    setSubmitting(false);
-                  }
-                }}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-2 border border-emerald-400/40 shadow cursor-pointer"
-              >
-                <KeyRound className="w-4 h-4" />
-                {isHi ? 'Google Admin Gmail से साइन-इन करें' : 'Continue with Admin Google Account'}
-              </button>
-            </form>
-          ) : (
-            /* ================= STAGE 2: DARK BIOMETRIC | PASSWORD/OTP WINDOW ================= */
-            <>
-              <div className="grid grid-cols-2 p-1 rounded-full bg-[#030a17] border border-sky-400/35">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('biometric');
-                    setErrorMsg(null);
-                  }}
-                  className={`py-2.5 rounded-full text-xs transition-all cursor-pointer ${
-                    tab === 'biometric'
-                      ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white font-extrabold shadow-lg'
-                      : 'text-slate-300 hover:text-white font-bold'
-                  }`}
-                >
-                  {isHi ? 'बायोमेट्रिक' : 'Biometric'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('otp_password');
-                    setErrorMsg(null);
-                  }}
-                  className={`py-2.5 rounded-full text-xs transition-all cursor-pointer ${
-                    tab === 'otp_password'
-                      ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white font-extrabold shadow-lg'
-                      : 'text-slate-300 hover:text-white font-bold'
-                  }`}
-                >
-                  {isHi ? 'OTP / पासवर्ड' : 'Password / OTP'}
-                </button>
-              </div>
-
-              {tab === 'biometric' && (
-                <form onSubmit={handleStage2BiometricLogin} className="space-y-3.5">
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-bold text-sky-200 block">
-                      {isHi ? 'यूज़रनेम / Gmail' : 'Username / Gmail'} <span className="text-rose-400">*</span>
-                    </span>
-                    <input
-                      type="text"
-                      value={emailInput}
-                      readOnly={Boolean(verifiedAdminEmail)}
-                      onChange={(e) => setEmailInput(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white text-xs font-mono focus:outline-none focus:border-sky-400"
-                    />
-                  </label>
-
-                  {!mfsDevice && !discoveredDevice ? (
-                    <button
-                      type="button"
-                      disabled={rdProbing || submitting || busy}
-                      onClick={handleVerifyBiometricDevice}
-                      className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border border-emerald-400/40 cursor-pointer"
-                    >
-                      {rdProbing ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          {isHi ? 'बायोमेट्रिक सर्विस खोज रहे हैं...' : 'Checking Biometric Service...'}
-                        </>
-                      ) : (
-                        <>
-                          <Fingerprint className="w-4 h-4" />
-                          {isHi ? 'बायोमेट्रिक डिवाइस जाँचें' : 'Verify Biometric Device'}
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <div className="rounded-xl border border-sky-400/40 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-200">
-                        {infoMsg ||
-                          (capturedBio
-                            ? capturedBio.kind === 'mfs100'
-                              ? `Captured MFS100 (Quality: ${capturedBio.capture.quality}%)`
-                              : `Captured ${capturedBio.capture.device.vendor} (${capturedBio.capture.device.srno})`
-                            : 'Biometric service discovered. Please capture biometric.')}
-                      </div>
-
-                      {capturedBio?.kind === 'mfs100' && capturedBio.capture.bitmapDataUrl && (
-                        <div className="flex items-center gap-3 rounded-xl border border-emerald-400/45 bg-emerald-950/35 p-2.5">
-                          <img
-                            src={capturedBio.capture.bitmapDataUrl}
-                            alt="Captured Finger"
-                            className="w-12 h-14 rounded-lg border border-emerald-400/50 object-contain bg-black shrink-0"
-                          />
-                          <div className="text-xs text-emerald-200 space-y-0.5">
-                            <div className="font-extrabold text-white">Live Finger Photo Captured</div>
-                            <div>
-                              Quality: {capturedBio.capture.quality}% • NFIQ: {capturedBio.capture.nfiq || '—'}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={rdCapturing || submitting || busy}
-                        onClick={handleCaptureBiometric}
-                        className={`w-full py-3 rounded-xl text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
-                          capturedBio
-                            ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/50'
-                            : 'bg-sky-600 hover:bg-sky-500 border-sky-400/50'
-                        }`}
-                      >
-                        {rdCapturing ? (
-                          <>
-                            <RefreshCw className="w-4 h-4 animate-spin" />
-                            {isHi ? 'फिंगर स्कैन हो रही है...' : 'Capturing Biometric...'}
-                          </>
-                        ) : capturedBio ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4" />
-                            {capturedBio.kind === 'mfs100'
-                              ? isHi
-                                ? `फिंगर कैप्चर हुई (Quality: ${capturedBio.capture.quality}%)`
-                                : `Finger Captured (Quality: ${capturedBio.capture.quality}%)`
-                              : isHi
-                                ? `बायोमेट्रिक कैप्चर हुआ (Quality: ${capturedBio.capture.qScore || 'OK'}%)`
-                                : `Biometric Captured (Quality: ${capturedBio.capture.qScore || 'OK'}%)`}
-                          </>
-                        ) : (
-                          <>
-                            <Fingerprint className="w-4 h-4" />
-                            {isHi ? 'बायोमेट्रिक कैप्चर करें' : 'Capture Biometric'}
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      {isHi ? 'रीसेट' : 'Reset'}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={submitting || busy || !capturedBio?.capture.success}
-                      className="py-2.5 rounded-xl bg-gradient-to-r from-[#0284C7] via-[#4f46e5] to-[#7c3aed] hover:brightness-110 disabled:bg-slate-800 disabled:bg-none disabled:text-slate-400 disabled:border-slate-700 text-white font-extrabold text-xs shadow-lg border border-indigo-400/40 cursor-pointer"
-                    >
-                      {submitting || busy
-                        ? isHi
-                          ? 'जाँच हो रही है...'
-                          : 'Verifying...'
-                        : isHi
-                          ? 'लॉगिन करें'
-                          : 'Login & Unlock'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {tab === 'otp_password' && (
-                <form onSubmit={handleStage2PasswordOtpSubmit} className="space-y-3.5">
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-bold text-sky-200 block">
-                      {isHi ? 'यूज़रनेम / Gmail' : 'Username'} <span className="text-rose-400">*</span>
-                    </span>
-                    <input
-                      type="text"
-                      value={emailInput}
-                      onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="sunnyroy121521@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
-                    />
-                  </label>
-
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-bold text-sky-200 block">
-                      {isHi ? 'पासवर्ड' : 'Password'} <span className="text-rose-400">*</span>
-                    </span>
-                    <div className="relative">
-                      <input
-                        type={showPass ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={isHi ? 'पासवर्ड दर्ज करें' : 'Enter password'}
-                        className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs focus:outline-none focus:border-sky-400"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPass((v) => !v)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
-                        aria-label="Toggle password visibility"
-                      >
-                        {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </label>
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-bold text-sky-200 block">
-                      {isHi ? 'कैप्चा' : 'Captcha'} <span className="text-rose-400">*</span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <canvas
-                        ref={canvasRef}
-                        width={126}
-                        height={40}
-                        className="rounded-xl border border-sky-400/40 shrink-0"
-                      />
-                      <input
-                        type="text"
-                        value={captchaInput}
-                        onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
-                        placeholder={isHi ? 'कैप्चा' : 'Enter Captcha'}
-                        maxLength={6}
-                        className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[#030a17] border-2 border-sky-400/35 text-white placeholder:text-slate-400 text-xs font-mono uppercase focus:outline-none focus:border-sky-400"
-                      />
-                      <button
-                        type="button"
-                        onClick={refreshCaptcha}
-                        className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 cursor-pointer shrink-0"
-                        title="Refresh Captcha"
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      className="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      {isHi ? 'रीसेट' : 'Reset'}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={submitting || busy}
-                      className="py-2.5 rounded-xl bg-gradient-to-r from-[#0284C7] via-[#4f46e5] to-[#7c3aed] hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-xs shadow-lg border border-indigo-400/40 cursor-pointer"
-                    >
-                      {submitting || busy
-                        ? isHi
-                          ? 'जाँच हो रही है...'
-                          : 'Verifying...'
-                        : isHi
-                          ? 'लॉगिन करें'
-                          : 'Login & Unlock'}
-                    </button>
-                  </div>
-
-                  {onStage2GoogleReauth && (
-                    <div className="pt-1 text-center">
-                      <button
-                        type="button"
-                        disabled={submitting || busy}
-                        onClick={async () => {
-                          setErrorMsg(null);
-                          if (captchaInput.trim().toUpperCase() !== captchaCode) {
-                            setErrorMsg(
-                              isHi ? 'Pehle upar sahi Captcha bharein.' : 'Please solve Captcha above first.'
-                            );
-                            return;
-                          }
-                          setSubmitting(true);
-                          try {
-                            const err = await onStage2GoogleReauth();
-                            if (err) setErrorMsg(err);
-                          } finally {
-                            setSubmitting(false);
-                          }
-                        }}
-                        className="text-xs font-bold text-sky-300 hover:text-sky-200 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        {isHi
-                          ? 'Google Admin Account se Re-Verify karein'
-                          : 'Re-Verify via Admin Google Account'}
-                      </button>
-                    </div>
-                  )}
-                </form>
-              )}
-            </>
-          )}
+            <button
+              type="button"
+              disabled={submitting || busy}
+              onClick={async () => {
+                setErrorMsg(null);
+                setSubmitting(true);
+                try {
+                  const err = await onGoogleLogin();
+                  if (err) setErrorMsg(err);
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-2 border border-emerald-400/40 shadow cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              {isHi ? 'Google Admin Gmail से लॉगिन करें' : 'Continue with Admin Google Account'}
+            </button>
+          </form>
         </div>
       </div>
-
-      {/* Dark Confirmation Modal: RD Service Found / MFS100 Found */}
-      {rdModalOpen && (mfsDevice || discoveredDevice) && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-2xl bg-[#071226] p-6 text-center shadow-2xl border border-emerald-400/50 space-y-3 relative text-white">
-            <button
-              type="button"
-              onClick={() => setRdModalOpen(false)}
-              className="absolute top-3 right-3 text-slate-300 hover:text-white cursor-pointer"
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <div className="mx-auto w-14 h-14 rounded-full border-2 border-emerald-400/50 bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <h3 className="text-lg font-extrabold text-white">
-              {mfsDevice
-                ? isHi
-                  ? 'MFS100 Local Service मिल गई'
-                  : 'MFS100 Local Service Found'
-                : isHi
-                  ? 'RD Service मिल गया'
-                  : 'RD Service Found'}
-            </h3>
-            <p className="text-xs text-slate-300">
-              {mfsDevice
-                ? isHi
-                  ? `MFS100 Local Match डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
-                  : `Biometric device is ready. (${mfsDevice.make} ${mfsDevice.model})`
-                : isHi
-                  ? `Biometric device (${discoveredDevice!.vendor} ${discoveredDevice!.mi}) तैयार है।`
-                  : `Biometric device is ready. (${discoveredDevice!.vendor} ${discoveredDevice!.mi || 'L1'})`}
-            </p>
-            <button
-              type="button"
-              onClick={() => setRdModalOpen(false)}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold border border-emerald-400/40 cursor-pointer"
-            >
-              {isHi ? 'ठीक है — फिंगर कैप्चर करें' : 'OK — Continue to Capture'}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

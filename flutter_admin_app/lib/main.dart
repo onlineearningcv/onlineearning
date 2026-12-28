@@ -10,6 +10,7 @@ import 'package:ota_update/ota_update.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+import 'face_verify.dart';
 import 'security_guard.dart';
 
 // Executive Dark Navy + Emerald + Sky Command Center Palette matching AdminDesk.tsx
@@ -265,14 +266,232 @@ class AdminAuthGate extends StatelessWidget {
         if (user == null || (user.email ?? '').toLowerCase() != AdminFirebaseOptions.adminEmail) {
           return AdminLoginScreen(wrongAccountEmail: user?.email);
         }
-        return AdminCommandShell(adminUser: user);
+        return _AdminFaceLockGate(adminUser: user);
       },
     );
   }
 }
 
 // ============================================================================
-// ADMIN LOGIN (NO-scroll clean dark executive look, persistent session)
+// SIGNED-IN FACE VERIFICATION LOCK GATE (ANTI-SPOOF BLINK + IDENTITY MATCH)
+// ============================================================================
+class _AdminFaceLockGate extends StatefulWidget {
+  final User adminUser;
+  const _AdminFaceLockGate({required this.adminUser});
+
+  @override
+  State<_AdminFaceLockGate> createState() => _AdminFaceLockGateState();
+}
+
+class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
+  bool _loading = true;
+  bool _unlocked = false;
+  EnrolledAdminFace? _enrolledFace;
+  String? _error;
+  bool _showPasswordUnlock = false;
+  final _passCtrl = TextEditingController();
+  bool _reauthBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFaceGate();
+  }
+
+  @override
+  void dispose() {
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFaceGate() async {
+    final f = await AdminFaceStorage.loadFromCloudAndSyncCache();
+    if (!mounted) return;
+    setState(() {
+      _enrolledFace = f;
+      _loading = false;
+      _unlocked = f == null || !f.requireFaceEveryOpen;
+    });
+  }
+
+  Future<void> _startFaceUnlock() async {
+    final f = _enrolledFace;
+    if (f == null) return;
+    setState(() => _error = null);
+    final res = await Navigator.of(context).push<FaceSessionResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AdminFaceScannerScreen(
+          mode: FaceSessionMode.verifyUnlock,
+          adminEmail: widget.adminUser.email ?? AdminFirebaseOptions.adminEmail,
+          existingFace: f,
+        ),
+      ),
+    );
+    if (!mounted || res == null) return;
+    if (res.success) {
+      setState(() => _unlocked = true);
+    } else if (res.errorMessage.isNotEmpty) {
+      setState(() => _error = res.errorMessage);
+    }
+  }
+
+  Future<void> _unlockWithPassword() async {
+    final pw = _passCtrl.text;
+    if (pw.isEmpty) {
+      setState(() => _error = 'Admin password daalein.');
+      return;
+    }
+    setState(() {
+      _reauthBusy = true;
+      _error = null;
+    });
+    try {
+      final cred = EmailAuthProvider.credential(
+        email: AdminFirebaseOptions.adminEmail,
+        password: pw,
+      );
+      await widget.adminUser.reauthenticateWithCredential(cred);
+      if (mounted) setState(() => _unlocked = true);
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _error = e.message ?? 'Wrong admin password.');
+    } finally {
+      if (mounted) setState(() => _reauthBusy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator(color: kSky)));
+    }
+    if (_unlocked || _enrolledFace == null) {
+      return AdminCommandShell(
+        adminUser: widget.adminUser,
+        onLockApp: () async {
+          final latest = await AdminFaceStorage.loadFromCloudAndSyncCache();
+          if (!mounted) return;
+          if (latest == null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Pehle Settings -> Admin Face Setup me apna Face register karein.')),
+            );
+            return;
+          }
+          setState(() {
+            _enrolledFace = latest;
+            _unlocked = false;
+            _showPasswordUnlock = false;
+            _error = null;
+          });
+        },
+      );
+    }
+
+    final previewBytes = _enrolledFace!.previewBytes;
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: kSky, width: 2.5),
+                ),
+                child: ClipOval(
+                  child: previewBytes != null
+                      ? Image.memory(previewBytes, width: 92, height: 92, fit: BoxFit.cover)
+                      : const SizedBox(
+                          width: 92,
+                          height: 92,
+                          child: Icon(Icons.face_retouching_natural, size: 54, color: kSky),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text('Admin Face Lock Active', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
+              const SizedBox(height: 4),
+              Text(widget.adminUser.email ?? AdminFirebaseOptions.adminEmail, style: const TextStyle(color: kSky, fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'Threshold: ${(_enrolledFace!.threshold * 100).toInt()}% • Random Liveness + Blink Eye Active',
+                style: const TextStyle(color: Colors.white60, fontSize: 11),
+              ),
+              const SizedBox(height: 20),
+              if (_error != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: kRose.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kRose),
+                  ),
+                  child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 16),
+              ],
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                  onPressed: _startFaceUnlock,
+                  icon: const Icon(Icons.face_unlock_outlined),
+                  label: const Text('Face Verify & Unlock Admin', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextButton.icon(
+                onPressed: () => setState(() => _showPasswordUnlock = !_showPasswordUnlock),
+                icon: const Icon(Icons.password, color: kSky, size: 18),
+                label: Text(_showPasswordUnlock ? 'Hide Password Option' : 'Use Admin Password Instead', style: const TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+              ),
+              if (_showPasswordUnlock) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _passCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.lock, color: kSky),
+                    hintText: 'Confirm Admin Password',
+                    filled: true,
+                    fillColor: kCardDark,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kBorderBlue)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kSky, foregroundColor: kBgDark, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                    onPressed: _reauthBusy ? null : _unlockWithPassword,
+                    child: _reauthBusy
+                        ? const CircularProgressIndicator()
+                        : const Text('Verify Password & Unlock', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => FirebaseAuth.instance.signOut(),
+                icon: const Icon(Icons.logout, color: kRose, size: 17),
+                label: const Text('Full Sign Out', style: TextStyle(color: kRose, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// ADMIN LOGIN (DUAL OPTION: PASSWORD LOGIN + FACE VERIFY LOGIN)
 // ============================================================================
 class AdminLoginScreen extends StatefulWidget {
   final String? wrongAccountEmail;
@@ -288,6 +507,10 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   bool _obscure = true;
   bool _loading = false;
   String? _error;
+  bool _faceTabSelected = false;
+  EnrolledAdminFace? _cachedFace;
+  bool _faceVerifiedInLogin = false;
+  double _faceMatchScore = 0.0;
 
   @override
   void initState() {
@@ -296,6 +519,14 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       FirebaseAuth.instance.signOut();
       _error = 'Access denied for ${widget.wrongAccountEmail}. Use admin account.';
     }
+    _loadCachedFace();
+  }
+
+  Future<void> _loadCachedFace() async {
+    final f = await AdminFaceStorage.loadLocal();
+    if (mounted) {
+      setState(() => _cachedFace = f);
+    }
   }
 
   @override
@@ -303,6 +534,38 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     _emailCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _runFaceLoginCheck() async {
+    final f = _cachedFace;
+    if (f == null) {
+      setState(() => _error = 'Pehle Password se login karke Settings -> Admin Face Setup me face save karein.');
+      return;
+    }
+    setState(() => _error = null);
+    final res = await Navigator.of(context).push<FaceSessionResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AdminFaceScannerScreen(
+          mode: FaceSessionMode.verifyUnlock,
+          adminEmail: AdminFirebaseOptions.adminEmail,
+          existingFace: f,
+        ),
+      ),
+    );
+    if (!mounted || res == null) return;
+    if (res.success) {
+      setState(() {
+        _faceVerifiedInLogin = true;
+        _faceMatchScore = res.matchScore;
+        _error = null;
+      });
+    } else if (res.errorMessage.isNotEmpty) {
+      setState(() {
+        _faceVerifiedInLogin = false;
+        _error = res.errorMessage;
+      });
+    }
   }
 
   Future<void> _login() async {
@@ -331,61 +594,232 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final faceBytes = _cachedFace?.previewBytes;
     return Scaffold(
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             children: [
-              const Spacer(),
+              const SizedBox(height: 16),
               ClipOval(
                 child: Image.asset('assets/logo.png', width: 82, height: 82, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.admin_panel_settings, size: 60, color: kEmerald)),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               const Text('OE Admin', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white)),
               const Text('Executive Command Center • ${AdminFirebaseOptions.appVersion}', style: TextStyle(fontSize: 12, color: kSky, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 28),
-              TextField(
-                controller: _emailCtrl,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.admin_panel_settings, color: kSky),
-                  hintText: 'Admin Email',
-                  filled: true,
-                  fillColor: kCardDark,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kBorderBlue)),
+              const SizedBox(height: 22),
+
+              // Both Login Options: Password Login | Face Verify Login
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: kCardDark,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kBorderBlue),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() {
+                          _faceTabSelected = false;
+                          _error = null;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          decoration: BoxDecoration(
+                            color: !_faceTabSelected ? kEmerald : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.lock_outline, size: 16, color: Colors.white),
+                              SizedBox(width: 6),
+                              Text('Password Login', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Colors.white)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() {
+                          _faceTabSelected = true;
+                          _error = null;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          decoration: BoxDecoration(
+                            color: _faceTabSelected ? kSky : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.face, size: 16, color: _faceTabSelected ? kBgDark : Colors.white),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Face Login',
+                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: _faceTabSelected ? kBgDark : Colors.white),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _passCtrl,
-                obscureText: _obscure,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.lock, color: kSky),
-                  suffixIcon: IconButton(icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _obscure = !_obscure)),
-                  hintText: 'Admin Password',
-                  filled: true,
-                  fillColor: kCardDark,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kBorderBlue)),
+              const SizedBox(height: 18),
+
+              if (_faceTabSelected && _cachedFace == null) ...[
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: kCardDark,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: kAmber.withValues(alpha: 0.6)),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(Icons.face_retouching_off, size: 46, color: kAmber),
+                      const SizedBox(height: 10),
+                      const Text('Admin Face Set Nahi Hai', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Colors.white)),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Pehli baar "Password Login" se login karein aur Settings -> Admin Face Setup me 6-step guided face capture (Up, Down, Left, Right, Blink Eye) complete karein.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                          onPressed: () => setState(() => _faceTabSelected = false),
+                          child: const Text('Go to Password Login', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              if (_error != null) ...[
+              ] else ...[
+                if (_faceTabSelected && _cachedFace != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: kCardDark,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: _faceVerifiedInLogin ? kEmerald : kSky),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            ClipOval(
+                              child: faceBytes != null
+                                  ? Image.memory(faceBytes, width: 52, height: 52, fit: BoxFit.cover)
+                                  : const Icon(Icons.face, size: 46, color: kSky),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _faceVerifiedInLogin
+                                        ? 'Face Matched ✅ (${(_faceMatchScore * 100).toStringAsFixed(1)}%)'
+                                        : 'Admin Face Registered',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13.5,
+                                      color: _faceVerifiedInLogin ? kEmerald : Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _faceVerifiedInLogin
+                                        ? 'Session restore karne ke liye niche password confirm karein (Next time Lock App use karein so zero password lagega).'
+                                        : 'Blink Eye + Random Pose Liveness verification karein.',
+                                    style: const TextStyle(color: Colors.white60, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _faceVerifiedInLogin ? kEmerald : kSky,
+                              foregroundColor: _faceVerifiedInLogin ? Colors.white : kBgDark,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: _runFaceLoginCheck,
+                            icon: const Icon(Icons.face),
+                            label: Text(
+                              _faceVerifiedInLogin ? 'Face Verified ✅ — Re-Verify' : 'Scan Face Now (Blink + Liveness)',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                TextField(
+                  controller: _emailCtrl,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.admin_panel_settings, color: kSky),
+                    hintText: 'Admin Email',
+                    filled: true,
+                    fillColor: kCardDark,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kBorderBlue)),
+                  ),
+                ),
                 const SizedBox(height: 12),
-                Text(_error!, style: const TextStyle(color: kRose, fontSize: 12, fontWeight: FontWeight.w600)),
-              ],
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                  onPressed: _loading ? null : _login,
-                  child: _loading
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text('Login to Admin Desk', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                TextField(
+                  controller: _passCtrl,
+                  obscureText: _obscure,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.lock, color: kSky),
+                    suffixIcon: IconButton(icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _obscure = !_obscure)),
+                    hintText: _faceTabSelected ? 'Confirm Admin Password' : 'Admin Password',
+                    filled: true,
+                    fillColor: kCardDark,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: kBorderBlue)),
+                  ),
                 ),
-              ),
-              const Spacer(),
-              const Text('Secured • FLAG_SECURE • Anti-Tamper Active', style: TextStyle(fontSize: 10.5, color: Colors.white38)),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: kRose, fontSize: 12, fontWeight: FontWeight.w600)),
+                ],
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                    onPressed: (_loading || (_faceTabSelected && !_faceVerifiedInLogin)) ? null : _login,
+                    child: _loading
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                            _faceTabSelected
+                                ? (_faceVerifiedInLogin ? 'Complete Face + Password Login' : 'First Scan Face Above')
+                                : 'Login to Admin Desk',
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                          ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              const Text('Secured • Face Liveness • FLAG_SECURE • Anti-Tamper', style: TextStyle(fontSize: 10.5, color: Colors.white38)),
             ],
           ),
         ),
@@ -416,7 +850,8 @@ enum AdminSection {
 // ============================================================================
 class AdminCommandShell extends StatefulWidget {
   final User adminUser;
-  const AdminCommandShell({super.key, required this.adminUser});
+  final VoidCallback? onLockApp;
+  const AdminCommandShell({super.key, required this.adminUser, this.onLockApp});
 
   @override
   State<AdminCommandShell> createState() => _AdminCommandShellState();
@@ -783,6 +1218,12 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
                 alignment: Alignment.center,
                 child: Text('$pendingSubsCount Pending', style: const TextStyle(color: kAmber, fontSize: 10.5, fontWeight: FontWeight.w800)),
               ),
+            ),
+          if (widget.onLockApp != null)
+            IconButton(
+              icon: const Icon(Icons.face_retouching_natural, color: kEmerald),
+              tooltip: 'Lock App (Face Unlock)',
+              onPressed: widget.onLockApp,
             ),
           IconButton(icon: const Icon(Icons.system_update, color: kSky), tooltip: 'Check Update', onPressed: () => _checkAdminUpdate(manual: true)),
           IconButton(icon: const Icon(Icons.logout, color: kRose), tooltip: 'Logout', onPressed: () => FirebaseAuth.instance.signOut()),
@@ -3134,15 +3575,212 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
   final _userApkVerCtrl = TextEditingController(text: 'v1.5.7');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
+  EnrolledAdminFace? _enrolledFace;
+  bool _faceLoading = true;
+  double _threshold = 0.80;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFace();
+  }
+
+  Future<void> _loadFace() async {
+    final f = await AdminFaceStorage.loadFromCloudAndSyncCache();
+    if (!mounted) return;
+    setState(() {
+      _enrolledFace = f;
+      _threshold = f?.threshold ?? 0.80;
+      _faceLoading = false;
+    });
+  }
+
+  Future<void> _setupFace() async {
+    final res = await Navigator.of(context).push<FaceSessionResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AdminFaceScannerScreen(
+          mode: FaceSessionMode.enrollSetup,
+          adminEmail: AdminFirebaseOptions.adminEmail,
+          setupThreshold: _threshold,
+        ),
+      ),
+    );
+    if (!mounted || res == null || !res.success) return;
+    setState(() => _enrolledFace = res.enrolledFace);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('✅ Admin Face Setup complete & saved securely (Anti-Spoof Active)!')),
+    );
+  }
+
+  Future<void> _testFaceVerify() async {
+    final f = _enrolledFace;
+    if (f == null) return;
+    final res = await Navigator.of(context).push<FaceSessionResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => AdminFaceScannerScreen(
+          mode: FaceSessionMode.verifyUnlock,
+          adminEmail: AdminFirebaseOptions.adminEmail,
+          existingFace: f,
+        ),
+      ),
+    );
+    if (!mounted || res == null) return;
+    await _loadFace();
+    if (!mounted) return;
+    final pct = (res.matchScore * 100).toStringAsFixed(1);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res.success
+              ? '✅ Face Verified Successfully! Match Score: $pct%'
+              : (res.errorMessage.isNotEmpty ? res.errorMessage : '❌ Face did not match!'),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final userMode = (widget.portalSettings['userPortalMode'] ?? 'new').toString();
     final loginMode = (widget.portalSettings['loginStyle'] ?? 'new').toString();
+    final faceBytes = _enrolledFace?.previewBytes;
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        // ADMIN FACE SECURITY & GUIDED LIVENESS SETUP CARD
+        Container(
+          padding: const EdgeInsets.all(14),
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: kCardDark,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _enrolledFace != null ? kEmerald : kAmber),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  ClipOval(
+                    child: faceBytes != null
+                        ? Image.memory(faceBytes, width: 52, height: 52, fit: BoxFit.cover)
+                        : Container(
+                            width: 52,
+                            height: 52,
+                            color: kCardSubtle,
+                            child: Icon(Icons.face_retouching_natural, color: _enrolledFace != null ? kEmerald : kAmber, size: 30),
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Admin Face Security Setup', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Colors.white)),
+                        const SizedBox(height: 2),
+                        Text(
+                          _faceLoading
+                              ? 'Loading face status...'
+                              : _enrolledFace != null
+                                  ? 'Active ✅ • Enrolled: ${_enrolledFace!.enrolledAt}'
+                                  : 'Not Enrolled ⚠️ • Guided Setup Karein',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _enrolledFace != null ? kEmerald : kAmber),
+                        ),
+                        if (_enrolledFace != null && _enrolledFace!.lastVerifiedAt.isNotEmpty)
+                          Text(
+                            'Last Match: ${(_enrolledFace!.lastMatchScore * 100).toStringAsFixed(0)}% (${_enrolledFace!.lastVerifiedAt})',
+                            style: const TextStyle(fontSize: 10.5, color: Colors.white60),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Setup Directions: Seedha -> Up -> Down -> Left -> Right -> Blink Eye. Anti-Spoof random liveness + rate limiter active.',
+                style: TextStyle(fontSize: 11, color: Colors.white70),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Match Strictness: ${(_threshold * 100).toInt()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kSky)),
+                  const Text('72% — 90%', style: TextStyle(fontSize: 10.5, color: Colors.white54)),
+                ],
+              ),
+              Slider(
+                value: _threshold,
+                min: 0.72,
+                max: 0.90,
+                divisions: 9,
+                activeColor: kEmerald,
+                onChanged: (v) => setState(() => _threshold = v),
+                onChangeEnd: (v) async {
+                  if (_enrolledFace != null) {
+                    final next = _enrolledFace!.copyWith(threshold: v);
+                    await AdminFaceStorage.saveEverywhere(next);
+                    if (mounted) setState(() => _enrolledFace = next);
+                  }
+                },
+              ),
+              if (_enrolledFace != null)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  activeColor: kEmerald,
+                  title: const Text('Require Face Verification on App Open', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  value: _enrolledFace!.requireFaceEveryOpen,
+                  onChanged: (val) async {
+                    final next = _enrolledFace!.copyWith(requireFaceEveryOpen: val);
+                    await AdminFaceStorage.saveEverywhere(next);
+                    if (mounted) setState(() => _enrolledFace = next);
+                  },
+                ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                  onPressed: _setupFace,
+                  icon: const Icon(Icons.face),
+                  label: Text(_enrolledFace != null ? 'Re-Enroll Admin Face (6 Steps)' : 'Setup Admin Face (Up/Down/Left/Right/Blink)', style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+              if (_enrolledFace != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _testFaceVerify,
+                        icon: const Icon(Icons.verified_user, color: kSky, size: 17),
+                        label: const Text('Test Verify', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          await AdminFaceStorage.clearEverywhere();
+                          if (mounted) {
+                            setState(() => _enrolledFace = null);
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved Admin Face data deleted.')));
+                          }
+                        },
+                        icon: const Icon(Icons.delete_forever, color: kRose, size: 17),
+                        label: const Text('Remove Face', style: TextStyle(color: kRose, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),

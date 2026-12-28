@@ -37,7 +37,6 @@ export type AdminTab =
   | 'workers_create'
   | 'workers_roster'
   | 'telegram'
-  | 'finger_setup'
   | 'settings'
   | 'recycle'
   | 'reports'
@@ -263,69 +262,6 @@ export interface RecycleItem {
   label: string;
   deletedAt: string;
   payload: unknown;
-}
-
-export interface RegisteredL1Device {
-  id: string;
-  label: string;
-  fingerSlotLabel?: string;
-  srno: string;
-  dc: string;
-  dpId: string;
-  mi: string;
-  rdsId: string;
-  rdsVer: string;
-  vendor: 'Mantra' | 'Morpho' | 'L1 Device';
-  lastQuality?: string;
-  lastNmPoints?: string;
-  fTypeUsed?: '2' | '0';
-  lastPidDigest?: string;
-  registeredByEmail?: string;
-  registeredAt: string;
-  lastVerifiedAt?: string;
-}
-
-export interface RegisteredPasskey {
-  id: string;
-  rawIdB64: string;
-  label: string;
-  rpId: string;
-  registeredAt: string;
-  lastVerifiedAt?: string;
-}
-
-export interface RegisteredMfs100Finger {
-  id: string;
-  label: string;
-  fingerSlotLabel: string;
-  serialNo: string;
-  make: string;
-  model: string;
-  isoTemplate: string;
-  ansiTemplate?: string;
-  previewPngDataUrl?: string;
-  quality: number;
-  nfiq?: number;
-  registeredByEmail?: string;
-  registeredAt: string;
-  lastVerifiedAt?: string;
-}
-
-export interface AdminBiometricConfig {
-  enforceOnLogin: boolean;
-  devices: RegisteredL1Device[];
-  requirePasskeyWithL1?: boolean;
-  passkeys?: RegisteredPasskey[];
-  requireMfs100Match?: boolean;
-  mfs100MinQuality?: number;
-  mfs100Fingers?: RegisteredMfs100Finger[];
-  updatedAt?: string;
-  lastVerifiedAt?: string;
-  lastVerifiedDeviceSrno?: string;
-  lastVerifiedPasskeyLabel?: string;
-  lastPidDigest?: string;
-  lastVerifiedQuality?: string;
-  lastVerifiedNmPoints?: string;
 }
 
 export interface PortalState {
