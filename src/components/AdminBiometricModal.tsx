@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Fingerprint,
+  KeyRound,
   Lock,
   LogOut,
   RefreshCw,
@@ -15,7 +16,17 @@ import {
   discoverRdService,
   type RdDeviceDetails,
 } from '../services/rdService';
-import type { AdminBiometricConfig, RegisteredL1Device } from '../types';
+import {
+  isWebAuthnSupported,
+  registerAdminPasskey,
+  verifyAdminPasskey,
+} from '../services/webAuthnService';
+import { auth } from '../firebase';
+import type {
+  AdminBiometricConfig,
+  RegisteredL1Device,
+  RegisteredPasskey,
+} from '../types';
 import { nowLabel } from '../store/portalStore';
 
 function matchesRegisteredDevice(
@@ -40,7 +51,11 @@ function maskSerial(raw: string): string {
 interface AdminBiometricGateProps {
   adminEmail: string;
   config: AdminBiometricConfig;
-  onUnlock: (device: RegisteredL1Device, pidDigest: string) => Promise<void> | void;
+  onUnlock: (
+    device: RegisteredL1Device,
+    pidDigest: string,
+    matchedPasskey?: RegisteredPasskey | null
+  ) => Promise<void> | void;
   onLogout: () => void;
 }
 
@@ -50,9 +65,24 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
   onUnlock,
   onLogout,
 }) => {
+  const currentHost =
+    typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+  const allPasskeys = config.passkeys || [];
+  const hostPasskeys = allPasskeys.filter((p) => !p.rpId || p.rpId === currentHost);
+  const hasDevices = config.devices.length > 0;
+  const passkeyRequired = Boolean(config.requirePasskeyWithL1 && hostPasskeys.length > 0);
+  const otherHostPasskeyOnly = Boolean(
+    config.requirePasskeyWithL1 && allPasskeys.length > 0 && hostPasskeys.length === 0
+  );
+
   const [busy, setBusy] = useState(false);
+  const [passkeyOk, setPasskeyOk] = useState<RegisteredPasskey | null>(null);
   const [statusMsg, setStatusMsg] = useState(
-    'Connect your registered Mantra / Morpho L1 RD Service USB device and tap Scan Finger.'
+    passkeyRequired && hasDevices
+      ? 'Double Lock Active: Pehle Personal Passkey (Windows Hello / Finger) verify hoga, phir Mantra/Morpho L1 scan hoga.'
+      : passkeyRequired
+        ? 'Personal Biometric Passkey verify karke Admin Command Center unlock karein.'
+        : 'Connect your registered Mantra / Morpho L1 RD Service USB device and tap Scan Finger.'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [detected, setDetected] = useState<RdDeviceDetails | null>(null);
@@ -60,8 +90,49 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
   const handleScanUnlock = async () => {
     setBusy(true);
     setErrorMsg(null);
-    setStatusMsg('Scanning localhost RD Service ports (11100–11105)...');
     try {
+      // Step 1: Verify Personal Biometric Passkey IMMEDIATELY on user click so Chrome user gesture never expires
+      let verifiedPasskey = passkeyOk;
+      if (passkeyRequired && !verifiedPasskey) {
+        setStatusMsg('Step 1/2: Apna Personal Biometric Passkey (Windows Hello / Fingerprint / PIN) verify karein...');
+        const pkRes = await verifyAdminPasskey(hostPasskeys);
+        if (!pkRes.ok || !pkRes.matched) {
+          setErrorMsg(pkRes.error || 'Personal Passkey verification fail ho gaya.');
+          return;
+        }
+        verifiedPasskey = pkRes.matched;
+        setPasskeyOk(verifiedPasskey);
+      }
+
+      // Passkey-only mode (if L1 devices list is empty)
+      if (!hasDevices && verifiedPasskey) {
+        setStatusMsg(`Passkey (${verifiedPasskey.label}) verified! Unlocking Admin Command Center...`);
+        await onUnlock(
+          {
+            id: 'PASSKEY-ONLY',
+            label: verifiedPasskey.label,
+            srno: 'WEBAUTHN-PASSKEY',
+            dc: verifiedPasskey.rpId,
+            dpId: 'FIDO2',
+            mi: 'Passkey',
+            rdsId: 'WebAuthn',
+            rdsVer: '2.0',
+            vendor: 'L1 Device',
+            registeredAt: verifiedPasskey.registeredAt,
+            lastVerifiedAt: nowLabel(),
+          },
+          `pk_${verifiedPasskey.id}`,
+          verifiedPasskey
+        );
+        return;
+      }
+
+      // Step 2 (or sole step): Localhost Mantra / Morpho L1 Hardware Scan
+      setStatusMsg(
+        passkeyRequired
+          ? 'Step 2/2: Passkey verified! Ab localhost L1 RD Service ports (11100–11105) scan ho rahe hain...'
+          : 'Scanning localhost RD Service ports (11100–11105)...'
+      );
       const disc = await discoverRdService();
       const dev = disc.readyDevice || disc.notReadyDevice;
       if (!dev) {
@@ -88,7 +159,7 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
       }
 
       setStatusMsg(
-        `${dev.vendor} (${dev.mi || 'L1'}) ready! Ab device ki RED light par finger rakhein...`
+        `${dev.vendor} (${dev.mi || 'L1'}) ready! Ab device ki RED light par apni finger rakhein...`
       );
       const cap = await captureRdFinger(dev);
       if (!cap.success) {
@@ -105,11 +176,11 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
       }
 
       setStatusMsg(
-        `Verified ${verifiedDev.label} (Quality: ${cap.qScore || 'OK'}). Unlocking Admin Command Center...`
+        `Verified ${verifiedDev.label}${verifiedPasskey ? ` + ${verifiedPasskey.label}` : ''} (Quality: ${cap.qScore || 'OK'}). Unlocking Admin Command Center...`
       );
-      await onUnlock(verifiedDev, cap.pidDigest);
+      await onUnlock(verifiedDev, cap.pidDigest, verifiedPasskey);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'L1 Biometric scan failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Biometric verification failed.');
     } finally {
       setBusy(false);
     }
@@ -117,7 +188,7 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
 
   return (
     <div className="min-h-screen bg-[#030a17] text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[#060d1b] p-6 shadow-2xl space-y-5">
+      <div className="w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[#060d1b] p-6 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-400">
@@ -125,7 +196,7 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
             </div>
             <div>
               <h1 className="font-display text-lg font-extrabold text-white">
-                Admin L1 Biometric Lock
+                {passkeyRequired ? 'Admin Double Biometric Lock' : 'Admin L1 Biometric Lock'}
               </h1>
               <p className="text-xs text-slate-400 truncate max-w-[230px]">{adminEmail}</p>
             </div>
@@ -135,25 +206,57 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
           </span>
         </div>
 
-        <div className="rounded-lg border border-sky-400/20 bg-[#030a17] p-3 space-y-2 text-xs">
-          <div className="text-[11px] font-bold text-sky-300 uppercase tracking-wider">
-            Registered Admin L1 Hardware ({config.devices.length})
-          </div>
-          {config.devices.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between gap-2 rounded bg-[#071528] border border-sky-400/20 px-2.5 py-1.5"
-            >
-              <div>
-                <div className="font-bold text-white">{d.label}</div>
-                <div className="text-[10px] text-slate-400 font-mono">
-                  {d.vendor} • {d.mi || 'L1'} • Serial: {maskSerial(d.srno || d.dc)}
-                </div>
-              </div>
-              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+        {passkeyRequired && (
+          <div className="rounded-lg border border-violet-400/35 bg-violet-950/20 p-3 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-violet-300 uppercase tracking-wider flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5" /> Step 1: Personal Passkey ({hostPasskeys.length})
+              </span>
+              {passkeyOk ? (
+                <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-full">
+                  VERIFIED ✅
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full">
+                  REQUIRED
+                </span>
+              )}
             </div>
-          ))}
-        </div>
+            <p className="text-[11px] text-slate-300">
+              {passkeyOk
+                ? `Passkey "${passkeyOk.label}" verified! Ab L1 hardware scan karein.`
+                : 'Kisi aur ki finger rokne ke liye Windows Hello / Phone Fingerprint Passkey verify hoga.'}
+            </p>
+          </div>
+        )}
+
+        {otherHostPasskeyOnly && (
+          <div className="rounded-lg border border-amber-400/35 bg-amber-950/20 p-2.5 text-[11px] text-amber-200 leading-relaxed">
+            Passkey "{allPasskeys[0].rpId}" domain par bana hai. Unlock ke baad Settings mein "{currentHost}" ke liye bhi ek Passkey add karein.
+          </div>
+        )}
+
+        {hasDevices && (
+          <div className="rounded-lg border border-sky-400/20 bg-[#030a17] p-3 space-y-2 text-xs">
+            <div className="text-[11px] font-bold text-sky-300 uppercase tracking-wider">
+              {passkeyRequired ? 'Step 2: ' : ''}Registered Admin L1 Hardware ({config.devices.length})
+            </div>
+            {config.devices.map((d) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between gap-2 rounded bg-[#071528] border border-sky-400/20 px-2.5 py-1.5"
+              >
+                <div>
+                  <div className="font-bold text-white">{d.label}</div>
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    {d.vendor} • {d.mi || 'L1'} • Serial: {maskSerial(d.srno || d.dc)}
+                  </div>
+                </div>
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="rounded-lg border border-slate-700/80 bg-slate-900/50 p-3 text-xs text-slate-200 leading-relaxed">
           {statusMsg}
@@ -184,12 +287,19 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
             {busy ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                Scanning Finger on L1 Device...
+                Verifying Biometric...
+              </>
+            ) : passkeyRequired && !passkeyOk ? (
+              <>
+                <KeyRound className="w-4 h-4" />
+                {hasDevices
+                  ? 'Verify Passkey & Scan L1 Finger'
+                  : 'Verify Personal Passkey & Unlock'}
               </>
             ) : (
               <>
                 <Fingerprint className="w-4 h-4" />
-                Scan Finger &amp; Unlock Admin
+                {passkeyOk ? 'Step 2: Scan L1 Finger & Unlock' : 'Scan Finger & Unlock Admin'}
               </>
             )}
           </button>
@@ -233,12 +343,73 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
   onSaveConfig,
   onToast,
 }) => {
+  const currentHost =
+    typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+  const passkeys = config.passkeys || [];
+  const hostPasskeys = passkeys.filter((p) => !p.rpId || p.rpId === currentHost);
+
   const [probing, setProbing] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [detected, setDetected] = useState<RdDeviceDetails | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [deviceLabel, setDeviceLabel] = useState('');
   const [lastProof, setLastProof] = useState<string | null>(null);
+
+  const [passkeyLabel, setPasskeyLabel] = useState('');
+  const [pkBusy, setPkBusy] = useState(false);
+  const [pkStatus, setPkStatus] = useState<{ supported: boolean; platformAvailable: boolean } | null>(null);
+  const [pkError, setPkError] = useState<string | null>(null);
+  const [pkProof, setPkProof] = useState<string | null>(null);
+
+  useEffect(() => {
+    isWebAuthnSupported().then((cap) => {
+      setPkStatus({ supported: cap.supported && cap.secureContext, platformAvailable: cap.platformAvailable });
+    });
+  }, []);
+
+  const handleRegisterPasskey = async () => {
+    setPkBusy(true);
+    setPkError(null);
+    setPkProof(null);
+    try {
+      const email = auth.currentUser?.email || 'superadmin@onlineearning.cv';
+      const label = passkeyLabel.trim() || `Admin Finger (${currentHost})`;
+      const entry = await registerAdminPasskey(email, label);
+      const nextPasskeys = [entry, ...passkeys.filter((p) => p.rawIdB64 !== entry.rawIdB64)];
+      await onSaveConfig({
+        ...config,
+        enforceOnLogin: true,
+        requirePasskeyWithL1: true,
+        passkeys: nextPasskeys,
+        updatedAt: nowLabel(),
+        lastVerifiedPasskeyLabel: entry.label,
+      });
+      setPasskeyLabel('');
+      setPkProof(`Personal Passkey "${entry.label}" (${entry.rpId}) register & Double-Lock ON ho gaya!`);
+      onToast(`Personal Passkey registered (${entry.rpId})!`);
+    } catch (err) {
+      setPkError(err instanceof Error ? err.message : 'Passkey registration failed.');
+    } finally {
+      setPkBusy(false);
+    }
+  };
+
+  const handleTestPasskey = async () => {
+    setPkBusy(true);
+    setPkError(null);
+    setPkProof(null);
+    try {
+      const res = await verifyAdminPasskey(passkeys);
+      if (!res.ok || !res.matched) {
+        setPkError(res.error || 'Passkey test failed.');
+        return;
+      }
+      setPkProof(`Passkey "${res.matched.label}" 100% VERIFIED! Kisi aur ki finger ab reject hogi.`);
+      onToast('Passkey verified cleanly!');
+    } finally {
+      setPkBusy(false);
+    }
+  };
 
   const handleDetectDevice = async () => {
     setProbing(true);
@@ -321,6 +492,7 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
       );
 
       await onSaveConfig({
+        ...config,
         enforceOnLogin: true,
         devices: [newEntry, ...filteredExisting],
         updatedAt: nowLabel(),
@@ -345,28 +517,180 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-emerald-300 flex items-center gap-2">
-            <Fingerprint className="w-4 h-4" /> Mantra / Morpho L1 Biometric Admin Lock
+            <Fingerprint className="w-4 h-4" /> Mantra / Morpho L1 + Personal Passkey Lock
           </h3>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Localhost RD Service (127.0.0.1:11100–11105) se apni L1 device ka exact Serial Number &amp; live finger proof Cloud Firestore mein save karein.
+            Double Security: L1 Hardware Device Serial + Aapka Personal WebAuthn Passkey (Windows Hello / Phone Finger).
           </p>
         </div>
-        <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-400/30 bg-[#030a17] font-bold cursor-pointer">
-          <input
-            type="checkbox"
-            checked={config.enforceOnLogin}
-            disabled={config.devices.length === 0}
-            onChange={(e) =>
-              onSaveConfig({
-                ...config,
-                enforceOnLogin: e.target.checked,
-                updatedAt: nowLabel(),
-              })
-            }
-          />
-          <span>Enforce L1 Scan on Login</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-400/30 bg-[#030a17] font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.enforceOnLogin}
+              disabled={config.devices.length === 0 && passkeys.length === 0}
+              onChange={(e) =>
+                onSaveConfig({
+                  ...config,
+                  enforceOnLogin: e.target.checked,
+                  updatedAt: nowLabel(),
+                })
+              }
+            />
+            <span>Enforce Lock on Login</span>
+          </label>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-violet-400/40 bg-[#0b0820] text-violet-200 font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(config.requirePasskeyWithL1)}
+              disabled={passkeys.length === 0}
+              onChange={(e) =>
+                onSaveConfig({
+                  ...config,
+                  requirePasskeyWithL1: e.target.checked,
+                  updatedAt: nowLabel(),
+                })
+              }
+            />
+            <span>Require Personal Passkey (Double Lock)</span>
+          </label>
+        </div>
       </div>
+
+      {/* Why Passkey Double-Lock Banner */}
+      <div className="rounded-lg border border-violet-400/35 bg-violet-950/25 p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-extrabold text-violet-300 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4" /> Step A — Personal Biometric Passkey (Stops Any Other Finger!)
+            </h4>
+            <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+              STQC L1 scanners (Mantra/Morpho) UIDAI hardware chip ke andar finger encrypt karte hain, isliye bina paid Aadhaar API ke L1 akela finger match nahi karta. Yahan apna <b>Windows Hello Fingerprint / Phone Passkey</b> jodein — ab koi dusra vyakti aapke L1 device par finger lagakar bhi unlock nahi kar payega!
+            </p>
+          </div>
+          {pkStatus && (
+            <span
+              className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                pkStatus.supported
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                  : 'bg-rose-500/15 text-rose-300 border border-rose-400/30'
+              }`}
+            >
+              {pkStatus.supported
+                ? pkStatus.platformAvailable
+                  ? `Passkey Ready (${currentHost})`
+                  : `WebAuthn Ready (${currentHost})`
+                : 'Browser Unsupported'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          <input
+            value={passkeyLabel}
+            onChange={(e) => setPasskeyLabel(e.target.value)}
+            placeholder={`Passkey label (e.g. Sunny PC ${currentHost})`}
+            className="w-full px-3 py-2 rounded border border-violet-400/30 bg-[#030a17] text-white"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={pkBusy}
+              onClick={handleRegisterPasskey}
+              className="px-3.5 py-2 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              {pkBusy ? 'Waiting for Biometric...' : 'Register My Passkey'}
+            </button>
+            {hostPasskeys.length > 0 && (
+              <button
+                type="button"
+                disabled={pkBusy}
+                onClick={handleTestPasskey}
+                className="px-3 py-2 rounded border border-violet-400/40 hover:bg-violet-500/20 text-violet-200 font-bold cursor-pointer"
+              >
+                Test Passkey
+              </button>
+            )}
+          </div>
+        </div>
+
+        {pkError && (
+          <div className="p-2 rounded border border-rose-500/40 bg-rose-950/35 text-rose-200 flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{pkError}</span>
+          </div>
+        )}
+        {pkProof && (
+          <div className="p-2 rounded border border-emerald-500/40 bg-emerald-950/35 text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{pkProof}</span>
+          </div>
+        )}
+
+        {passkeys.length > 0 ? (
+          <div className="space-y-1.5">
+            <div className="font-bold text-slate-300 text-[11px]">
+              Saved Personal Passkeys ({passkeys.length}) — Current domain: <span className="text-violet-300">{currentHost}</span>
+            </div>
+            {passkeys.map((pk) => {
+              const isCurrentHost = !pk.rpId || pk.rpId === currentHost;
+              return (
+                <div
+                  key={pk.id}
+                  className="rounded-lg border border-violet-400/25 bg-[#030a17] p-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="space-y-0.5">
+                    <div className="font-bold text-white flex items-center gap-2">
+                      <span>{pk.label}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          isCurrentHost
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
+                        Domain: {pk.rpId || 'any'} {isCurrentHost ? '(Active Here)' : '(Other Domain)'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Registered: {pk.registeredAt}
+                      {pk.lastVerifiedAt ? ` • Last Verified: ${pk.lastVerifiedAt}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const remaining = passkeys.filter((x) => x.id !== pk.id);
+                      onSaveConfig({
+                        ...config,
+                        requirePasskeyWithL1: remaining.length > 0 ? config.requirePasskeyWithL1 : false,
+                        enforceOnLogin:
+                          config.devices.length > 0 || remaining.length > 0 ? config.enforceOnLogin : false,
+                        passkeys: remaining,
+                        updatedAt: nowLabel(),
+                      });
+                      onToast(`Removed Passkey ${pk.label}`);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Remove
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="p-2.5 rounded border border-dashed border-violet-400/25 text-slate-400 text-[11px]">
+            Abhi koi Personal Passkey saved nahi hai. Upar "Register My Passkey" dabakar Windows Hello Fingerprint / PIN ya Phone Passkey add karein. (Note: Agar aap localhost aur onlineearning.cv dono use karte hain to dono par ek-ek Passkey add kar sakte hain.)
+          </div>
+        )}
+      </div>
+
+      <div className="pt-1 border-t border-slate-800 space-y-3">
+        <div className="font-extrabold text-sky-300 text-xs flex items-center gap-1.5">
+          <Usb className="w-3.5 h-3.5" /> Step B — Mantra / Morpho L1 Hardware Registration (127.0.0.1:11100–11105)
+        </div>
 
       <div className="grid sm:grid-cols-2 gap-3">
         <label className="block space-y-1">
@@ -474,7 +798,10 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
                     const remaining = config.devices.filter((x) => x.id !== d.id);
                     onSaveConfig({
                       ...config,
-                      enforceOnLogin: remaining.length > 0 ? config.enforceOnLogin : false,
+                      enforceOnLogin:
+                        remaining.length > 0 || (passkeys.length > 0 && Boolean(config.requirePasskeyWithL1))
+                          ? config.enforceOnLogin
+                          : false,
                       devices: remaining,
                       updatedAt: nowLabel(),
                     });
@@ -488,6 +815,7 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
             ))}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

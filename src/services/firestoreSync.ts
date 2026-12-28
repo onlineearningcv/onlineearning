@@ -35,6 +35,7 @@ import type {
   RecycleItem,
   ReferralEntry,
   RegisteredL1Device,
+  RegisteredPasskey,
   SavedPaymentDetails,
   SpecialTaskConfig,
   SpecialTaskRequest,
@@ -2277,6 +2278,8 @@ export async function adminPushApkVersionsToRtdb(
 export const DEFAULT_ADMIN_BIOMETRIC_CONFIG: AdminBiometricConfig = {
   enforceOnLogin: false,
   devices: [],
+  requirePasskeyWithL1: false,
+  passkeys: [],
 };
 
 export function subscribeAdminBiometricConfig(
@@ -2307,13 +2310,28 @@ export function subscribeAdminBiometricConfig(
           registeredAt: String(x.registeredAt || ''),
           lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
         }));
+      const rawPasskeys = Array.isArray(d.passkeys) ? d.passkeys : [];
+      const passkeys: RegisteredPasskey[] = rawPasskeys
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x) => ({
+          id: String(x.id || ''),
+          rawIdB64: String(x.rawIdB64 || ''),
+          label: String(x.label || 'Admin Passkey'),
+          rpId: String(x.rpId || ''),
+          registeredAt: String(x.registeredAt || ''),
+          lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
+        }))
+        .filter((p) => Boolean(p.id && p.rawIdB64));
       onData(
         {
-          enforceOnLogin: Boolean(d.enforceOnLogin && devices.length > 0),
+          enforceOnLogin: Boolean(d.enforceOnLogin && (devices.length > 0 || passkeys.length > 0)),
           devices,
+          requirePasskeyWithL1: Boolean(d.requirePasskeyWithL1 && passkeys.length > 0),
+          passkeys,
           updatedAt: d.updatedAt ? formatTimestamp(d.updatedAt) : undefined,
           lastVerifiedAt: d.lastVerifiedAt ? formatTimestamp(d.lastVerifiedAt) : undefined,
           lastVerifiedDeviceSrno: d.lastVerifiedDeviceSrno ? String(d.lastVerifiedDeviceSrno) : undefined,
+          lastVerifiedPasskeyLabel: d.lastVerifiedPasskeyLabel ? String(d.lastVerifiedPasskeyLabel) : undefined,
         },
         true
       );
@@ -2324,14 +2342,47 @@ export function subscribeAdminBiometricConfig(
   );
 }
 
+function cleanDevicesForFirestore(devices: RegisteredL1Device[]): Record<string, unknown>[] {
+  return devices.slice(0, 10).map((d) => ({
+    id: d.id,
+    label: d.label,
+    srno: d.srno,
+    dc: d.dc,
+    dpId: d.dpId,
+    mi: d.mi,
+    rdsId: d.rdsId,
+    rdsVer: d.rdsVer,
+    vendor: d.vendor,
+    registeredAt: d.registeredAt,
+    ...(d.lastQuality ? { lastQuality: d.lastQuality } : {}),
+    ...(d.lastVerifiedAt ? { lastVerifiedAt: d.lastVerifiedAt } : {}),
+  }));
+}
+
+function cleanPasskeysForFirestore(passkeys: RegisteredPasskey[]): Record<string, unknown>[] {
+  return passkeys.slice(0, 6).map((p) => ({
+    id: p.id,
+    rawIdB64: p.rawIdB64,
+    label: p.label,
+    rpId: p.rpId,
+    registeredAt: p.registeredAt,
+    ...(p.lastVerifiedAt ? { lastVerifiedAt: p.lastVerifiedAt } : {}),
+  }));
+}
+
 export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promise<void> {
+  const safeDevices = cleanDevicesForFirestore(cfg.devices || []);
+  const safePasskeys = cleanPasskeysForFirestore(cfg.passkeys || []);
   try {
     await setDoc(doc(db, 'admins', 'biometricLock'), {
-      enforceOnLogin: Boolean(cfg.enforceOnLogin && cfg.devices.length > 0),
-      devices: cfg.devices.slice(0, 10),
+      enforceOnLogin: Boolean(cfg.enforceOnLogin && (safeDevices.length > 0 || safePasskeys.length > 0)),
+      devices: safeDevices,
+      requirePasskeyWithL1: Boolean(cfg.requirePasskeyWithL1 && safePasskeys.length > 0),
+      passkeys: safePasskeys,
       updatedAt: serverTimestamp(),
       ...(cfg.lastVerifiedAt ? { lastVerifiedAt: cfg.lastVerifiedAt } : {}),
       ...(cfg.lastVerifiedDeviceSrno ? { lastVerifiedDeviceSrno: clampStr(cfg.lastVerifiedDeviceSrno, 80) } : {}),
+      ...(cfg.lastVerifiedPasskeyLabel ? { lastVerifiedPasskeyLabel: clampStr(cfg.lastVerifiedPasskeyLabel, 80) } : {}),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock');
@@ -2340,20 +2391,30 @@ export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promi
 
 export async function recordAdminBiometricUnlock(
   cfg: AdminBiometricConfig,
-  device: RegisteredL1Device,
-  pidDigest: string
+  device: RegisteredL1Device | null,
+  pidDigest: string,
+  matchedPasskey?: RegisteredPasskey | null
 ): Promise<void> {
   const stamp = nowLabel();
-  const nextDevices = cfg.devices.map((d) =>
-    d.id === device.id ? { ...d, lastVerifiedAt: stamp } : d
-  );
+  const nextDevices = device
+    ? cfg.devices.map((d) => (d.id === device.id ? { ...d, lastVerifiedAt: stamp } : d))
+    : cfg.devices;
+  const nextPasskeys = matchedPasskey
+    ? (cfg.passkeys || []).map((p) => (p.id === matchedPasskey.id ? { ...p, lastVerifiedAt: stamp } : p))
+    : cfg.passkeys || [];
   try {
     await setDoc(
       doc(db, 'admins', 'biometricLock'),
       {
-        devices: nextDevices,
+        devices: cleanDevicesForFirestore(nextDevices),
+        passkeys: cleanPasskeysForFirestore(nextPasskeys),
         lastVerifiedAt: stamp,
-        lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80),
+        ...(device
+          ? { lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80) }
+          : {}),
+        ...(matchedPasskey
+          ? { lastVerifiedPasskeyLabel: clampStr(matchedPasskey.label, 80) }
+          : {}),
         lastPidDigest: clampStr(pidDigest, 48),
         updatedAt: serverTimestamp(),
       },

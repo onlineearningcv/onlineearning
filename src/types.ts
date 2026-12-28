@@ -279,12 +279,24 @@ export interface RegisteredL1Device {
   lastVerifiedAt?: string;
 }
 
+export interface RegisteredPasskey {
+  id: string;
+  rawIdB64: string;
+  label: string;
+  rpId: string;
+  registeredAt: string;
+  lastVerifiedAt?: string;
+}
+
 export interface AdminBiometricConfig {
   enforceOnLogin: boolean;
   devices: RegisteredL1Device[];
+  requirePasskeyWithL1?: boolean;
+  passkeys?: RegisteredPasskey[];
   updatedAt?: string;
   lastVerifiedAt?: string;
   lastVerifiedDeviceSrno?: string;
+  lastVerifiedPasskeyLabel?: string;
 }
 
 export interface PortalState {

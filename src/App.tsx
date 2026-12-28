@@ -1172,20 +1172,25 @@ export default function App() {
         isAdmin &&
         bioConfigLoaded &&
         bioConfig.enforceOnLogin &&
-        bioConfig.devices.length > 0 &&
+        (bioConfig.devices.length > 0 ||
+          (Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) &&
         !adminBioUnlocked && (
           <AdminBiometricGate
             adminEmail={hydratedUser?.email || auth.currentUser?.email || ''}
             config={bioConfig}
-            onUnlock={async (device, pidDigest) => {
-              await recordAdminBiometricUnlock(bioConfig, device, pidDigest);
+            onUnlock={async (device, pidDigest, matchedPasskey) => {
+              await recordAdminBiometricUnlock(bioConfig, device, pidDigest, matchedPasskey);
               try {
                 sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
               } catch {
                 // ignore
               }
               setAdminBioUnlocked(true);
-              showToast(`Admin unlocked with ${device.label}`);
+              showToast(
+                matchedPasskey
+                  ? `Admin unlocked with ${matchedPasskey.label} + ${device.label}`
+                  : `Admin unlocked with ${device.label}`
+              );
             }}
             onLogout={handleLogout}
           />
@@ -1193,7 +1198,10 @@ export default function App() {
       {view === 'admin' &&
         isAdmin &&
         bioConfigLoaded &&
-        (!bioConfig.enforceOnLogin || bioConfig.devices.length === 0 || adminBioUnlocked) && (
+        (!bioConfig.enforceOnLogin ||
+          (bioConfig.devices.length === 0 &&
+            !(Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) ||
+          adminBioUnlocked) && (
         <AdminDesk
           state={portalState}
           isDark={isDark}
