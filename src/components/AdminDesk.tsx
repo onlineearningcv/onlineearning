@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,10 +14,12 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Fingerprint,
   Flag,
   LayoutDashboard,
   Layers,
   ListChecks,
+  Lock,
   LogOut,
   MailSearch,
   Menu,
@@ -44,6 +46,7 @@ import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../serv
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
+  AdminBiometricConfig,
   AdminTab,
   NoticeCategory,
   PortalState,
@@ -59,6 +62,7 @@ import type {
   WithdrawalStatus,
   WorkerRecord,
 } from '../types';
+import { AdminBiometricManager } from './AdminBiometricModal';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import type { ScreenPreviewMode } from './PortalOverlays';
@@ -110,7 +114,10 @@ interface AdminDeskProps {
   onDeleteWithdrawal?: (wd: WithdrawalRecord) => void;
   onBulkDeleteRejectedWds?: () => void;
   onSyncOldPortalData?: () => Promise<void> | void;
+  bioConfig?: AdminBiometricConfig;
+  onSaveBioConfig?: (cfg: AdminBiometricConfig) => Promise<void>;
   onLogout: () => void;
+  onLockAdmin?: () => void;
   onSeedDefaults: () => void;
   onToast: (msg: string) => void;
 }
@@ -183,7 +190,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onDeleteWithdrawal,
     onBulkDeleteRejectedWds,
     onSyncOldPortalData,
+    bioConfig,
+    onSaveBioConfig,
     onLogout,
+    onLockAdmin,
     onSeedDefaults,
     onToast,
   } = props;
@@ -194,7 +204,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
         'users', 'complaints', 'affiliate', 'workers_create', 'workers_roster',
-        'telegram', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
+        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
     } catch {
@@ -202,6 +212,43 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     }
     return 'overview';
   });
+
+  // Auto-sync live Admin APK release version (v1.2.7+) to Firestore & RTDB once GitHub Release finishes publishing
+  useEffect(() => {
+    let active = true;
+    const targetAdminVer = PORTAL_CONFIG.adminApkVersion;
+    try {
+      if (localStorage.getItem('oe_auto_pushed_admin_apk_ver') === targetAdminVer) {
+        return () => {
+          active = false;
+        };
+      }
+    } catch {
+      // ignore
+    }
+    fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-admin-apk')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(async (rel: { body?: string; name?: string } | null) => {
+        if (!active || !rel) return;
+        const releaseText = `${rel.name || ''} ${rel.body || ''}`;
+        if (!releaseText.includes(targetAdminVer)) return;
+        await adminPushApkVersionsToRtdb(PORTAL_CONFIG.userApkVersion, targetAdminVer);
+        try {
+          localStorage.setItem('oe_auto_pushed_admin_apk_ver', targetAdminVer);
+        } catch {
+          // ignore
+        }
+        if (active) {
+          onToast(`Admin APK ${targetAdminVer} verified live & synced for old app update popup!`);
+        }
+      })
+      .catch(() => {
+        // ignore background check failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [onToast]);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastMsg, setBroadcastMsg] = useState('');
@@ -1115,6 +1162,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <Smartphone className="w-4 h-4 shrink-0" /> APK &amp; Testing
       </button>
 
+      <button
+        type="button"
+        onClick={() => navigate('finger_setup')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'finger_setup'
+            ? 'bg-emerald-600 text-white'
+            : 'text-emerald-300 hover:bg-emerald-500/15'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <Fingerprint className="w-4 h-4 shrink-0" /> Mantra L0 Finger Setup
+        </span>
+        {bioConfig?.enforceOnLogin && (
+          <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[10px] font-bold">
+            ON
+          </span>
+        )}
+      </button>
+
       {/* Quick Tools & Downloads (Moved from Header into 3-Line Menu) */}
       <div className="pt-3 mt-3 border-t border-sky-400/20 space-y-1.5">
         <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-sky-400/80">
@@ -1182,7 +1248,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </button>
       </div>
 
-      <div className="pt-3 mt-3 border-t border-sky-400/15">
+      <div className="pt-3 mt-3 border-t border-sky-400/15 space-y-1.5">
+        {bioConfig?.enforceOnLogin && onLockAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onLockAdmin();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-amber-300 bg-amber-500/15 hover:bg-amber-600 hover:text-white border border-amber-400/35 cursor-pointer transition-colors"
+          >
+            <Lock className="w-4 h-4 shrink-0" /> Lock App (Mantra L0)
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -2744,10 +2822,65 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
+          {/* 12B. MANTRA L0 FINGER SETUP & BIOMETRIC LOCK */}
+          {tab === 'finger_setup' && (
+            <div className="max-w-3xl oe-theme-card rounded border border-emerald-400/30 bg-[#060d1b] p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-lg font-bold text-white flex items-center gap-2">
+                    <Fingerprint className="w-5 h-5 text-emerald-400" /> Mantra L0 Finger Setup &amp; Biometric Lock
+                  </h1>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Localhost aur live GitHub/web portal ke liye Mantra MFS100 (L0) finger photo + ISO 1:1 template lock manage karein.
+                  </p>
+                </div>
+                {bioConfig?.enforceOnLogin && onLockAdmin && (
+                  <button
+                    type="button"
+                    onClick={onLockAdmin}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" /> Test Lock Now
+                  </button>
+                )}
+              </div>
+              {bioConfig && onSaveBioConfig ? (
+                <AdminBiometricManager
+                  config={bioConfig}
+                  onSaveConfig={onSaveBioConfig}
+                  onToast={onToast}
+                />
+              ) : (
+                <div className="p-4 rounded border border-sky-400/25 bg-[#030a17] text-slate-300">
+                  Mantra L0 configuration loading...
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 13. SETTINGS */}
           {tab === 'settings' && (
             <div className="max-w-2xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Portal &amp; System Settings</h1>
+              <div className="p-3.5 rounded-lg border border-emerald-400/35 bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <Fingerprint className="w-4 h-4" /> Mantra L0 (MFS100) Admin Biometric Lock
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    Status: <strong>{bioConfig?.enforceOnLogin ? 'Enabled ✅' : 'Disabled'}</strong> • MFS100 Fingers:{' '}
+                    <strong>{bioConfig?.mfs100Fingers?.length || 0}</strong> • L0 RD Devices:{' '}
+                    <strong>{bioConfig?.devices?.length || 0}</strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('finger_setup')}
+                  className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  Open Mantra L0 Setup →
+                </button>
+              </div>
               {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}
               <div className="p-4 rounded-lg border border-sky-400/30 bg-[#030a17] space-y-4">
                 <div>

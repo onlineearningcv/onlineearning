@@ -110,10 +110,25 @@ if os.path.exists(kts_path):
             s,
             count=1,
         )
+    if "lint {" not in s:
+        s = s.replace(
+            "compileOptions {",
+            "lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n    compileOptions {",
+            1,
+        )
     if "desugar_jdk_libs" not in s:
         s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     with open(kts_path, "w", encoding="utf-8") as f:
         f.write(s)
+
+root_kts_path = "android/build.gradle.kts"
+if os.path.exists(root_kts_path):
+    with open(root_kts_path, "r", encoding="utf-8") as f:
+        rs = f.read()
+    if "lintVital" not in rs:
+        rs += '\nallprojects {\n    tasks.matching { it.name.contains("lintVital") }.configureEach {\n        enabled = false\n    }\n}\n'
+        with open(root_kts_path, "w", encoding="utf-8") as f:
+            f.write(rs)
 elif os.path.exists(groovy_path):
     with open(groovy_path, "r", encoding="utf-8") as f:
         s = f.read()

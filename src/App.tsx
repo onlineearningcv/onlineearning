@@ -5,8 +5,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  EmailAuthProvider,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -50,6 +53,7 @@ import {
 } from './data/themes';
 import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
 import {
+  DEFAULT_ADMIN_BIOMETRIC_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
   DEFAULT_TELEGRAM_SETTINGS,
   adminAddNoticeDoc,
@@ -86,9 +90,12 @@ import {
   fetchPublicPortalData,
   flagOrBlockSuspiciousUserDoc,
   markMobileVerifiedDoc,
+  recordAdminBiometricUnlock,
+  saveAdminBiometricConfig,
   savePrivatePaymentDoc,
   saveUserProfileDoc,
   submitSpecialRequestDoc,
+  subscribeAdminBiometricConfig,
   subscribeAffiliateVideos,
   subscribeAllSpecialRequestsAdmin,
   subscribeAllUsersAdmin,
@@ -113,6 +120,7 @@ import {
 } from './services/firestoreSync';
 import { createInitialState, nowLabel } from './store/portalStore';
 import type {
+  AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
   AppView,
@@ -231,6 +239,15 @@ export default function App() {
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(
     DEFAULT_TELEGRAM_SETTINGS
   );
+  const [bioConfig, setBioConfig] = useState<AdminBiometricConfig>(DEFAULT_ADMIN_BIOMETRIC_CONFIG);
+  const [bioConfigLoaded, setBioConfigLoaded] = useState(false);
+  const [adminBioUnlocked, setAdminBioUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oe_admin_l0_unlocked_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [forceProfileOpen, setForceProfileOpen] = useState(false);
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
@@ -410,6 +427,14 @@ export default function App() {
         setWorkers([]);
         setSpecialRequest(null);
         setAllSpecialRequests([]);
+        setBioConfig(DEFAULT_ADMIN_BIOMETRIC_CONFIG);
+        setBioConfigLoaded(false);
+        setAdminBioUnlocked(false);
+        try {
+          sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+        } catch {
+          // ignore
+        }
         setAuthReady(true);
         return;
       }
@@ -462,12 +487,24 @@ export default function App() {
       unsubs.push(subscribeAllSpecialRequestsAdmin(setAllSpecialRequests));
       unsubs.push(subscribeTelegramSettingsAdmin(setTelegramSettings));
       unsubs.push(subscribeRecycleBinAdmin(setRecycleItems));
+      unsubs.push(
+        subscribeAdminBiometricConfig((cfg, loaded) => {
+          setBioConfig(cfg);
+          setBioConfigLoaded(loaded);
+        })
+      );
     }
 
     return () => {
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, uid, isAdmin]);
+
+  useEffect(() => {
+    if (bioConfigLoaded && isAdmin && !bioConfig.enforceOnLogin) {
+      setAdminBioUnlocked(true);
+    }
+  }, [bioConfigLoaded, isAdmin, bioConfig.enforceOnLogin]);
 
   // Compute pending hold dynamically from live pending submissions
   const hydratedUser: UserAccount | null = useMemo(() => {
@@ -576,6 +613,13 @@ export default function App() {
   const handleLogout = async (stayOnAdminLogin = false) => {
     await signOut(auth);
     triggerLogoRotate();
+    setAdminBioUnlocked(false);
+    setBioConfigLoaded(false);
+    try {
+      sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+    } catch {
+      // ignore
+    }
     authGuardRef.current = { signedIn: false, isAdmin: false };
     navigateWithHistory(stayOnAdminLogin ? 'admin' : 'landing', undefined, true);
     showToast(stayOnAdminLogin ? 'Admin signed out securely' : 'Signed out securely');
@@ -590,12 +634,18 @@ export default function App() {
         await signOut(auth);
         return 'Unauthorized account. Only Super Admin credentials can access the Admin Portal.';
       }
+      setAdminBioUnlocked(false);
+      try {
+        sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+      } catch {
+        // ignore
+      }
       setIsAdmin(true);
       setCurrentUser(profile);
       setProfileChecked(true);
       authGuardRef.current = { signedIn: true, isAdmin: true };
       navigateWithHistory('admin');
-      showToast(`Welcome Admin, ${profile.name}`);
+      showToast(`Admin signed in, ${profile.name}`);
       return null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Admin authentication failed.';
@@ -614,12 +664,18 @@ export default function App() {
         await signOut(auth);
         return `Unauthorized Google account (${cred.user.email || 'unknown'}). Only ${ADMIN_EMAIL} is allowed.`;
       }
+      setAdminBioUnlocked(false);
+      try {
+        sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+      } catch {
+        // ignore
+      }
       setIsAdmin(true);
       setCurrentUser(profile);
       setProfileChecked(true);
       authGuardRef.current = { signedIn: true, isAdmin: true };
       navigateWithHistory('admin');
-      showToast(`Welcome Admin, ${profile.name}`);
+      showToast(`Admin signed in, ${profile.name}`);
       return null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Admin sign-in failed.';
@@ -630,6 +686,50 @@ export default function App() {
       return msg;
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleStage2PasswordReauth = async (password: string): Promise<string | null> => {
+    if (!auth.currentUser) return 'Session expired. Please sign in again.';
+    try {
+      const cred = EmailAuthProvider.credential(ADMIN_EMAIL, password);
+      await reauthenticateWithCredential(auth.currentUser, cred);
+      try {
+        sessionStorage.setItem('oe_admin_l0_unlocked_v1', '1');
+      } catch {
+        // ignore
+      }
+      setAdminBioUnlocked(true);
+      showToast('Admin verified & unlocked!');
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Password verification failed.';
+      if (msg.includes('wrong-password') || msg.includes('invalid-credential')) {
+        return 'Galat Password ya Google-only Admin account hai. Agar aap Google Sign-In use karte hain to niche "Re-Verify via Admin Google Account" click karein.';
+      }
+      return msg.replace('Firebase: ', '');
+    }
+  };
+
+  const handleStage2GoogleReauth = async (): Promise<string | null> => {
+    if (!auth.currentUser) return 'Session expired. Please sign in again.';
+    try {
+      const res = await reauthenticateWithPopup(auth.currentUser, googleProvider);
+      if (res.user.email?.toLowerCase() !== ADMIN_EMAIL) {
+        return `Unauthorized account. Only ${ADMIN_EMAIL} is allowed.`;
+      }
+      try {
+        sessionStorage.setItem('oe_admin_l0_unlocked_v1', '1');
+      } catch {
+        // ignore
+      }
+      setAdminBioUnlocked(true);
+      showToast('Admin Google re-verification complete!');
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google re-verification failed.';
+      if (msg.includes('popup-closed-by-user')) return 'Popup closed before completing.';
+      return msg;
     }
   };
 
@@ -1194,15 +1294,55 @@ export default function App() {
       )}
       {view === 'admin' && authReady && !isAdmin && (
         <AdminPortalLogin
+          stage="step1_credentials"
           busy={authBusy}
           currentNonAdminEmail={hydratedUser?.email || auth.currentUser?.email || null}
-          onPasswordLogin={handleAdminPasswordLogin}
-          onGoogleLogin={handleAdminGoogleLogin}
+          onStep1PasswordSignIn={handleAdminPasswordLogin}
+          onStep1GoogleSignIn={handleAdminGoogleLogin}
           onSignOutUser={() => handleLogout(true)}
           onBackPublic={() => navigateWithHistory('landing')}
         />
       )}
-      {view === 'admin' && isAdmin && (
+      {view === 'admin' && isAdmin && !bioConfigLoaded && (
+        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
+          <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
+          <span>Loading Mantra L0 Security Verification...</span>
+        </div>
+      )}
+      {view === 'admin' && isAdmin && bioConfigLoaded && !adminBioUnlocked && (
+        <AdminPortalLogin
+          stage="step2_verify"
+          busy={authBusy}
+          verifiedAdminEmail={hydratedUser?.email || auth.currentUser?.email || ADMIN_EMAIL}
+          bioConfig={bioConfig}
+          onStep1PasswordSignIn={handleAdminPasswordLogin}
+          onStep1GoogleSignIn={handleAdminGoogleLogin}
+          onBackPublic={() => navigateWithHistory('landing')}
+          onStage2BiometricUnlock={async (device, pidDigest, matchedMfsFingerId) => {
+            await recordAdminBiometricUnlock(
+              bioConfig,
+              device,
+              pidDigest,
+              matchedMfsFingerId
+            );
+            try {
+              sessionStorage.setItem('oe_admin_l0_unlocked_v1', '1');
+            } catch {
+              // ignore
+            }
+            setAdminBioUnlocked(true);
+            showToast(
+              matchedMfsFingerId
+                ? `Admin unlocked with Mantra L0 MFS100 (${device.fingerSlotLabel || device.label})`
+                : `Admin unlocked with ${device.label}`
+            );
+          }}
+          onStage2PasswordReauth={handleStage2PasswordReauth}
+          onStage2GoogleReauth={handleStage2GoogleReauth}
+          onAdminLogout={() => handleLogout(true)}
+        />
+      )}
+      {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && (
         <AdminDesk
           state={portalState}
           isDark={isDark}
@@ -1246,7 +1386,18 @@ export default function App() {
           onDeleteWithdrawal={handleDeleteWithdrawalToBin}
           onBulkDeleteRejectedWds={handleBulkDeleteRejectedWds}
           onSyncOldPortalData={handleSyncOldRtdbPending}
+          bioConfig={bioConfig}
+          onSaveBioConfig={saveAdminBiometricConfig}
           onLogout={() => handleLogout(true)}
+          onLockAdmin={() => {
+            try {
+              sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+            } catch {
+              // ignore
+            }
+            setAdminBioUnlocked(false);
+            showToast('Admin Panel locked — Mantra L0 finger scan required to unlock');
+          }}
           onSeedDefaults={handleSeedDefaults}
           onToast={showToast}
         />

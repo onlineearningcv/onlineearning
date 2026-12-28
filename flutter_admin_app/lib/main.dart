@@ -857,7 +857,7 @@ class AdminCommandShell extends StatefulWidget {
   State<AdminCommandShell> createState() => _AdminCommandShellState();
 }
 
-class _AdminCommandShellState extends State<AdminCommandShell> {
+class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindingObserver {
   AdminSection _section = AdminSection.overview;
   bool _updateBlocked = false;
   String _remoteVer = AdminFirebaseOptions.appVersion;
@@ -880,8 +880,16 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkAdminUpdate());
     _bindLiveStreams();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkAdminUpdate();
+    }
   }
 
   List<Map<String, dynamic>> _rtdbWithdrawals = [];
@@ -1015,6 +1023,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final s in _subs) {
       s.cancel();
     }

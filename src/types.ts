@@ -37,6 +37,7 @@ export type AdminTab =
   | 'workers_create'
   | 'workers_roster'
   | 'telegram'
+  | 'finger_setup'
   | 'settings'
   | 'recycle'
   | 'reports'
@@ -262,6 +263,57 @@ export interface RecycleItem {
   label: string;
   deletedAt: string;
   payload: unknown;
+}
+
+export interface RegisteredMantraL0Device {
+  id: string;
+  label: string;
+  fingerSlotLabel?: string;
+  srno: string;
+  dc: string;
+  dpId: string;
+  mi: string;
+  rdsId: string;
+  rdsVer: string;
+  vendor: 'Mantra MFS100' | 'Mantra L0';
+  lastQuality?: string;
+  lastNmPoints?: string;
+  fTypeUsed?: '0' | '2';
+  lastPidDigest?: string;
+  registeredByEmail?: string;
+  registeredAt: string;
+  lastVerifiedAt?: string;
+}
+
+export interface RegisteredMfs100Finger {
+  id: string;
+  label: string;
+  fingerSlotLabel: string;
+  serialNo: string;
+  make: string;
+  model: string;
+  isoTemplate: string;
+  ansiTemplate?: string;
+  previewPngDataUrl?: string;
+  quality: number;
+  nfiq?: number;
+  registeredByEmail?: string;
+  registeredAt: string;
+  lastVerifiedAt?: string;
+}
+
+export interface AdminBiometricConfig {
+  enforceOnLogin: boolean;
+  devices: RegisteredMantraL0Device[];
+  requireMfs100Match?: boolean;
+  mfs100MinQuality?: number;
+  mfs100Fingers?: RegisteredMfs100Finger[];
+  updatedAt?: string;
+  lastVerifiedAt?: string;
+  lastVerifiedDeviceSrno?: string;
+  lastPidDigest?: string;
+  lastVerifiedQuality?: string;
+  lastVerifiedNmPoints?: string;
 }
 
 export interface PortalState {

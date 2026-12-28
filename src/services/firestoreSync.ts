@@ -25,6 +25,7 @@ import {
 } from '../firebase';
 import { createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import type {
+  AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
   ComplaintTicket,
@@ -33,6 +34,8 @@ import type {
   NoticeItem,
   RecycleItem,
   ReferralEntry,
+  RegisteredMantraL0Device,
+  RegisteredMfs100Finger,
   SavedPaymentDetails,
   SpecialTaskConfig,
   SpecialTaskRequest,
@@ -2270,4 +2273,214 @@ export async function adminPushApkVersionsToRtdb(
     rtdbOk: Boolean(uRes?.ok && aRes?.ok),
     rtdbStatus: uRes?.status ?? 0,
   };
+}
+
+export const DEFAULT_ADMIN_BIOMETRIC_CONFIG: AdminBiometricConfig = {
+  enforceOnLogin: false,
+  devices: [],
+  requireMfs100Match: false,
+  mfs100MinQuality: 50,
+  mfs100Fingers: [],
+};
+
+export function subscribeAdminBiometricConfig(
+  onData: (cfg: AdminBiometricConfig, loaded: boolean) => void
+) {
+  return onSnapshot(
+    doc(db, 'admins', 'biometricLock'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_ADMIN_BIOMETRIC_CONFIG }, true);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      const rawDevices = Array.isArray(d.devices) ? d.devices : [];
+      const devices: RegisteredMantraL0Device[] = rawDevices
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x) => ({
+          id: String(x.id || ''),
+          label: String(x.label || 'Mantra MFS100 L0'),
+          fingerSlotLabel: x.fingerSlotLabel ? String(x.fingerSlotLabel) : undefined,
+          srno: String(x.srno || ''),
+          dc: String(x.dc || ''),
+          dpId: String(x.dpId || ''),
+          mi: String(x.mi || ''),
+          rdsId: String(x.rdsId || ''),
+          rdsVer: String(x.rdsVer || ''),
+          vendor: (x.vendor === 'Mantra MFS100'
+            ? 'Mantra MFS100'
+            : 'Mantra L0') as RegisteredMantraL0Device['vendor'],
+          lastQuality: x.lastQuality ? String(x.lastQuality) : undefined,
+          lastNmPoints: x.lastNmPoints ? String(x.lastNmPoints) : undefined,
+          fTypeUsed: (x.fTypeUsed === '2'
+            ? '2'
+            : x.fTypeUsed === '0'
+              ? '0'
+              : undefined) as RegisteredMantraL0Device['fTypeUsed'],
+          lastPidDigest: x.lastPidDigest ? String(x.lastPidDigest) : undefined,
+          registeredByEmail: x.registeredByEmail ? String(x.registeredByEmail) : undefined,
+          registeredAt: String(x.registeredAt || ''),
+          lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
+        }))
+        .filter((dev) => Boolean(dev.srno || dev.dc));
+
+      const rawMfs = Array.isArray(d.mfs100Fingers) ? d.mfs100Fingers : [];
+      const mfs100Fingers: RegisteredMfs100Finger[] = rawMfs
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x) => ({
+          id: String(x.id || ''),
+          label: String(x.label || 'MFS100 Scanner'),
+          fingerSlotLabel: String(x.fingerSlotLabel || 'Right Thumb (Admin)'),
+          serialNo: String(x.serialNo || ''),
+          make: String(x.make || 'Mantra'),
+          model: String(x.model || 'MFS100'),
+          isoTemplate: String(x.isoTemplate || ''),
+          ansiTemplate: x.ansiTemplate ? String(x.ansiTemplate) : undefined,
+          previewPngDataUrl: x.previewPngDataUrl ? String(x.previewPngDataUrl) : undefined,
+          quality: Number(x.quality ?? 0) || 0,
+          nfiq: x.nfiq !== undefined ? Number(x.nfiq) || 0 : undefined,
+          registeredByEmail: x.registeredByEmail ? String(x.registeredByEmail) : undefined,
+          registeredAt: String(x.registeredAt || ''),
+          lastVerifiedAt: x.lastVerifiedAt ? String(x.lastVerifiedAt) : undefined,
+        }))
+        .filter((f) => Boolean(f.id && f.isoTemplate));
+
+      onData(
+        {
+          enforceOnLogin: Boolean(d.enforceOnLogin && (devices.length > 0 || mfs100Fingers.length > 0)),
+          devices,
+          requireMfs100Match: Boolean(d.requireMfs100Match && mfs100Fingers.length > 0),
+          mfs100MinQuality: Math.max(25, Math.min(95, Number(d.mfs100MinQuality ?? 50) || 50)),
+          mfs100Fingers,
+          updatedAt: d.updatedAt ? formatTimestamp(d.updatedAt) : undefined,
+          lastVerifiedAt: d.lastVerifiedAt ? formatTimestamp(d.lastVerifiedAt) : undefined,
+          lastVerifiedDeviceSrno: d.lastVerifiedDeviceSrno ? String(d.lastVerifiedDeviceSrno) : undefined,
+          lastPidDigest: d.lastPidDigest ? String(d.lastPidDigest) : undefined,
+          lastVerifiedQuality: d.lastVerifiedQuality ? String(d.lastVerifiedQuality) : undefined,
+          lastVerifiedNmPoints: d.lastVerifiedNmPoints ? String(d.lastVerifiedNmPoints) : undefined,
+        },
+        true
+      );
+    },
+    () => {
+      onData({ ...DEFAULT_ADMIN_BIOMETRIC_CONFIG }, true);
+    }
+  );
+}
+
+function cleanDevicesForFirestore(devices: RegisteredMantraL0Device[]): Record<string, unknown>[] {
+  return devices.slice(0, 10).map((d) => ({
+    id: d.id,
+    label: clampStr(d.label, 80),
+    ...(d.fingerSlotLabel ? { fingerSlotLabel: clampStr(d.fingerSlotLabel, 60) } : {}),
+    srno: clampStr(d.srno, 80),
+    dc: clampStr(d.dc, 120),
+    dpId: clampStr(d.dpId, 60),
+    mi: clampStr(d.mi, 40),
+    rdsId: clampStr(d.rdsId, 60),
+    rdsVer: clampStr(d.rdsVer, 30),
+    vendor: d.vendor,
+    registeredAt: d.registeredAt,
+    ...(d.lastQuality ? { lastQuality: d.lastQuality } : {}),
+    ...(d.lastNmPoints ? { lastNmPoints: d.lastNmPoints } : {}),
+    ...(d.fTypeUsed ? { fTypeUsed: d.fTypeUsed } : {}),
+    ...(d.lastPidDigest ? { lastPidDigest: clampStr(d.lastPidDigest, 48) } : {}),
+    ...(d.registeredByEmail ? { registeredByEmail: clampStr(d.registeredByEmail, 120) } : {}),
+    ...(d.lastVerifiedAt ? { lastVerifiedAt: d.lastVerifiedAt } : {}),
+  }));
+}
+
+function cleanMfs100FingersForFirestore(
+  fingers: RegisteredMfs100Finger[]
+): Record<string, unknown>[] {
+  return fingers.slice(0, 6).map((f) => ({
+    id: f.id,
+    label: clampStr(f.label, 80),
+    fingerSlotLabel: clampStr(f.fingerSlotLabel, 60),
+    serialNo: clampStr(f.serialNo, 80),
+    make: clampStr(f.make, 40),
+    model: clampStr(f.model, 40),
+    isoTemplate: clampStr(f.isoTemplate, 12000),
+    quality: Math.max(0, Math.min(100, Number(f.quality) || 0)),
+    registeredAt: f.registeredAt,
+    ...(f.ansiTemplate ? { ansiTemplate: clampStr(f.ansiTemplate, 12000) } : {}),
+    ...(f.previewPngDataUrl ? { previewPngDataUrl: clampStr(f.previewPngDataUrl, 48000) } : {}),
+    ...(f.nfiq !== undefined ? { nfiq: f.nfiq } : {}),
+    ...(f.registeredByEmail ? { registeredByEmail: clampStr(f.registeredByEmail, 120) } : {}),
+    ...(f.lastVerifiedAt ? { lastVerifiedAt: f.lastVerifiedAt } : {}),
+  }));
+}
+
+export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promise<void> {
+  const safeDevices = cleanDevicesForFirestore(cfg.devices || []);
+  const safeMfsFingers = cleanMfs100FingersForFirestore(cfg.mfs100Fingers || []);
+  try {
+    await setDoc(doc(db, 'admins', 'biometricLock'), {
+      enforceOnLogin: Boolean(
+        cfg.enforceOnLogin && (safeDevices.length > 0 || safeMfsFingers.length > 0)
+      ),
+      devices: safeDevices,
+      requireMfs100Match: Boolean(cfg.requireMfs100Match && safeMfsFingers.length > 0),
+      mfs100MinQuality: Math.max(25, Math.min(95, Number(cfg.mfs100MinQuality ?? 50) || 50)),
+      mfs100Fingers: safeMfsFingers,
+      updatedAt: serverTimestamp(),
+      ...(cfg.lastVerifiedAt ? { lastVerifiedAt: cfg.lastVerifiedAt } : {}),
+      ...(cfg.lastVerifiedDeviceSrno ? { lastVerifiedDeviceSrno: clampStr(cfg.lastVerifiedDeviceSrno, 80) } : {}),
+      ...(cfg.lastPidDigest ? { lastPidDigest: clampStr(cfg.lastPidDigest, 48) } : {}),
+      ...(cfg.lastVerifiedQuality ? { lastVerifiedQuality: clampStr(cfg.lastVerifiedQuality, 20) } : {}),
+      ...(cfg.lastVerifiedNmPoints ? { lastVerifiedNmPoints: clampStr(cfg.lastVerifiedNmPoints, 20) } : {}),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock');
+  }
+}
+
+export async function recordAdminBiometricUnlock(
+  cfg: AdminBiometricConfig,
+  device: RegisteredMantraL0Device | null,
+  pidDigest: string,
+  matchedMfsFingerId?: string | null
+): Promise<void> {
+  const stamp = nowLabel();
+  const nextDevices = device
+    ? cfg.devices.map((d) =>
+        d.id === device.id
+          ? {
+              ...d,
+              lastVerifiedAt: stamp,
+              ...(device.lastQuality ? { lastQuality: device.lastQuality } : {}),
+              ...(device.lastNmPoints ? { lastNmPoints: device.lastNmPoints } : {}),
+              ...(device.fTypeUsed ? { fTypeUsed: device.fTypeUsed } : {}),
+              lastPidDigest: pidDigest || d.lastPidDigest,
+            }
+          : d
+      )
+    : cfg.devices;
+  const nextMfs = matchedMfsFingerId
+    ? (cfg.mfs100Fingers || []).map((f) =>
+        f.id === matchedMfsFingerId ? { ...f, lastVerifiedAt: stamp } : f
+      )
+    : cfg.mfs100Fingers || [];
+  try {
+    await setDoc(
+      doc(db, 'admins', 'biometricLock'),
+      {
+        devices: cleanDevicesForFirestore(nextDevices),
+        mfs100Fingers: cleanMfs100FingersForFirestore(nextMfs),
+        lastVerifiedAt: stamp,
+        ...(device
+          ? {
+              lastVerifiedDeviceSrno: clampStr(device.srno || device.dc, 80),
+              ...(device.lastQuality ? { lastVerifiedQuality: clampStr(device.lastQuality, 20) } : {}),
+              ...(device.lastNmPoints ? { lastVerifiedNmPoints: clampStr(device.lastNmPoints, 20) } : {}),
+            }
+          : {}),
+        ...(pidDigest ? { lastPidDigest: clampStr(pidDigest, 48) } : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock/unlock');
+  }
 }
