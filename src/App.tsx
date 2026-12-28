@@ -15,7 +15,7 @@ import {
 } from 'firebase/auth';
 import { AdminDesk } from './components/AdminDesk';
 import { AdminBiometricGate } from './components/AdminBiometricModal';
-import { AdminPortalLogin } from './components/AdminPortalLogin';
+import { AdminPortalLogin, type AdminBiometricLoginCapture } from './components/AdminPortalLogin';
 import { AuthPortal } from './components/AuthPortal';
 import { triggerLogoRotate } from './components/BrandMark';
 import { Dashboard } from './components/Dashboard';
@@ -50,7 +50,7 @@ import {
   type SiteLookMode,
 } from './data/themes';
 import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
-import type { RdCaptureResult } from './services/rdService';
+import { verifyAgainstSavedMfs100Fingers } from './services/mfs100Service';
 import {
   DEFAULT_ADMIN_BIOMETRIC_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
@@ -251,7 +251,7 @@ export default function App() {
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
   const burstTimestampsRef = useRef<number[]>([]);
-  const pendingAdminCaptureRef = useRef<RdCaptureResult | null>(null);
+  const pendingAdminCaptureRef = useRef<AdminBiometricLoginCapture | null>(null);
 
   // Refs for popstate auth guard
   const authGuardRef = useRef({ signedIn: false, isAdmin: false });
@@ -644,11 +644,13 @@ export default function App() {
     }
   };
 
-  const handleAdminGoogleLogin = async (capturedRd?: RdCaptureResult | null): Promise<string | null> => {
+  const handleAdminGoogleLogin = async (
+    capturedBio?: AdminBiometricLoginCapture | null
+  ): Promise<string | null> => {
     setAuthBusy(true);
     try {
-      if (capturedRd && capturedRd.success) {
-        pendingAdminCaptureRef.current = capturedRd;
+      if (capturedBio && capturedBio.capture.success) {
+        pendingAdminCaptureRef.current = capturedBio;
       }
       const cred = await signInWithPopup(auth, googleProvider);
       const { profile, isAdmin: adminFlag } = await ensureUserProfile(cred.user);
@@ -677,12 +679,14 @@ export default function App() {
     }
   };
 
-  const handleBiometricSessionUnlock = async (capturedRd: RdCaptureResult): Promise<string | null> => {
+  const handleBiometricSessionUnlock = async (
+    capturedBio: AdminBiometricLoginCapture
+  ): Promise<string | null> => {
     const activeEmail = auth.currentUser?.email?.toLowerCase();
     if (!activeEmail || activeEmail !== ADMIN_EMAIL || !isAdmin) {
       return 'NEED_FIREBASE_AUTH';
     }
-    pendingAdminCaptureRef.current = capturedRd;
+    pendingAdminCaptureRef.current = capturedBio;
     return null;
   };
 
@@ -691,14 +695,83 @@ export default function App() {
     const cap = pendingAdminCaptureRef.current;
     pendingAdminCaptureRef.current = null;
 
-    if (!bioConfig.enforceOnLogin || bioConfig.devices.length === 0) {
+    const mfsFingers = bioConfig.mfs100Fingers || [];
+    const mfsRequired = Boolean((bioConfig.requireMfs100Match ?? true) && mfsFingers.length > 0);
+    const currentHost = window.location.hostname || 'localhost';
+    const hasHostPasskey =
+      Boolean(bioConfig.requirePasskeyWithL1) &&
+      (bioConfig.passkeys || []).some((p) => !p.rpId || p.rpId === currentHost);
+
+    if (
+      !bioConfig.enforceOnLogin ||
+      (bioConfig.devices.length === 0 && !mfsRequired && !hasHostPasskey)
+    ) {
       setAdminBioUnlocked(true);
       return;
     }
 
+    if (mfsRequired) {
+      if (cap.kind !== 'mfs100') {
+        showToast('MFS100 ISO 1:1 Lock active hai — MFS100 scanner se finger verify karein.');
+        return;
+      }
+      const minQ = bioConfig.mfs100MinQuality ?? 50;
+      if (cap.capture.quality < minQ) {
+        showToast(`Finger Quality (${cap.capture.quality}%) minimum ${minQ}% se kam hai. Phir scan karein.`);
+        return;
+      }
+      verifyAgainstSavedMfs100Fingers(cap.capture.baseUrl, cap.capture.isoTemplate, mfsFingers)
+        .then((vr) => {
+          if (!vr.matched || !vr.matchedFinger) {
+            showToast(vr.error || '❌ WRONG FINGER! Saved Admin ISO template se match nahi hui.');
+            return;
+          }
+          if (hasHostPasskey) {
+            showToast('MFS100 Finger Matched! Ab Passkey confirm karein.');
+            return;
+          }
+          recordAdminBiometricUnlock(
+            bioConfig,
+            {
+              id: `MFS100-${cap.capture.serialNo || 'LOCAL'}`,
+              label: `${cap.capture.make} ${cap.capture.model}`,
+              fingerSlotLabel: vr.matchedFinger.fingerSlotLabel,
+              srno: cap.capture.serialNo || 'MFS100',
+              dc: cap.capture.baseUrl,
+              dpId: 'MFS100-LOCAL',
+              mi: cap.capture.model || 'MFS100',
+              rdsId: 'MFS100ClientService',
+              rdsVer: '1.0',
+              vendor: 'Mantra',
+              lastQuality: String(cap.capture.quality),
+              registeredAt: nowLabel(),
+              lastVerifiedAt: nowLabel(),
+            },
+            `mfs_${vr.matchedFinger.id}`,
+            null,
+            vr.matchedFinger.id
+          ).catch(() => {});
+          try {
+            sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
+          } catch {
+            // ignore
+          }
+          setAdminBioUnlocked(true);
+          showToast(`✅ Finger Matched (${vr.matchedFinger.fingerSlotLabel}) — Admin Unlocked!`);
+        })
+        .catch(() => {
+          showToast('MFS100 /verify check fail hua.');
+        });
+      return;
+    }
+
+    if (cap.kind !== 'rd') {
+      return;
+    }
+
     const matchedDev = bioConfig.devices.find((d) => {
-      const cSr = (cap.device.srno || '').trim().toUpperCase();
-      const cDc = (cap.device.dc || '').trim().toUpperCase();
+      const cSr = (cap.capture.device.srno || '').trim().toUpperCase();
+      const cDc = (cap.capture.device.dc || '').trim().toUpperCase();
       const dSr = (d.srno || '').trim().toUpperCase();
       const dDc = (d.dc || '').trim().toUpperCase();
       return (Boolean(cSr && dSr && cSr === dSr)) || (Boolean(cDc && dDc && cDc === dDc));
@@ -709,11 +782,6 @@ export default function App() {
       return;
     }
 
-    const currentHost = window.location.hostname || 'localhost';
-    const hasHostPasskey =
-      Boolean(bioConfig.requirePasskeyWithL1) &&
-      (bioConfig.passkeys || []).some((p) => !p.rpId || p.rpId === currentHost);
-
     if (hasHostPasskey) {
       showToast('L1 Hardware Verified! Personal Passkey verify karke unlock karein.');
       return;
@@ -723,12 +791,12 @@ export default function App() {
       bioConfig,
       {
         ...matchedDev,
-        lastQuality: cap.qScore || matchedDev.lastQuality,
-        lastNmPoints: cap.nmPoints || matchedDev.lastNmPoints,
-        fTypeUsed: cap.fTypeUsed || matchedDev.fTypeUsed,
-        lastPidDigest: cap.pidDigest || matchedDev.lastPidDigest,
+        lastQuality: cap.capture.qScore || matchedDev.lastQuality,
+        lastNmPoints: cap.capture.nmPoints || matchedDev.lastNmPoints,
+        fTypeUsed: cap.capture.fTypeUsed || matchedDev.fTypeUsed,
+        lastPidDigest: cap.capture.pidDigest || matchedDev.lastPidDigest,
       },
-      cap.pidDigest
+      cap.capture.pidDigest
     ).catch(() => {});
     try {
       sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
@@ -1320,13 +1388,20 @@ export default function App() {
         bioConfigLoaded &&
         bioConfig.enforceOnLogin &&
         (bioConfig.devices.length > 0 ||
-          (Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) &&
+          (Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0) ||
+          (Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0)) &&
         !adminBioUnlocked && (
           <AdminBiometricGate
             adminEmail={hydratedUser?.email || auth.currentUser?.email || ''}
             config={bioConfig}
-            onUnlock={async (device, pidDigest, matchedPasskey) => {
-              await recordAdminBiometricUnlock(bioConfig, device, pidDigest, matchedPasskey);
+            onUnlock={async (device, pidDigest, matchedPasskey, matchedMfsFingerId) => {
+              await recordAdminBiometricUnlock(
+                bioConfig,
+                device,
+                pidDigest,
+                matchedPasskey,
+                matchedMfsFingerId
+              );
               try {
                 sessionStorage.setItem('oe_admin_l1_unlocked_v1', '1');
               } catch {
@@ -1334,9 +1409,11 @@ export default function App() {
               }
               setAdminBioUnlocked(true);
               showToast(
-                matchedPasskey
-                  ? `Admin unlocked with ${matchedPasskey.label} + ${device.label}`
-                  : `Admin unlocked with ${device.label}`
+                matchedMfsFingerId
+                  ? `Admin unlocked with matched MFS100 Finger (${device.fingerSlotLabel || device.label})`
+                  : matchedPasskey
+                    ? `Admin unlocked with ${matchedPasskey.label} + ${device.label}`
+                    : `Admin unlocked with ${device.label}`
               );
             }}
             onLogout={() => handleLogout(true)}
@@ -1347,7 +1424,8 @@ export default function App() {
         bioConfigLoaded &&
         (!bioConfig.enforceOnLogin ||
           (bioConfig.devices.length === 0 &&
-            !(Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) ||
+            !(Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0) &&
+            !(Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0)) ||
           adminBioUnlocked) && (
         <AdminDesk
           state={portalState}

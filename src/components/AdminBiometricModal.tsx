@@ -17,6 +17,12 @@ import {
   type RdDeviceDetails,
 } from '../services/rdService';
 import {
+  captureMfs100Finger,
+  discoverMfs100Service,
+  verifyAgainstSavedMfs100Fingers,
+  type Mfs100DeviceInfo,
+} from '../services/mfs100Service';
+import {
   isWebAuthnSupported,
   registerAdminPasskey,
   verifyAdminPasskey,
@@ -25,6 +31,7 @@ import { auth } from '../firebase';
 import type {
   AdminBiometricConfig,
   RegisteredL1Device,
+  RegisteredMfs100Finger,
   RegisteredPasskey,
 } from '../types';
 import { nowLabel } from '../store/portalStore';
@@ -54,7 +61,8 @@ interface AdminBiometricGateProps {
   onUnlock: (
     device: RegisteredL1Device,
     pidDigest: string,
-    matchedPasskey?: RegisteredPasskey | null
+    matchedPasskey?: RegisteredPasskey | null,
+    matchedMfsFingerId?: string | null
   ) => Promise<void> | void;
   onLogout: () => void;
 }
@@ -69,6 +77,8 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
     typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
   const allPasskeys = config.passkeys || [];
   const hostPasskeys = allPasskeys.filter((p) => !p.rpId || p.rpId === currentHost);
+  const mfsFingers = config.mfs100Fingers || [];
+  const mfsRequired = Boolean((config.requireMfs100Match ?? true) && mfsFingers.length > 0);
   const hasDevices = config.devices.length > 0;
   const passkeyRequired = Boolean(config.requirePasskeyWithL1 && hostPasskeys.length > 0);
   const otherHostPasskeyOnly = Boolean(
@@ -77,12 +87,15 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [passkeyOk, setPasskeyOk] = useState<RegisteredPasskey | null>(null);
+  const [liveFingerImg, setLiveFingerImg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState(
-    passkeyRequired && hasDevices
-      ? 'Double Lock Active: Pehle Personal Passkey (Windows Hello / Finger) verify hoga, phir Mantra/Morpho L1 scan hoga.'
-      : passkeyRequired
-        ? 'Personal Biometric Passkey verify karke Admin Command Center unlock karein.'
-        : 'Connect your registered Mantra / Morpho L1 RD Service USB device and tap Scan Finger.'
+    mfsRequired
+      ? `MFS100 Local Finger Match Active (Min Quality: ${config.mfs100MinQuality ?? 50}%). Apni enrolled finger scanner par rakhein — wrong finger reject ho jayegi.`
+      : passkeyRequired && hasDevices
+        ? 'Double Lock Active: Pehle Personal Passkey (Windows Hello / Finger) verify hoga, phir Mantra/Morpho L1 scan hoga.'
+        : passkeyRequired
+          ? 'Personal Biometric Passkey verify karke Admin Command Center unlock karein.'
+          : 'Connect your registered Mantra / Morpho L1 RD Service USB device and tap Scan Finger.'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [detected, setDetected] = useState<RdDeviceDetails | null>(null);
@@ -90,11 +103,12 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
   const handleScanUnlock = async () => {
     setBusy(true);
     setErrorMsg(null);
+    setLiveFingerImg(null);
     try {
       // Step 1: Verify Personal Biometric Passkey IMMEDIATELY on user click so Chrome user gesture never expires
       let verifiedPasskey = passkeyOk;
       if (passkeyRequired && !verifiedPasskey) {
-        setStatusMsg('Step 1/2: Apna Personal Biometric Passkey (Windows Hello / Fingerprint / PIN) verify karein...');
+        setStatusMsg('Personal Biometric Passkey (Windows Hello / Fingerprint / PIN) verify karein...');
         const pkRes = await verifyAdminPasskey(hostPasskeys);
         if (!pkRes.ok || !pkRes.matched) {
           setErrorMsg(pkRes.error || 'Personal Passkey verification fail ho gaya.');
@@ -104,7 +118,69 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
         setPasskeyOk(verifiedPasskey);
       }
 
-      // Passkey-only mode (if L1 devices list is empty)
+      // Mode A: MFS100 Local 1:1 ISO Template Matching (Rejects Wrong Finger!)
+      if (mfsRequired) {
+        setStatusMsg('Mantra MFS100 Local Client Service (ports 8003/8004) khoj rahe hain...');
+        const mfs = await discoverMfs100Service();
+        if (!mfs) {
+          setErrorMsg(
+            'Mantra MFS100 Client Service nahi mili (8003/8004). Windows par MFS100 Client Service start karein.'
+          );
+          return;
+        }
+        if (!mfs.ready) {
+          setErrorMsg(`MFS100 Service mila lekin device ready nahi hai (${mfs.errorCode}: ${mfs.errorDescription}).`);
+          return;
+        }
+
+        const minQ = config.mfs100MinQuality ?? 50;
+        setStatusMsg(`MFS100 ready! Ab scanner par apni enrolled finger rakhein (Min Quality: ${minQ}%)...`);
+        const cap = await captureMfs100Finger(mfs.baseUrl, minQ, 15);
+        if (cap.bitmapDataUrl) {
+          setLiveFingerImg(cap.bitmapDataUrl);
+        }
+        if (!cap.success) {
+          setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+          return;
+        }
+
+        setStatusMsg(`Finger captured (Quality: ${cap.quality}%). Stored Admin ISO template se match ho raha hai...`);
+        const vr = await verifyAgainstSavedMfs100Fingers(mfs.baseUrl, cap.isoTemplate, mfsFingers);
+        if (!vr.matched || !vr.matchedFinger) {
+          setErrorMsg(
+            vr.error ||
+              '❌ WRONG FINGER! Yeh finger saved Admin ISO template se match nahi hui — Access Denied.'
+          );
+          return;
+        }
+
+        setStatusMsg(
+          `✅ MATCHED (${vr.matchedFinger.fingerSlotLabel}, Quality: ${cap.quality}%)! Unlocking Admin Panel...`
+        );
+        await onUnlock(
+          {
+            id: `MFS100-${cap.serialNo || 'LOCAL'}`,
+            label: `${cap.make} ${cap.model} (ISO Match)`,
+            fingerSlotLabel: vr.matchedFinger.fingerSlotLabel,
+            srno: cap.serialNo || 'MFS100',
+            dc: cap.baseUrl,
+            dpId: 'MFS100-LOCAL',
+            mi: cap.model || 'MFS100',
+            rdsId: 'MFS100ClientService',
+            rdsVer: '1.0',
+            vendor: 'Mantra',
+            lastQuality: String(cap.quality),
+            registeredAt: nowLabel(),
+            lastVerifiedAt: nowLabel(),
+          },
+          `mfs_${vr.matchedFinger.id}`,
+          verifiedPasskey,
+          vr.matchedFinger.id
+        );
+        return;
+      }
+
+      // Mode B: Passkey-only mode (if L1 devices & MFS100 list are empty)
       if (!hasDevices && verifiedPasskey) {
         setStatusMsg(`Passkey (${verifiedPasskey.label}) verified! Unlocking Admin Command Center...`);
         await onUnlock(
@@ -127,7 +203,7 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
         return;
       }
 
-      // Step 2 (or sole step): Localhost Mantra / Morpho L1 Hardware Scan
+      // Mode C: Localhost Mantra / Morpho L1 Hardware Scan
       setStatusMsg(
         passkeyRequired
           ? 'Step 2/2: Passkey verified! Ab localhost L1 RD Service ports (11100–11105) scan ho rahe hain...'
@@ -283,6 +359,22 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
           </div>
         )}
 
+        {liveFingerImg && (
+          <div className="rounded-lg border border-sky-400/35 bg-[#030a17] p-3 flex items-center gap-3">
+            <img
+              src={liveFingerImg}
+              alt="Scanned Finger"
+              className="w-16 h-20 rounded-lg border border-sky-400/40 object-contain bg-black shrink-0"
+            />
+            <div className="text-[11px] text-slate-300 space-y-1">
+              <div className="font-bold text-white">Live Captured Finger Preview</div>
+              <div className="text-slate-400">
+                Saved Admin MFS100 ISO template ({mfsFingers.length} enrolled) se match check kiya ja raha hai.
+              </div>
+            </div>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="rounded-lg border border-rose-500/40 bg-rose-950/35 p-3 text-xs text-rose-200 flex items-start gap-2">
             <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -301,6 +393,11 @@ export const AdminBiometricGate: React.FC<AdminBiometricGateProps> = ({
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
                 Verifying Biometric...
+              </>
+            ) : mfsRequired ? (
+              <>
+                <Fingerprint className="w-4 h-4" />
+                Scan Finger (1:1 ISO Match &amp; Unlock)
               </>
             ) : passkeyRequired && !passkeyOk ? (
               <>
@@ -390,6 +487,159 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
   const [pkStatus, setPkStatus] = useState<{ supported: boolean; platformAvailable: boolean } | null>(null);
   const [pkError, setPkError] = useState<string | null>(null);
   const [pkProof, setPkProof] = useState<string | null>(null);
+
+  // Option 2: Mantra MFS100 Local Client Service (Port 8003/8004) state
+  const mfsFingers = config.mfs100Fingers || [];
+  const [mfsInfo, setMfsInfo] = useState<Mfs100DeviceInfo | null>(null);
+  const [mfsBusy, setMfsBusy] = useState(false);
+  const [mfsError, setMfsError] = useState<string | null>(null);
+  const [mfsProof, setMfsProof] = useState<string | null>(null);
+  const [mfsMinQuality, setMfsMinQuality] = useState<number>(config.mfs100MinQuality ?? 50);
+  const [mfsSlotLabel, setMfsSlotLabel] = useState('Right Thumb (Admin)');
+  const [mfsPreviewImg, setMfsPreviewImg] = useState<string | null>(null);
+  const [mfsTestOutcome, setMfsTestOutcome] = useState<{
+    matched: boolean;
+    message: string;
+    imgUrl?: string;
+    quality: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setMfsMinQuality(config.mfs100MinQuality ?? 50);
+  }, [config.mfs100MinQuality]);
+
+  const handleDetectMfs100 = async () => {
+    setMfsBusy(true);
+    setMfsError(null);
+    setMfsProof(null);
+    try {
+      const dev = await discoverMfs100Service();
+      setMfsInfo(dev);
+      if (!dev) {
+        setMfsError(
+          'Mantra MFS100 Client Service (ports 8003/8004) nahi mili. Agar aapke paas MFS100 L0 hai to MFS100ClientService Windows par start karein.'
+        );
+        return;
+      }
+      if (!dev.ready) {
+        setMfsError(
+          `Service mili (${dev.baseUrl}), lekin scanner READY nahi hai (${dev.errorCode}: ${dev.errorDescription}). MFS100 USB cable check karein.`
+        );
+        return;
+      }
+      setMfsProof(`MFS100 READY at ${dev.baseUrl} • Serial: ${dev.serialNo || 'OK'} • ${dev.make} ${dev.model}`);
+      onToast('MFS100 Local Client Service READY!');
+    } finally {
+      setMfsBusy(false);
+    }
+  };
+
+  const handleCaptureEnrollMfs100 = async () => {
+    setMfsBusy(true);
+    setMfsError(null);
+    setMfsProof(null);
+    setMfsTestOutcome(null);
+    try {
+      let dev = mfsInfo;
+      if (!dev || !dev.ready) {
+        dev = await discoverMfs100Service();
+        setMfsInfo(dev);
+      }
+      if (!dev || !dev.ready) {
+        setMfsError(
+          'Pehle Mantra MFS100 Client Service (8003/8004) start karein aur scanner USB plug karein.'
+        );
+        return;
+      }
+
+      onToast('MFS100 scanner light on — ab Admin ki finger scanner par rakhein...');
+      const cap = await captureMfs100Finger(dev.baseUrl, mfsMinQuality, 15);
+      if (cap.bitmapDataUrl) {
+        setMfsPreviewImg(cap.bitmapDataUrl);
+      }
+      if (!cap.success) {
+        setMfsError(`Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+        return;
+      }
+
+      const stamped = nowLabel();
+      const email = auth.currentUser?.email || 'superadmin@onlineearning.cv';
+      const entry: RegisteredMfs100Finger = {
+        id: `MFS_${Date.now().toString(36)}`,
+        label: `${cap.make} ${cap.model} (${cap.serialNo || 'USB'})`,
+        fingerSlotLabel: mfsSlotLabel,
+        serialNo: cap.serialNo || dev.serialNo || 'MFS100',
+        make: cap.make,
+        model: cap.model,
+        isoTemplate: cap.isoTemplate,
+        ansiTemplate: cap.ansiTemplate || undefined,
+        previewPngDataUrl: cap.bitmapDataUrl,
+        quality: cap.quality,
+        nfiq: cap.nfiq,
+        registeredByEmail: email,
+        registeredAt: stamped,
+        lastVerifiedAt: stamped,
+      };
+
+      const nextList = [entry, ...mfsFingers.filter((f) => f.fingerSlotLabel !== mfsSlotLabel)].slice(0, 6);
+      await onSaveConfig({
+        ...config,
+        enforceOnLogin: true,
+        requireMfs100Match: true,
+        mfs100MinQuality: mfsMinQuality,
+        mfs100Fingers: nextList,
+        updatedAt: stamped,
+        lastVerifiedAt: stamped,
+        lastVerifiedDeviceSrno: entry.serialNo,
+        lastVerifiedQuality: String(cap.quality),
+      });
+
+      setMfsProof(
+        `✅ Finger Photo & ISO Template Saved! Slot: ${mfsSlotLabel} • Quality: ${cap.quality}% • NFIQ: ${cap.nfiq || '—'}`
+      );
+      onToast(`${mfsSlotLabel} captured & saved for 1:1 Wrong Finger blocking!`);
+    } catch (err) {
+      setMfsError(err instanceof Error ? err.message : 'MFS100 enroll fail ho gaya.');
+    } finally {
+      setMfsBusy(false);
+    }
+  };
+
+  const handleTestVerifyMfs100 = async () => {
+    setMfsBusy(true);
+    setMfsError(null);
+    setMfsTestOutcome(null);
+    try {
+      let dev = mfsInfo;
+      if (!dev || !dev.ready) {
+        dev = await discoverMfs100Service();
+        setMfsInfo(dev);
+      }
+      if (!dev || !dev.ready) {
+        setMfsError('MFS100 service READY nahi hai.');
+        return;
+      }
+
+      onToast('Test Scan: Ab scanner par Right ya Wrong finger rakhkar test karein...');
+      const cap = await captureMfs100Finger(dev.baseUrl, mfsMinQuality, 15);
+      if (!cap.success) {
+        setMfsError(`Test Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+        return;
+      }
+
+      const vr = await verifyAgainstSavedMfs100Fingers(dev.baseUrl, cap.isoTemplate, mfsFingers);
+      setMfsTestOutcome({
+        matched: vr.matched,
+        imgUrl: cap.bitmapDataUrl,
+        quality: cap.quality,
+        message: vr.matched
+          ? `✅ MATCHED! Yeh saved finger (${vr.matchedFinger?.fingerSlotLabel}) se 100% verify ho gayi.`
+          : `❌ WRONG FINGER REJECTED! Yeh finger saved Admin ISO template se match nahi hui.`,
+      });
+    } finally {
+      setMfsBusy(false);
+    }
+  };
 
   useEffect(() => {
     isWebAuthnSupported().then((cap) => {
@@ -585,7 +835,7 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
             <input
               type="checkbox"
               checked={config.enforceOnLogin}
-              disabled={config.devices.length === 0 && passkeys.length === 0}
+              disabled={config.devices.length === 0 && passkeys.length === 0 && mfsFingers.length === 0}
               onChange={(e) =>
                 onSaveConfig({
                   ...config,
@@ -595,6 +845,21 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
               }
             />
             <span>Enforce Lock on Login</span>
+          </label>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-emerald-400/40 bg-emerald-950/30 text-emerald-200 font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(config.requireMfs100Match ?? (mfsFingers.length > 0))}
+              disabled={mfsFingers.length === 0}
+              onChange={(e) =>
+                onSaveConfig({
+                  ...config,
+                  requireMfs100Match: e.target.checked,
+                  updatedAt: nowLabel(),
+                })
+              }
+            />
+            <span>MFS100 ISO 1:1 Match</span>
           </label>
           <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-violet-400/40 bg-[#0b0820] text-violet-200 font-bold cursor-pointer">
             <input
@@ -609,9 +874,228 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
                 })
               }
             />
-            <span>Require Personal Passkey (Double Lock)</span>
+            <span>Require Personal Passkey</span>
           </label>
         </div>
+      </div>
+
+      {/* OPTION 2: MANTRA MFS100 LOCAL CLIENT SERVICE (REAL PHOTO + ISO TEMPLATE 1:1 MATCH) */}
+      <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/20 p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-1.5">
+              <Fingerprint className="w-4 h-4" /> Option 2 — Mantra MFS100 Local Finger Match (Finger Photo + Wrong Finger Block)
+            </h4>
+            <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+              Ports <span className="font-mono text-emerald-300">8003/8004</span> par chalne wali <b>MFS100ClientService</b> se asli finger photo (<b>BitmapData</b>) + <b>ISO Template</b> save karta hai aur login par <b>1:1 Verify</b> karke <b>Wrong Finger ko reject</b> karta hai.
+            </p>
+          </div>
+          {mfsInfo && (
+            <span
+              className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                mfsInfo.ready
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+              }`}
+            >
+              {mfsInfo.ready ? `MFS100 READY (${mfsInfo.serialNo || 'USB'})` : `Not Ready (${mfsInfo.errorCode})`}
+            </span>
+          )}
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-2.5">
+          <label className="block space-y-1">
+            <span className="font-semibold text-slate-300">Admin Finger Slot</span>
+            <select
+              value={mfsSlotLabel}
+              onChange={(e) => setMfsSlotLabel(e.target.value)}
+              className="w-full px-3 py-2 rounded border border-emerald-400/30 bg-[#030a17] text-white"
+            >
+              <option value="Right Thumb (Admin)">Right Thumb (Admin)</option>
+              <option value="Right Index Finger">Right Index Finger</option>
+              <option value="Left Thumb (Admin)">Left Thumb (Admin)</option>
+              <option value="Left Index Finger">Left Index Finger</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold text-slate-300">Minimum Finger Quality ({mfsMinQuality}%)</span>
+            <input
+              type="number"
+              min={25}
+              max={95}
+              value={mfsMinQuality}
+              onChange={(e) => setMfsMinQuality(Math.max(25, Math.min(95, Number(e.target.value) || 50)))}
+              onBlur={() => {
+                if (mfsFingers.length > 0 && mfsMinQuality !== config.mfs100MinQuality) {
+                  onSaveConfig({ ...config, mfs100MinQuality: mfsMinQuality, updatedAt: nowLabel() });
+                }
+              }}
+              className="w-full px-3 py-2 rounded border border-emerald-400/30 bg-[#030a17] text-white font-mono"
+            />
+          </label>
+          <div className="flex flex-wrap items-end gap-2">
+            <button
+              type="button"
+              disabled={mfsBusy}
+              onClick={handleDetectMfs100}
+              className="px-3 py-2 rounded bg-[#0284C7] hover:bg-sky-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+            >
+              1. Detect MFS100
+            </button>
+            <button
+              type="button"
+              disabled={mfsBusy}
+              onClick={handleCaptureEnrollMfs100}
+              className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+            >
+              {mfsBusy ? 'Scanning...' : '2. Capture & Save Finger'}
+            </button>
+          </div>
+        </div>
+
+        {mfsFingers.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={mfsBusy}
+              onClick={handleTestVerifyMfs100}
+              className="px-3.5 py-2 rounded border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Fingerprint className="w-3.5 h-3.5" />
+              Test Live Match (Right vs Wrong Finger Check)
+            </button>
+          </div>
+        )}
+
+        {mfsError && (
+          <div className="p-2.5 rounded border border-rose-500/40 bg-rose-950/35 text-rose-200 space-y-1">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{mfsError}</span>
+            </div>
+            {window.location.protocol === 'https:' && (
+              <div className="pl-6 text-[11px] text-amber-200">
+                Live HTTPS site (`onlineearning.cv`) ke liye ek baar{' '}
+                <a
+                  href="https://localhost:8003/mfs100/info"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-sky-300 font-bold"
+                >
+                  https://localhost:8003/mfs100/info
+                </a>{' '}
+                open karke local SSL allow karein, aur check karein ki Windows Services me <b>Mantra MFS100 Client Service</b> chal rahi hai.
+              </div>
+            )}
+          </div>
+        )}
+
+        {mfsProof && (
+          <div className="p-2.5 rounded border border-emerald-500/40 bg-emerald-950/35 text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{mfsProof}</span>
+          </div>
+        )}
+
+        {mfsPreviewImg && (
+          <div className="rounded-lg border border-emerald-400/35 bg-[#030a17] p-3 flex items-center gap-3">
+            <img
+              src={mfsPreviewImg}
+              alt="Enrolled Admin Finger"
+              className="w-16 h-20 rounded-lg border border-emerald-400/45 object-contain bg-black shrink-0"
+            />
+            <div className="text-[11px] space-y-1">
+              <div className="font-bold text-emerald-300">Captured Admin Finger Photo (Saved in DB)</div>
+              <div className="text-slate-300">
+                Slot: <strong>{mfsSlotLabel}</strong> • Min Quality: <strong>{mfsMinQuality}%</strong>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mfsTestOutcome && (
+          <div
+            className={`rounded-lg border p-3 flex items-center gap-3 ${
+              mfsTestOutcome.matched
+                ? 'border-emerald-400/50 bg-emerald-950/35 text-emerald-200'
+                : 'border-rose-500/50 bg-rose-950/40 text-rose-200'
+            }`}
+          >
+            {mfsTestOutcome.imgUrl && (
+              <img
+                src={mfsTestOutcome.imgUrl}
+                alt="Test Finger Scan"
+                className="w-14 h-18 rounded border border-white/20 object-contain bg-black shrink-0"
+              />
+            )}
+            <div className="text-xs font-bold space-y-0.5">
+              <div>{mfsTestOutcome.message}</div>
+              <div className="text-[11px] font-normal opacity-90">Live Scan Quality: {mfsTestOutcome.quality}%</div>
+            </div>
+          </div>
+        )}
+
+        {mfsFingers.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="font-bold text-emerald-200 text-[11px]">
+              Saved Admin Fingers with Photo &amp; ISO Template ({mfsFingers.length})
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {mfsFingers.map((f) => (
+                <div
+                  key={f.id}
+                  className="rounded-lg border border-emerald-400/25 bg-[#030a17] p-2.5 flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {f.previewPngDataUrl ? (
+                      <img
+                        src={f.previewPngDataUrl}
+                        alt={f.fingerSlotLabel}
+                        className="w-12 h-14 rounded border border-emerald-400/35 object-contain bg-black shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-14 rounded border border-emerald-400/25 bg-emerald-950/30 flex items-center justify-center shrink-0">
+                        <Fingerprint className="w-6 h-6 text-emerald-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-bold text-white truncate">{f.fingerSlotLabel}</div>
+                      <div className="text-[10px] font-mono text-emerald-300">
+                        Quality: {f.quality}% {f.nfiq ? `• NFIQ: ${f.nfiq}` : ''} • SN: {f.serialNo}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        Saved: {f.registeredAt}
+                        {f.lastVerifiedAt ? ` • Last Match: ${f.lastVerifiedAt}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const remaining = mfsFingers.filter((x) => x.id !== f.id);
+                      onSaveConfig({
+                        ...config,
+                        requireMfs100Match: remaining.length > 0 ? config.requireMfs100Match : false,
+                        enforceOnLogin:
+                          remaining.length > 0 ||
+                          config.devices.length > 0 ||
+                          (passkeys.length > 0 && Boolean(config.requirePasskeyWithL1))
+                            ? config.enforceOnLogin
+                            : false,
+                        mfs100Fingers: remaining,
+                        updatedAt: nowLabel(),
+                      });
+                      onToast(`Removed saved finger ${f.fingerSlotLabel}`);
+                    }}
+                    className="px-2 py-1 rounded bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Why Passkey Double-Lock Banner */}

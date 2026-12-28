@@ -1052,7 +1052,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           <Fingerprint className="w-4 h-4 shrink-0" /> Admin Finger Setup
         </span>
         {bioConfig?.enforceOnLogin ? (
-          bioConfig.requirePasskeyWithL1 && (bioConfig.passkeys?.length || 0) > 0 ? (
+          Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0 ? (
+            <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-bold">
+              ISO
+            </span>
+          ) : bioConfig.requirePasskeyWithL1 && (bioConfig.passkeys?.length || 0) > 0 ? (
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-bold">
               2FA
             </span>
@@ -1207,8 +1211,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             onClick={() => navigate('finger_setup')}
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded border text-xs font-bold cursor-pointer transition-colors ${
               bioConfig?.enforceOnLogin &&
-              bioConfig.requirePasskeyWithL1 &&
-              (bioConfig.passkeys?.length || 0) > 0
+              ((Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0) ||
+                (bioConfig.requirePasskeyWithL1 && (bioConfig.passkeys?.length || 0) > 0))
                 ? 'border-emerald-400/50 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/35'
                 : bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
                   ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
@@ -1219,17 +1223,22 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             <Fingerprint className="w-3.5 h-3.5" />
             <span>
               {bioConfig?.enforceOnLogin &&
-              bioConfig.requirePasskeyWithL1 &&
-              (bioConfig.passkeys?.length || 0) > 0
-                ? 'Double Locked'
-                : bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
-                  ? 'L1 Only ⚠️'
-                  : 'Finger Setup'}
+              Boolean(bioConfig.requireMfs100Match ?? true) &&
+              (bioConfig.mfs100Fingers?.length || 0) > 0
+                ? 'MFS 1:1 Locked'
+                : bioConfig?.enforceOnLogin &&
+                    bioConfig.requirePasskeyWithL1 &&
+                    (bioConfig.passkeys?.length || 0) > 0
+                  ? 'Double Locked'
+                  : bioConfig?.enforceOnLogin && (bioConfig?.devices.length || 0) > 0
+                    ? 'L1 Only ⚠️'
+                    : 'Finger Setup'}
             </span>
           </button>
 
           {bioConfig?.enforceOnLogin &&
             ((bioConfig?.devices.length || 0) > 0 ||
+              (Boolean(bioConfig.requireMfs100Match ?? true) && (bioConfig.mfs100Fingers?.length || 0) > 0) ||
               (Boolean(bioConfig.requirePasskeyWithL1) && (bioConfig.passkeys?.length || 0) > 0)) &&
             onLockAdmin && (
             <button

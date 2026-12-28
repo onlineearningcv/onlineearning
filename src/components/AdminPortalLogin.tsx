@@ -20,7 +20,17 @@ import {
   type RdCaptureResult,
   type RdDeviceDetails,
 } from '../services/rdService';
+import {
+  captureMfs100Finger,
+  discoverMfs100Service,
+  type Mfs100CaptureResult,
+  type Mfs100DeviceInfo,
+} from '../services/mfs100Service';
 import { BrandMark } from './BrandMark';
+
+export type AdminBiometricLoginCapture =
+  | { kind: 'mfs100'; capture: Mfs100CaptureResult }
+  | { kind: 'rd'; capture: RdCaptureResult };
 
 type LoginTabMode = 'biometric' | 'otp_password';
 type LangMode = 'en' | 'hi';
@@ -29,8 +39,8 @@ interface AdminPortalLoginProps {
   busy: boolean;
   currentNonAdminEmail?: string | null;
   onPasswordLogin: (email: string, password: string) => Promise<string | null>;
-  onGoogleAdminLogin: (capturedRd?: RdCaptureResult | null) => Promise<string | null>;
-  onBiometricSessionUnlock?: (capturedRd: RdCaptureResult) => Promise<string | null>;
+  onGoogleAdminLogin: (capturedBio?: AdminBiometricLoginCapture | null) => Promise<string | null>;
+  onBiometricSessionUnlock?: (capturedBio: AdminBiometricLoginCapture) => Promise<string | null>;
   onSignOutCurrent?: () => Promise<void>;
   onBackPublic: () => void;
 }
@@ -116,12 +126,13 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
   const [captchaInput, setCaptchaInput] = useState('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Biometric RD Discovery & Capture state
+  // Biometric MFS100 (8003/8004) + RD Discovery (11100-11105) & Capture state
   const [rdProbing, setRdProbing] = useState(false);
   const [rdCapturing, setRdCapturing] = useState(false);
   const [discoveredDevice, setDiscoveredDevice] = useState<RdDeviceDetails | null>(null);
+  const [mfsDevice, setMfsDevice] = useState<Mfs100DeviceInfo | null>(null);
   const [rdModalOpen, setRdModalOpen] = useState(false);
-  const [capturedRd, setCapturedRd] = useState<RdCaptureResult | null>(null);
+  const [capturedBio, setCapturedBio] = useState<AdminBiometricLoginCapture | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +156,8 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     setPassword('');
     setCaptchaInput('');
     setDiscoveredDevice(null);
-    setCapturedRd(null);
+    setMfsDevice(null);
+    setCapturedBio(null);
     setErrorMsg(null);
     setInfoMsg(null);
     refreshCaptcha();
@@ -156,19 +168,38 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     setInfoMsg(null);
     setRdProbing(true);
     try {
+      // Try Mantra MFS100 Local Match SDK (ports 8003/8004) first
+      const mfs = await discoverMfs100Service();
+      if (mfs && mfs.ready) {
+        setMfsDevice(mfs);
+        setDiscoveredDevice(null);
+        setCapturedBio(null);
+        setRdModalOpen(true);
+        setInfoMsg(
+          isHi
+            ? `MFS100 Local Match SDK तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें।`
+            : `MFS100 Local Match SDK ready (${mfs.serialNo || 'USB'}). Please capture finger.`
+        );
+        return;
+      }
+
       const disc = await discoverRdService();
       const dev = disc.readyDevice || disc.notReadyDevice;
       if (!dev) {
         setDiscoveredDevice(null);
+        setMfsDevice(mfs && !mfs.ready ? mfs : null);
         setErrorMsg(
-          isHi
-            ? 'Mantra / Morpho L1 RD Service nahi mila (ports 11100–11105). Device plug karein aur RD Service start karein.'
-            : 'RD Service not found on localhost (11100–11105). Connect Mantra/Morpho device and start RD Service.'
+          mfs && !mfs.ready
+            ? `${mfs.make} ${mfs.model} mila (${mfs.baseUrl}), lekin status ${mfs.errorCode}: ${mfs.errorDescription}`
+            : isHi
+              ? 'Na MFS100 Client Service (8003/8004) aur na RD Service (11100–11105) mili. Scanner USB check karein.'
+              : 'No MFS100 service (8003/8004) or RD Service (11100–11105) found. Check scanner USB & service.'
         );
         return;
       }
       if (dev.rdStatus !== 'READY') {
         setDiscoveredDevice(dev);
+        setMfsDevice(null);
         setErrorMsg(
           isHi
             ? `${dev.vendor} RD Service mila (${dev.baseUrl}), lekin device READY nahi hai (${dev.rdStatus}).`
@@ -176,8 +207,9 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
         );
         return;
       }
+      setMfsDevice(null);
       setDiscoveredDevice(dev);
-      setCapturedRd(null);
+      setCapturedBio(null);
       setRdModalOpen(true);
       setInfoMsg(
         isHi
@@ -190,24 +222,41 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
   };
 
   const handleCaptureBiometric = async () => {
-    if (!discoveredDevice) {
+    if (!mfsDevice && !discoveredDevice) {
       await handleVerifyBiometricDevice();
       return;
     }
     setErrorMsg(null);
     setRdCapturing(true);
     try {
-      const cap = await captureRdFinger(discoveredDevice);
-      if (!cap.success) {
-        setErrorMsg(`Finger Capture Failed (${cap.errCode}): ${cap.errInfo}`);
+      if (mfsDevice) {
+        const cap = await captureMfs100Finger(mfsDevice.baseUrl, 50, 15);
+        if (!cap.success) {
+          setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+          return;
+        }
+        setCapturedBio({ kind: 'mfs100', capture: cap });
+        setInfoMsg(
+          isHi
+            ? `Finger Capture हो गई (Quality: ${cap.quality}%) • अब Login दबाएँ।`
+            : `Finger photo & ISO captured (Quality: ${cap.quality}%). Click Login to verify.`
+        );
         return;
       }
-      setCapturedRd(cap);
-      setInfoMsg(
-        isHi
-          ? `Biometric Capture Successful! Quality: ${cap.qScore || 'OK'}% • Ab Login button dabayein.`
-          : `Biometric captured cleanly (Quality: ${cap.qScore || 'OK'}%). Click Login to proceed.`
-      );
+
+      if (discoveredDevice) {
+        const cap = await captureRdFinger(discoveredDevice);
+        if (!cap.success) {
+          setErrorMsg(`Finger Capture Failed (${cap.errCode}): ${cap.errInfo}`);
+          return;
+        }
+        setCapturedBio({ kind: 'rd', capture: cap });
+        setInfoMsg(
+          isHi
+            ? `Biometric Capture Successful! Quality: ${cap.qScore || 'OK'}% • Ab Login button dabayein.`
+            : `Biometric captured cleanly (Quality: ${cap.qScore || 'OK'}%). Click Login to proceed.`
+        );
+      }
     } finally {
       setRdCapturing(false);
     }
@@ -229,11 +278,14 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
       );
       return;
     }
-    if (!capturedRd || !capturedRd.success) {
+    if (
+      !capturedBio ||
+      (capturedBio.kind === 'rd' ? !capturedBio.capture.success : !capturedBio.capture.success)
+    ) {
       setErrorMsg(
         isHi
           ? 'Pehle Verify Biometric Device aur Capture Biometric poora karein.'
-          : 'Please verify RD device and capture your biometric finger first.'
+          : 'Please verify biometric device and capture your finger first.'
       );
       return;
     }
@@ -241,10 +293,10 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     setSubmitting(true);
     try {
       if (onBiometricSessionUnlock) {
-        const directErr = await onBiometricSessionUnlock(capturedRd);
+        const directErr = await onBiometricSessionUnlock(capturedBio);
         if (directErr === null) return;
       }
-      const err = await onGoogleAdminLogin(capturedRd);
+      const err = await onGoogleAdminLogin(capturedBio);
       if (err) setErrorMsg(err);
     } finally {
       setSubmitting(false);
@@ -432,7 +484,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                 />
               </label>
 
-              {!discoveredDevice ? (
+              {!mfsDevice && !discoveredDevice ? (
                 <button
                   type="button"
                   disabled={rdProbing || submitting || busy}
@@ -442,7 +494,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                   {rdProbing ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      {isHi ? 'RD Service खोज रहे हैं...' : 'Checking RD Service...'}
+                      {isHi ? 'बायोमेट्रिक सर्विस खोज रहे हैं...' : 'Checking Biometric Service...'}
                     </>
                   ) : (
                     <>
@@ -455,16 +507,31 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                 <div className="space-y-2.5">
                   <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] font-medium text-indigo-800">
                     {infoMsg ||
-                      (capturedRd
-                        ? `Captured ${discoveredDevice.vendor} (${discoveredDevice.srno})`
-                        : 'RD Service discovered. Please capture biometric.')}
+                      (capturedBio
+                        ? capturedBio.kind === 'mfs100'
+                          ? `Captured MFS100 (Quality: ${capturedBio.capture.quality}%)`
+                          : `Captured ${capturedBio.capture.device.vendor} (${capturedBio.capture.device.srno})`
+                        : 'Biometric service ready. Please capture biometric.')}
                   </div>
+                  {capturedBio?.kind === 'mfs100' && capturedBio.capture.bitmapDataUrl && (
+                    <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5">
+                      <img
+                        src={capturedBio.capture.bitmapDataUrl}
+                        alt="Captured Finger"
+                        className="w-12 h-14 rounded-lg border border-emerald-300 object-contain bg-slate-900 shrink-0"
+                      />
+                      <div className="text-[11px] text-emerald-900 space-y-0.5">
+                        <div className="font-bold">Live Finger Captured</div>
+                        <div>Quality: {capturedBio.capture.quality}% • NFIQ: {capturedBio.capture.nfiq || '—'}</div>
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={rdCapturing || submitting || busy}
                     onClick={handleCaptureBiometric}
                     className={`w-full py-2.5 rounded-xl text-white font-bold text-xs inline-flex items-center justify-center gap-2 shadow cursor-pointer ${
-                      capturedRd
+                      capturedBio
                         ? 'bg-emerald-600 hover:bg-emerald-500'
                         : 'bg-[#1d4ed8] hover:bg-[#1e40af]'
                     }`}
@@ -474,12 +541,16 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                         <RefreshCw className="w-4 h-4 animate-spin" />
                         {isHi ? 'फिंगर स्कैन हो रही है...' : 'Capturing Biometric...'}
                       </>
-                    ) : capturedRd ? (
+                    ) : capturedBio ? (
                       <>
                         <CheckCircle2 className="w-4 h-4" />
-                        {isHi
-                          ? `बायोमेट्रिक कैप्चर हो गया (Quality: ${capturedRd.qScore || 'OK'}%)`
-                          : `Biometric Captured (Quality: ${capturedRd.qScore || 'OK'}%)`}
+                        {capturedBio.kind === 'mfs100'
+                          ? isHi
+                            ? `फिंगर कैप्चर हुई (Quality: ${capturedBio.capture.quality}%)`
+                            : `Finger Captured (Quality: ${capturedBio.capture.quality}%)`
+                          : isHi
+                            ? `बायोमेट्रिक कैप्चर हो गया (Quality: ${capturedBio.capture.qScore || 'OK'}%)`
+                            : `Biometric Captured (Quality: ${capturedBio.capture.qScore || 'OK'}%)`}
                       </>
                     ) : (
                       <>
@@ -502,7 +573,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting || busy || !capturedRd?.success}
+                  disabled={submitting || busy || !capturedBio?.capture.success}
                   className="py-2.5 rounded-xl bg-gradient-to-r from-[#525ce5] to-[#6d48e5] hover:opacity-95 disabled:opacity-50 text-white font-bold text-xs shadow-md cursor-pointer"
                 >
                   {submitting || busy ? (isHi ? 'जाँच हो रही है...' : 'Verifying...') : isHi ? 'लॉगिन' : 'Login'}
@@ -625,8 +696,8 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
         </div>
       </div>
 
-      {/* RD Service Found Confirmation Modal (Screenshot 2) */}
-      {rdModalOpen && discoveredDevice && (
+      {/* RD / MFS100 Found Confirmation Modal (Screenshot 2) */}
+      {rdModalOpen && (mfsDevice || discoveredDevice) && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="w-full max-w-xs rounded-2xl bg-white p-6 text-center shadow-2xl border border-slate-100 space-y-3 relative">
             <button
@@ -641,12 +712,22 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <h3 className="text-lg font-extrabold text-slate-800">
-              {isHi ? 'RD Service मिल गया' : 'RD Service Found'}
+              {mfsDevice
+                ? isHi
+                  ? 'MFS100 Local Service मिल गई'
+                  : 'MFS100 Local Service Found'
+                : isHi
+                  ? 'RD Service मिल गया'
+                  : 'RD Service Found'}
             </h3>
             <p className="text-xs text-slate-500">
-              {isHi
-                ? `Biometric device (${discoveredDevice.vendor} ${discoveredDevice.mi}) तैयार है।`
-                : `Biometric device is ready. (${discoveredDevice.vendor} ${discoveredDevice.mi || 'L1'})`}
+              {mfsDevice
+                ? isHi
+                  ? `MFS100 Local Match डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
+                  : `Biometric device is ready. (${mfsDevice.make} ${mfsDevice.model})`
+                : isHi
+                  ? `Biometric device (${discoveredDevice!.vendor} ${discoveredDevice!.mi}) तैयार है।`
+                  : `Biometric device is ready. (${discoveredDevice!.vendor} ${discoveredDevice!.mi || 'L1'})`}
             </p>
             <button
               type="button"

@@ -294,11 +294,31 @@ export interface RegisteredPasskey {
   lastVerifiedAt?: string;
 }
 
+export interface RegisteredMfs100Finger {
+  id: string;
+  label: string;
+  fingerSlotLabel: string;
+  serialNo: string;
+  make: string;
+  model: string;
+  isoTemplate: string;
+  ansiTemplate?: string;
+  previewPngDataUrl?: string;
+  quality: number;
+  nfiq?: number;
+  registeredByEmail?: string;
+  registeredAt: string;
+  lastVerifiedAt?: string;
+}
+
 export interface AdminBiometricConfig {
   enforceOnLogin: boolean;
   devices: RegisteredL1Device[];
   requirePasskeyWithL1?: boolean;
   passkeys?: RegisteredPasskey[];
+  requireMfs100Match?: boolean;
+  mfs100MinQuality?: number;
+  mfs100Fingers?: RegisteredMfs100Finger[];
   updatedAt?: string;
   lastVerifiedAt?: string;
   lastVerifiedDeviceSrno?: string;
