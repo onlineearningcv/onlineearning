@@ -23,7 +23,7 @@ export const PORTAL_CONFIG = {
   appVersion: 'v11.2.0',
   appFileName: 'OnlineEarning_v11.2.0.apk',
   userApkVersion: 'v1.5.7',
-  adminApkVersion: 'v1.2.7',
+  adminApkVersion: 'v1.2.8',
   appDownloadUrl: 'https://onlineearning.cv/services.html',
   tgChannel: 'https://t.me/onlineearningdesk',
   tgSupport: 'https://t.me/onlineearningcv',

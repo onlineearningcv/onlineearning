@@ -16,25 +16,15 @@ import {
 } from 'lucide-react';
 import { ADMIN_EMAIL } from '../firebase';
 import {
-  captureMantraL0RdFinger,
-  discoverMantraL0RdService,
-  type MantraL0RdCaptureResult,
-  type MantraL0RdDeviceDetails,
-} from '../services/mantraL0RdService';
-import {
   captureMfs100Finger,
   discoverMfs100Service,
   verifyAgainstSavedMfs100Fingers,
   type Mfs100CaptureResult,
   type Mfs100DeviceInfo,
+  type Mfs100ShotEvaluation,
 } from '../services/mfs100Service';
-import { nowLabel } from '../store/portalStore';
-import type { AdminBiometricConfig, RegisteredMantraL0Device } from '../types';
+import type { AdminBiometricConfig } from '../types';
 import { BrandMark } from './BrandMark';
-
-export type AdminBiometricLoginCapture =
-  | { kind: 'mfs100'; capture: Mfs100CaptureResult }
-  | { kind: 'rd_l0'; capture: MantraL0RdCaptureResult };
 
 type LoginTabMode = 'biometric' | 'otp_password';
 type LangMode = 'en' | 'hi';
@@ -45,16 +35,17 @@ interface AdminPortalLoginProps {
   verifiedAdminEmail?: string;
   currentNonAdminEmail?: string | null;
   bioConfig?: AdminBiometricConfig;
-  // Stage 1 actions (before Firebase Admin Auth succeeds)
+  // Stage 1 actions
   onStep1PasswordSignIn: (email: string, password: string) => Promise<string | null>;
   onStep1GoogleSignIn: () => Promise<string | null>;
   onSignOutUser?: () => Promise<void>;
   onBackPublic: () => void;
-  // Stage 2 actions (Mantra L0 verification / Password fallback)
+  // Stage 2 actions (MFS100 2-of-3 Image+ISO verification / Password fallback)
   onStage2BiometricUnlock?: (
-    device: RegisteredMantraL0Device,
-    pidDigest: string,
-    matchedMfsFingerId?: string | null
+    serialNo: string,
+    fingerSlotLabel: string,
+    matchedMfsFingerId: string,
+    matchSummary: string
   ) => Promise<void> | void;
   onStage2PasswordReauth?: (password: string) => Promise<string | null>;
   onStage2GoogleReauth?: () => Promise<string | null>;
@@ -76,19 +67,6 @@ function resolveAdminEmailInput(raw: string): string {
   if (!clean) return '';
   if (clean === 'admin' || clean === 'superadmin') return ADMIN_EMAIL;
   return clean;
-}
-
-function matchesRegisteredL0Device(
-  live: MantraL0RdDeviceDetails,
-  reg: RegisteredMantraL0Device
-): boolean {
-  const liveSr = (live.srno || '').trim().toUpperCase();
-  const liveDc = (live.dc || '').trim().toUpperCase();
-  const regSr = (reg.srno || '').trim().toUpperCase();
-  const regDc = (reg.dc || '').trim().toUpperCase();
-  if (regSr && liveSr && regSr === liveSr) return true;
-  if (regDc && liveDc && regDc === liveDc) return true;
-  return false;
 }
 
 function drawCaptchaCanvas(canvas: HTMLCanvasElement | null, code: string) {
@@ -159,13 +137,13 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
   const [captchaInput, setCaptchaInput] = useState('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Mantra L0 discovery & capture state
-  const [rdProbing, setRdProbing] = useState(false);
-  const [rdCapturing, setRdCapturing] = useState(false);
-  const [discoveredRd, setDiscoveredRd] = useState<MantraL0RdDeviceDetails | null>(null);
+  // MFS100 discovery, capture & 3-shot image+ISO match state
+  const [mfsProbing, setMfsProbing] = useState(false);
+  const [mfsCapturing, setMfsCapturing] = useState(false);
   const [mfsDevice, setMfsDevice] = useState<Mfs100DeviceInfo | null>(null);
-  const [rdModalOpen, setRdModalOpen] = useState(false);
-  const [capturedBio, setCapturedBio] = useState<AdminBiometricLoginCapture | null>(null);
+  const [mfsModalOpen, setMfsModalOpen] = useState(false);
+  const [capturedBio, setCapturedBio] = useState<Mfs100CaptureResult | null>(null);
+  const [shotScorecard, setShotScorecard] = useState<Mfs100ShotEvaluation[] | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -195,9 +173,9 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     if (stage === 'step1_credentials') setEmailInput('');
     setPassword('');
     setCaptchaInput('');
-    setDiscoveredRd(null);
     setMfsDevice(null);
     setCapturedBio(null);
+    setShotScorecard(null);
     setErrorMsg(null);
     setInfoMsg(null);
     refreshCaptcha();
@@ -244,210 +222,109 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     }
   };
 
-  // ---------- STAGE 2: Mantra L0 Device Verify + Capture + Unlock ----------
-  const handleVerifyMantraL0Device = async () => {
+  // ---------- STAGE 2: MFS100 Verify + BG-Removed Capture + 2-of-3 Unlock ----------
+  const handleVerifyMfs100Device = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
-    setRdProbing(true);
+    setMfsProbing(true);
     try {
       const mfs = await discoverMfs100Service();
-      if (mfs && mfs.ready) {
-        setMfsDevice(mfs);
-        setDiscoveredRd(null);
-        setCapturedBio(null);
-        setRdModalOpen(true);
-        setInfoMsg(
-          isHi
-            ? `Mantra MFS100 L0 SDK तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें।`
-            : `Mantra MFS100 L0 SDK ready (${mfs.serialNo || 'USB'}). Please capture finger.`
-        );
-        return;
-      }
-
-      const disc = await discoverMantraL0RdService();
-      const dev = disc.readyDevice || disc.notReadyDevice;
-      if (!dev) {
-        setDiscoveredRd(null);
-        setMfsDevice(mfs && !mfs.ready ? mfs : null);
-        setErrorMsg(
-          mfs && !mfs.ready
-            ? `MFS100 mila (${mfs.baseUrl}), lekin status ${mfs.errorCode}: ${mfs.errorDescription}`
-            : isHi
-              ? 'Na Mantra MFS100 Service (8003/8004) aur na Mantra L0 RD Service (11100–11105) mili. MFS100 USB lagakar service chalu karein.'
-              : 'No Mantra MFS100 Service (8003/8004) or Mantra L0 RD Service (11100–11105) found. Connect scanner and start service.'
-        );
-        return;
-      }
-      if (dev.rdStatus !== 'READY') {
-        setDiscoveredRd(dev);
+      if (!mfs) {
         setMfsDevice(null);
         setErrorMsg(
           isHi
-            ? `${dev.vendor} L0 RD Service mila (${dev.baseUrl}), lekin device READY nahi hai (${dev.rdStatus}).`
-            : `${dev.vendor} L0 RD Service found at ${dev.baseUrl}, status is ${dev.rdStatus}.`
+            ? 'Mantra MFS100 Client Service (8003/8004) nahi mili. MFS100 USB lagakar service chalu karein.'
+            : 'Mantra MFS100 Client Service (8003/8004) not found. Connect MFS100 and start service.'
         );
         return;
       }
-      setMfsDevice(null);
-      setDiscoveredRd(dev);
+      if (!mfs.ready) {
+        setMfsDevice(mfs);
+        setErrorMsg(
+          `MFS100 mila (${mfs.baseUrl}), lekin scanner READY nahi hai (${mfs.errorCode}: ${mfs.errorDescription}).`
+        );
+        return;
+      }
+      setMfsDevice(mfs);
       setCapturedBio(null);
-      setRdModalOpen(true);
+      setShotScorecard(null);
+      setMfsModalOpen(true);
       setInfoMsg(
         isHi
-          ? 'Mantra L0 RD Service mil gaya. Ab Capture Biometric dabayein.'
-          : 'Mantra L0 RD Service discovered. Please capture biometric.'
+          ? `MFS100 तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें (BG Remove + Auto-Align)।`
+          : `MFS100 ready (${mfs.serialNo || 'USB'}). Please capture finger.`
       );
     } finally {
-      setRdProbing(false);
+      setMfsProbing(false);
     }
   };
 
-  const handleCaptureMantraL0 = async () => {
-    if (!mfsDevice && !discoveredRd) {
-      await handleVerifyMantraL0Device();
+  const handleCaptureMfs100 = async () => {
+    if (!mfsDevice || !mfsDevice.ready) {
+      await handleVerifyMfs100Device();
       return;
     }
     setErrorMsg(null);
-    setRdCapturing(true);
+    setShotScorecard(null);
+    setMfsCapturing(true);
     try {
-      if (mfsDevice) {
-        const minQ = bioConfig?.mfs100MinQuality ?? 50;
-        const cap = await captureMfs100Finger(mfsDevice.baseUrl, minQ, 15);
-        if (!cap.success) {
-          setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
-          return;
-        }
-        setCapturedBio({ kind: 'mfs100', capture: cap });
-        setInfoMsg(
-          isHi
-            ? `Finger कैप्चर हुई (Quality: ${cap.quality}%)। अब Verify & Login दबाएँ।`
-            : `Finger captured (Quality: ${cap.quality}%). Click Verify & Login now.`
-        );
+      const cap = await captureMfs100Finger(mfsDevice.baseUrl, 15);
+      if (!cap.success) {
+        setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
         return;
       }
-
-      if (discoveredRd) {
-        const cap = await captureMantraL0RdFinger(discoveredRd);
-        if (!cap.success) {
-          setErrorMsg(`Mantra L0 Capture Failed (${cap.errCode}): ${cap.errInfo}`);
-          return;
-        }
-        setCapturedBio({ kind: 'rd_l0', capture: cap });
-        setInfoMsg(
-          isHi
-            ? `Mantra L0 कैप्चर हुआ (Quality: ${cap.qScore || 'OK'}%)। अब Verify & Login दबाएँ।`
-            : `Mantra L0 captured (Quality: ${cap.qScore || 'OK'}%). Click Verify & Login now.`
-        );
-      }
+      setCapturedBio(cap);
+      setInfoMsg(
+        isHi
+          ? `Finger कैप्चर हुई (BG Removed • Aligned ${cap.alignmentAngleDeg}°)। अब Verify & Unlock दबाएँ।`
+          : `Finger captured (BG Removed • Auto-Aligned ${cap.alignmentAngleDeg}°). Click Verify & Unlock.`
+      );
     } finally {
-      setRdCapturing(false);
+      setMfsCapturing(false);
     }
   };
 
   const handleStage2BiometricLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!capturedBio || !capturedBio.capture.success) {
+    if (!capturedBio || !capturedBio.success) {
       setErrorMsg(
         isHi
-          ? 'Pehle Verify Mantra L0 Device aur Capture Biometric poora karein.'
-          : 'Please verify Mantra L0 device and capture finger first.'
+          ? 'Pehle Verify MFS100 Scanner aur Capture Finger poora karein.'
+          : 'Please verify MFS100 scanner and capture finger first.'
       );
+      return;
+    }
+
+    const mfsFingers = bioConfig?.mfs100Fingers || [];
+    if (!mfsFingers.length) {
+      setErrorMsg('Database me koi saved MFS100 finger nahi hai.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const cfg = bioConfig;
-      const mfsFingers = cfg?.mfs100Fingers || [];
-      const mfsRequired = Boolean((cfg?.requireMfs100Match ?? true) && mfsFingers.length > 0);
+      const res = await verifyAgainstSavedMfs100Fingers(
+        capturedBio.baseUrl,
+        capturedBio,
+        mfsFingers
+      );
+      setShotScorecard(res.shotResults);
 
-      // 1) MFS100 ISO 1:1 Match (Rejects Wrong Finger!)
-      if (mfsRequired) {
-        if (capturedBio.kind !== 'mfs100') {
-          setErrorMsg('MFS100 ISO 1:1 Lock active hai — MFS100ClientService (8003/8004) se finger scan karein.');
-          return;
-        }
-        const minQ = cfg?.mfs100MinQuality ?? 50;
-        if (capturedBio.capture.quality < minQ) {
-          setErrorMsg(`Finger quality (${capturedBio.capture.quality}%) minimum ${minQ}% se kam hai.`);
-          return;
-        }
-        const vr = await verifyAgainstSavedMfs100Fingers(
-          capturedBio.capture.baseUrl,
-          capturedBio.capture.isoTemplate,
-          mfsFingers
-        );
-        if (!vr.matched || !vr.matchedFinger) {
-          setErrorMsg(
-            vr.error ||
-              '❌ WRONG FINGER! Yeh finger saved Admin ISO template se match nahi hui — Login Rejected.'
-          );
-          return;
-        }
-        await onStage2BiometricUnlock?.(
-          {
-            id: `MFS100-${capturedBio.capture.serialNo || 'LOCAL'}`,
-            label: `${capturedBio.capture.make} ${capturedBio.capture.model}`,
-            fingerSlotLabel: vr.matchedFinger.fingerSlotLabel,
-            srno: capturedBio.capture.serialNo || 'MFS100',
-            dc: capturedBio.capture.baseUrl,
-            dpId: 'MFS100-LOCAL',
-            mi: capturedBio.capture.model || 'MFS100',
-            rdsId: 'MFS100ClientService',
-            rdsVer: '1.0',
-            vendor: 'Mantra MFS100',
-            lastQuality: String(capturedBio.capture.quality),
-            registeredAt: nowLabel(),
-            lastVerifiedAt: nowLabel(),
-          },
-          `mfs_${vr.matchedFinger.id}`,
-          vr.matchedFinger.id
+      if (!res.matched || !res.matchedFinger) {
+        setErrorMsg(
+          res.error ||
+            '❌ WRONG FINGER! Teeno shots se 2/3 match nahi mila — Login Rejected.'
         );
         return;
       }
 
-      // 2) Mantra L0 RD Service Hardware Serial Match
-      if (capturedBio.kind === 'rd_l0') {
-        const cap = capturedBio.capture;
-        const devices = cfg?.devices || [];
-        if (devices.length > 0) {
-          const matchedDev = devices.find((d) => matchesRegisteredL0Device(cap.device, d));
-          if (!matchedDev) {
-            setErrorMsg(
-              'Hardware Mismatch! Connected Mantra L0 device Admin Database mein registered nahi hai.'
-            );
-            return;
-          }
-          await onStage2BiometricUnlock?.(
-            {
-              ...matchedDev,
-              lastQuality: cap.qScore || matchedDev.lastQuality,
-              lastNmPoints: cap.nmPoints || matchedDev.lastNmPoints,
-              fTypeUsed: cap.fTypeUsed || matchedDev.fTypeUsed,
-              lastPidDigest: cap.pidDigest || matchedDev.lastPidDigest,
-            },
-            cap.pidDigest
-          );
-          return;
-        }
-      }
-
+      const summary = `${res.matchedFinger.fingerSlotLabel} (${res.passedCount}/${res.totalShots} • Img ${res.avgImageScorePct}%)`;
       await onStage2BiometricUnlock?.(
-        {
-          id: 'MANTRA-L0-SCAN',
-          label: 'Mantra MFS100 L0',
-          srno: capturedBio.kind === 'mfs100' ? capturedBio.capture.serialNo : capturedBio.capture.device.srno,
-          dc: '',
-          dpId: 'MANTRA',
-          mi: 'MFS100',
-          rdsId: 'MANTRA.L0',
-          rdsVer: '1.0',
-          vendor: 'Mantra MFS100',
-          registeredAt: nowLabel(),
-          lastVerifiedAt: nowLabel(),
-        },
-        capturedBio.kind === 'rd_l0' ? capturedBio.capture.pidDigest : 'mfs_verified'
+        capturedBio.serialNo || mfsDevice?.serialNo || 'MFS100',
+        res.matchedFinger.fingerSlotLabel,
+        res.matchedFinger.id,
+        summary
       );
     } finally {
       setSubmitting(false);
@@ -504,8 +381,8 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                   ? 'चरण 1: पहले सही Admin Gmail और Password से लॉगिन करें'
                   : 'Step 1: Sign in with Admin Gmail & Password first'
                 : isHi
-                  ? 'चरण 2: अब Mantra L0 (MFS100) Biometric या Password से अनलॉक करें'
-                  : 'Step 2: Complete Mantra L0 (MFS100) Biometric or Password Verification'}
+                  ? 'चरण 2: MFS100 (3-Shot BG-Remove Image Match) या Password से अनलॉक करें'
+                  : 'Step 2: Unlock via MFS100 3-Shot Verification or Password'}
             </p>
           </div>
           <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-slate-900/80 border border-emerald-400/40 text-xs font-extrabold tracking-[0.18em] uppercase text-emerald-300 shadow-lg">
@@ -563,17 +440,17 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                     ? 'Admin Gmail लॉगिन'
                     : 'Admin Sign In'
                   : isHi
-                    ? 'Mantra L0 वेरिफिकेशन'
-                    : 'Mantra L0 Verification'}
+                    ? 'MFS100 बायोमेट्रिक लॉक'
+                    : 'MFS100 Verification'}
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {stage === 'step1_credentials'
                   ? isHi
-                    ? 'सही Gmail और Password डालें, उसके बाद Mantra L0 Biometric विंडो खुलेगी'
+                    ? 'सही Gmail और Password डालें, उसके बाद MFS100 विंडो खुलेगी'
                     : 'Enter Admin Gmail & Password first'
                   : isHi
-                    ? 'नीचे से Mantra L0 Biometric या Password/CAPTCHA से एडमिन डेस्क खोलें'
-                    : 'Choose Mantra L0 Biometric or Password / CAPTCHA below'}
+                    ? 'MFS100 फिंगर (3 me 2 match rule) या Password/CAPTCHA चुनें'
+                    : 'Verify via MFS100 (2-of-3 Image+ISO Match) or Password'}
               </p>
             </div>
           </div>
@@ -605,7 +482,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                 ✅ Gmail Verified: <strong className="text-white">{verifiedAdminEmail}</strong>
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[10px] font-bold shrink-0">
-                MANTRA L0
+                MFS100
               </span>
             </div>
           )}
@@ -739,7 +616,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                       : 'text-slate-300 hover:text-white font-bold'
                   }`}
                 >
-                  {isHi ? 'Mantra L0 बायोमेट्रिक' : 'Mantra L0 Biometric'}
+                  {isHi ? 'MFS100 बायोमेट्रिक' : 'MFS100 Biometric'}
                 </button>
                 <button
                   type="button"
@@ -772,82 +649,88 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                     />
                   </label>
 
-                  {!mfsDevice && !discoveredRd ? (
+                  {!mfsDevice || !mfsDevice.ready ? (
                     <button
                       type="button"
-                      disabled={rdProbing || submitting || busy}
-                      onClick={handleVerifyMantraL0Device}
+                      disabled={mfsProbing || submitting || busy}
+                      onClick={handleVerifyMfs100Device}
                       className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border border-emerald-400/40 cursor-pointer"
                     >
-                      {rdProbing ? (
+                      {mfsProbing ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          {isHi ? 'Mantra L0 सर्विस खोज रहे हैं...' : 'Checking Mantra L0 Service...'}
+                          {isHi ? 'MFS100 सर्विस खोज रहे हैं...' : 'Checking MFS100 Service...'}
                         </>
                       ) : (
                         <>
                           <Fingerprint className="w-4 h-4" />
-                          {isHi ? 'Mantra L0 डिवाइस जाँचें' : 'Verify Mantra L0 Device'}
+                          {isHi ? 'MFS100 स्कैनर जाँचें' : 'Verify MFS100 Scanner'}
                         </>
                       )}
                     </button>
                   ) : (
                     <div className="space-y-2.5">
                       <div className="rounded-xl border border-sky-400/40 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-200">
-                        {infoMsg ||
-                          (capturedBio
-                            ? capturedBio.kind === 'mfs100'
-                              ? `Captured MFS100 (Quality: ${capturedBio.capture.quality}%)`
-                              : `Captured ${capturedBio.capture.device.vendor} (${capturedBio.capture.device.srno})`
-                            : 'Mantra L0 service discovered. Please capture finger.')}
+                        {infoMsg || 'MFS100 ready. Capture live finger (Auto BG-Removed + Aligned).'}
                       </div>
 
-                      {capturedBio?.kind === 'mfs100' && capturedBio.capture.bitmapDataUrl && (
+                      {capturedBio?.bitmapDataUrl && (
                         <div className="flex items-center gap-3 rounded-xl border border-emerald-400/45 bg-emerald-950/35 p-2.5">
                           <img
-                            src={capturedBio.capture.bitmapDataUrl}
-                            alt="Captured Finger"
-                            className="w-12 h-14 rounded-lg border border-emerald-400/50 object-contain bg-black shrink-0"
+                            src={capturedBio.bitmapDataUrl}
+                            alt="BG Removed Aligned Finger"
+                            className="w-12 h-16 rounded-lg border border-emerald-400/50 object-contain bg-[#020817] shrink-0"
                           />
                           <div className="text-xs text-emerald-200 space-y-0.5">
-                            <div className="font-extrabold text-white">Live Finger Photo Captured</div>
+                            <div className="font-extrabold text-white">BG Removed &amp; Auto-Aligned</div>
                             <div>
-                              Quality: {capturedBio.capture.quality}% • NFIQ: {capturedBio.capture.nfiq || '—'}
+                              Tilt Corrected: {capturedBio.alignmentAngleDeg}° • Quality: {capturedBio.quality}%
                             </div>
                           </div>
                         </div>
                       )}
 
+                      {shotScorecard && shotScorecard.length > 0 && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {shotScorecard.map((sr) => (
+                            <div
+                              key={sr.shotNumber}
+                              className={`px-2 py-1 rounded text-center text-[10px] font-bold border ${
+                                sr.passed
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                              }`}
+                            >
+                              Shot {sr.shotNumber}: {sr.passed ? '✅' : '❌'} {sr.imageScorePct}%
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <button
                         type="button"
-                        disabled={rdCapturing || submitting || busy}
-                        onClick={handleCaptureMantraL0}
+                        disabled={mfsCapturing || submitting || busy}
+                        onClick={handleCaptureMfs100}
                         className={`w-full py-3 rounded-xl text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
                           capturedBio
                             ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/50'
                             : 'bg-sky-600 hover:bg-sky-500 border-sky-400/50'
                         }`}
                       >
-                        {rdCapturing ? (
+                        {mfsCapturing ? (
                           <>
                             <RefreshCw className="w-4 h-4 animate-spin" />
-                            {isHi ? 'फिंगर स्कैन हो रही है...' : 'Capturing Finger...'}
+                            {isHi ? 'फिंगर स्कैन व BG Remove हो रहा है...' : 'Capturing & Auto-Aligning...'}
                           </>
                         ) : capturedBio ? (
                           <>
                             <CheckCircle2 className="w-4 h-4" />
-                            {capturedBio.kind === 'mfs100'
-                              ? isHi
-                                ? `फिंगर कैप्चर हुई (Quality: ${capturedBio.capture.quality}%)`
-                                : `Finger Captured (Quality: ${capturedBio.capture.quality}%)`
-                              : isHi
-                                ? `Mantra L0 कैप्चर हुआ (Quality: ${capturedBio.capture.qScore || 'OK'}%)`
-                                : `Mantra L0 Captured (Quality: ${capturedBio.capture.qScore || 'OK'}%)`}
+                            {isHi ? 'फिंगर कैप्चर हुई — Verify & Unlock दबाएँ' : 'Finger Captured — Re-Scan'}
                           </>
                         ) : (
                           <>
                             <Fingerprint className="w-4 h-4" />
-                            {isHi ? 'फिंगर कैप्चर करें' : 'Capture Biometric'}
+                            {isHi ? 'फिंगर कैप्चर करें' : 'Capture Finger'}
                           </>
                         )}
                       </button>
@@ -865,13 +748,13 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={submitting || busy || !capturedBio?.capture.success}
+                      disabled={submitting || busy || !capturedBio?.success}
                       className="py-2.5 rounded-xl bg-gradient-to-r from-[#0284C7] via-[#4f46e5] to-[#7c3aed] hover:brightness-110 disabled:bg-slate-800 disabled:bg-none disabled:text-slate-400 disabled:border-slate-700 text-white font-extrabold text-xs shadow-lg border border-indigo-400/40 cursor-pointer"
                     >
                       {submitting || busy
                         ? isHi
-                          ? 'जाँच हो रही है...'
-                          : 'Verifying...'
+                          ? '3 Shots Verify हो रहे हैं...'
+                          : 'Matching 3 Shots...'
                         : isHi
                           ? 'लॉगिन करें'
                           : 'Verify & Unlock'}
@@ -1009,13 +892,13 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
         </div>
       </div>
 
-      {/* Confirmation Modal: Mantra L0 Found */}
-      {rdModalOpen && (mfsDevice || discoveredRd) && (
+      {/* Confirmation Modal: MFS100 Scanner Found */}
+      {mfsModalOpen && mfsDevice && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-xs rounded-2xl bg-[#071226] p-6 text-center shadow-2xl border border-emerald-400/50 space-y-3 relative text-white">
             <button
               type="button"
-              onClick={() => setRdModalOpen(false)}
+              onClick={() => setMfsModalOpen(false)}
               className="absolute top-3 right-3 text-slate-300 hover:text-white cursor-pointer"
               aria-label="Close"
             >
@@ -1025,26 +908,16 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <h3 className="text-lg font-extrabold text-white">
-              {mfsDevice
-                ? isHi
-                  ? 'Mantra MFS100 L0 Service मिल गई'
-                  : 'MFS100 L0 Service Found'
-                : isHi
-                  ? 'Mantra L0 RD Service मिल गया'
-                  : 'Mantra L0 RD Service Found'}
+              {isHi ? 'MFS100 Service मिल गई' : 'MFS100 Scanner Found'}
             </h3>
             <p className="text-xs text-slate-300">
-              {mfsDevice
-                ? isHi
-                  ? `MFS100 L0 डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
-                  : `Biometric device is ready. (${mfsDevice.make} ${mfsDevice.model})`
-                : isHi
-                  ? `Biometric device (${discoveredRd!.vendor} ${discoveredRd!.mi}) तैयार है।`
-                  : `Biometric device is ready. (${discoveredRd!.vendor} ${discoveredRd!.mi || 'MFS100 L0'})`}
+              {isHi
+                ? `MFS100 डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
+                : `MFS100 biometric device is ready (${mfsDevice.make} ${mfsDevice.model}).`}
             </p>
             <button
               type="button"
-              onClick={() => setRdModalOpen(false)}
+              onClick={() => setMfsModalOpen(false)}
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold border border-emerald-400/40 cursor-pointer"
             >
               {isHi ? 'ठीक है — फिंगर कैप्चर करें' : 'OK — Continue to Capture'}

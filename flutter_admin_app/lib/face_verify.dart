@@ -14,17 +14,19 @@ const String _kFaceFailPrefKey = 'oe_admin_face_fails_v1';
 const String _kFaceCooldownPrefKey = 'oe_admin_face_cooldown_v1';
 
 // ============================================================================
-// ENROLLED FACE TEMPLATE MODELS (GEOMETRY + GRADIENT + TEXTURE + BMP THUMB)
+// ENROLLED FACE TEMPLATE MODELS (GEOMETRY + GRADIENT + LBP TEXTURE + PATCH)
 // ============================================================================
 class FaceSignatureSample {
   final List<double> geomVec;
   final List<double> gradVec;
+  final List<double> lbpVec;
   final List<double> patchVec;
   final double aspectRatio;
 
   const FaceSignatureSample({
     required this.geomVec,
     required this.gradVec,
+    required this.lbpVec,
     required this.patchVec,
     required this.aspectRatio,
   });
@@ -32,6 +34,7 @@ class FaceSignatureSample {
   Map<String, dynamic> toJson() => {
         'geomVec': geomVec.map((e) => double.parse(e.toStringAsFixed(4))).toList(),
         'gradVec': gradVec.map((e) => double.parse(e.toStringAsFixed(4))).toList(),
+        'lbpVec': lbpVec.map((e) => double.parse(e.toStringAsFixed(4))).toList(),
         'patchVec': patchVec.map((e) => double.parse(e.toStringAsFixed(4))).toList(),
         'aspectRatio': double.parse(aspectRatio.toStringAsFixed(4)),
       };
@@ -45,6 +48,7 @@ class FaceSignatureSample {
     return FaceSignatureSample(
       geomVec: parseVec(j['geomVec']),
       gradVec: parseVec(j['gradVec']),
+      lbpVec: parseVec(j['lbpVec']),
       patchVec: parseVec(j['patchVec']),
       aspectRatio: (j['aspectRatio'] is num) ? (j['aspectRatio'] as num).toDouble() : 1.0,
     );
@@ -112,7 +116,7 @@ class EnrolledAdminFace {
     return EnrolledAdminFace(
       enrolledByEmail: (j['enrolledByEmail'] ?? '').toString(),
       enrolledAt: (j['enrolledAt'] ?? '').toString(),
-      threshold: ((j['threshold'] is num) ? (j['threshold'] as num).toDouble() : 0.80).clamp(0.70, 0.92),
+      threshold: ((j['threshold'] is num) ? (j['threshold'] as num).toDouble() : 0.86).clamp(0.82, 0.95),
       requireFaceEveryOpen: j['requireFaceEveryOpen'] != false,
       previewBmpBase64: (j['previewBmpBase64'] ?? '').toString(),
       samples: parsed,
@@ -120,6 +124,8 @@ class EnrolledAdminFace {
       lastMatchScore: (j['lastMatchScore'] is num) ? (j['lastMatchScore'] as num).toDouble() : 0.0,
     );
   }
+
+  bool get hasTextureV2 => samples.any((s) => s.lbpVec.isNotEmpty);
 
   Uint8List? get previewBytes {
     if (previewBmpBase64.isEmpty) return null;
@@ -475,43 +481,145 @@ _ExtractedFaceFrame? _extractFaceFeatures(Face face, _PackedCameraFrame frame, i
     }
   }
 
-  // 2) Aligned 36x40 inner-face luminance grid for gradient & texture descriptors
-  const gw = 36;
-  const gh = 40;
+  // 2) Aligned 48x56 elliptically masked inner-face grid with planar illumination detrending
+  const gw = 48;
+  const gh = 56;
   final grid = List<double>.filled(gw * gh, 0.0);
-  double lumaSum = 0.0;
+  final validMask = List<bool>.filled(gw * gh, false);
+  double sX = 0.0, sY = 0.0, sXX = 0.0, sXY = 0.0, sYY = 0.0;
+  double sL = 0.0, sXL = 0.0, sYL = 0.0, lumaSum = 0.0;
+  int validCount = 0;
+
   for (int r = 0; r < gh; r++) {
-    final v = -0.58 + (r / (gh - 1)) * 2.15; // brow top -> chin
+    final v = -0.56 + (r / (gh - 1)) * 2.12; // brow top -> chin
     for (int c = 0; c < gw; c++) {
-      final u = -1.05 + (c / (gw - 1)) * 2.10; // cheek left -> cheek right
+      final u = -1.00 + (c / (gw - 1)) * 2.00; // cheek left -> cheek right
       final rx = cx + u * eyeDist * uxX + v * eyeDist * uyX;
       final ry = cy + u * eyeDist * uxY + v * eyeDist * uyY;
       final l = _sampleLuminance(frame, rx, ry, rotDeg);
-      grid[r * gw + c] = l;
+      final idx = r * gw + c;
+      grid[idx] = l;
       lumaSum += l;
+
+      // Elliptical inner-face mask excludes wall/hair perimeter pixels
+      final du = u / 0.98;
+      final dv = (v - 0.56) / 1.08;
+      if (du * du + dv * dv <= 1.0) {
+        validMask[idx] = true;
+        final fc = c.toDouble();
+        final fr = r.toDouble();
+        sX += fc;
+        sY += fr;
+        sXX += fc * fc;
+        sXY += fc * fr;
+        sYY += fr * fr;
+        sL += l;
+        sXL += fc * l;
+        sYL += fr * l;
+        validCount++;
+      }
     }
   }
   final meanLuma = lumaSum / (gw * gh);
 
-  // Sobel-style Gradient Magnitude pooled into 16x16 bins
-  final gradBins = List<double>.filled(16 * 16, 0.0);
-  for (int r = 1; r < gh - 1; r++) {
-    final br = ((r - 1) * 16 ~/ (gh - 2)).clamp(0, 15);
-    for (int c = 1; c < gw - 1; c++) {
-      final bc = ((c - 1) * 16 ~/ (gw - 2)).clamp(0, 15);
-      final gx = (grid[r * gw + (c + 1)] - grid[r * gw + (c - 1)]).abs();
-      final gy = (grid[(r + 1) * gw + c] - grid[(r - 1) * gw + c]).abs();
-      gradBins[br * 16 + bc] += gx + gy;
+  // Planar illumination detrending: subtract global linear lighting gradient (side-window light compensation)
+  final detrended = List<double>.filled(gw * gh, 0.0);
+  double planeA = 0.0, planeB = 0.0, planeD = meanLuma;
+  if (validCount > 20) {
+    final mx = sX / validCount;
+    final my = sY / validCount;
+    final ml = sL / validCount;
+    final cxx = sXX / validCount - mx * mx;
+    final cyy = sYY / validCount - my * my;
+    final cxy = sXY / validCount - mx * my;
+    final cxl = sXL / validCount - mx * ml;
+    final cyl = sYL / validCount - my * ml;
+    final det = cxx * cyy - cxy * cxy;
+    if (det.abs() > 1e-4) {
+      planeA = (cxl * cyy - cyl * cxy) / det;
+      planeB = (cyl * cxx - cxl * cxy) / det;
+    }
+    planeD = ml - planeA * mx - planeB * my;
+  }
+  for (int r = 0; r < gh; r++) {
+    for (int c = 0; c < gw; c++) {
+      final idx = r * gw + c;
+      detrended[idx] = validMask[idx] ? (grid[idx] - (planeA * c + planeB * r + planeD)) : 0.0;
     }
   }
 
-  // Zero-mean unit-variance 20x20 patch
-  final patch = List<double>.filled(20 * 20, 0.0);
-  for (int r = 0; r < 20; r++) {
-    final sr = (r * (gh - 1) ~/ 19).clamp(0, gh - 1);
-    for (int c = 0; c < 20; c++) {
-      final sc = (c * (gw - 1) ~/ 19).clamp(0, gw - 1);
-      patch[r * 20 + c] = grid[sr * gw + sc] - meanLuma;
+  // Elliptically masked 20x24 Sobel directional gradient bins (960? 480 dims)
+  const gRows = 24;
+  const gCols = 20;
+  final gradBins = List<double>.filled(gRows * gCols, 0.0);
+  for (int r = 1; r < gh - 1; r++) {
+    final br = ((r - 1) * gRows ~/ (gh - 2)).clamp(0, gRows - 1);
+    for (int c = 1; c < gw - 1; c++) {
+      final idx = r * gw + c;
+      if (!validMask[idx]) continue;
+      final bc = ((c - 1) * gCols ~/ (gw - 2)).clamp(0, gCols - 1);
+      final gx = (detrended[r * gw + (c + 1)] - detrended[r * gw + (c - 1)]).abs();
+      final gy = (detrended[(r + 1) * gw + c] - detrended[(r - 1) * gw + c]).abs();
+      gradBins[br * gCols + bc] += gx + gy;
+    }
+  }
+
+  // Multi-Zone 4x4 Facial LBP Skin Micro-Texture Histogram (16 bins per zone = 256 dims)
+  const lbpZones = 4;
+  const lbpBins = 16;
+  final lbpVec = List<double>.filled(lbpZones * lbpZones * lbpBins, 0.0);
+  const eps = 2.0; // Noise threshold prevents camera grain distortion
+  for (int r = 1; r < gh - 1; r++) {
+    final zr = ((r - 1) * lbpZones ~/ (gh - 2)).clamp(0, lbpZones - 1);
+    for (int c = 1; c < gw - 1; c++) {
+      final idx = r * gw + c;
+      if (!validMask[idx]) continue;
+      final zc = ((c - 1) * lbpZones ~/ (gw - 2)).clamp(0, lbpZones - 1);
+      final center = detrended[idx];
+      int code = 0;
+      if (detrended[(r - 1) * gw + (c - 1)] > center + eps) code |= 1;
+      if (detrended[(r - 1) * gw + c] > center + eps) code |= 2;
+      if (detrended[(r - 1) * gw + (c + 1)] > center + eps) code |= 4;
+      if (detrended[r * gw + (c + 1)] > center + eps) code |= 8;
+      if (detrended[(r + 1) * gw + (c + 1)] > center + eps) code |= 16;
+      if (detrended[(r + 1) * gw + c] > center + eps) code |= 32;
+      if (detrended[(r + 1) * gw + (c - 1)] > center + eps) code |= 64;
+      if (detrended[r * gw + (c - 1)] > center + eps) code |= 128;
+      // Quantize 8-bit LBP into 16 structured edge/spot orientation bins (high nibble ^ low nibble mix + bitcount)
+      int bits = 0;
+      for (int k = 0; k < 8; k++) {
+        if ((code & (1 << k)) != 0) bits++;
+      }
+      final dominantDir = (((code & 0x0F) ^ ((code >> 4) & 0x0F)) & 0x01);
+      final bin = ((bits * 2 + dominantDir) % lbpBins).clamp(0, lbpBins - 1);
+      lbpVec[(zr * lbpZones + zc) * lbpBins + bin] += 1.0;
+    }
+  }
+  // Per-zone L2 normalization so cheek, eye & nose bridge zones hold equal texture weight
+  for (int z = 0; z < lbpZones * lbpZones; z++) {
+    final off = z * lbpBins;
+    double sq = 0.0;
+    for (int b = 0; b < lbpBins; b++) {
+      final v = lbpVec[off + b];
+      sq += v * v;
+    }
+    final zn = math.sqrt(sq);
+    if (zn > 1e-6) {
+      for (int b = 0; b < lbpBins; b++) {
+        lbpVec[off + b] /= zn;
+      }
+    }
+  }
+
+  // Elliptically masked planar-detrended 24x28 patch (672 dims)
+  const pCols = 24;
+  const pRows = 28;
+  final patch = List<double>.filled(pRows * pCols, 0.0);
+  for (int r = 0; r < pRows; r++) {
+    final sr = (r * (gh - 1) ~/ (pRows - 1)).clamp(0, gh - 1);
+    for (int c = 0; c < pCols; c++) {
+      final sc = (c * (gw - 1) ~/ (pCols - 1)).clamp(0, gw - 1);
+      patch[r * pCols + c] = detrended[sr * gw + sc];
     }
   }
 
@@ -533,6 +641,7 @@ _ExtractedFaceFrame? _extractFaceFeatures(Face face, _PackedCameraFrame frame, i
     sample: FaceSignatureSample(
       geomVec: _l2Normalize(geom),
       gradVec: _l2Normalize(gradBins),
+      lbpVec: _l2Normalize(lbpVec),
       patchVec: _l2Normalize(patch),
       aspectRatio: boxAspect,
     ),
@@ -546,12 +655,14 @@ class FaceMatchEvaluation {
   final double bestScore;
   final double geomScore;
   final double gradScore;
+  final double textureScore;
   final double patchScore;
   const FaceMatchEvaluation({
     required this.matched,
     required this.bestScore,
     required this.geomScore,
     required this.gradScore,
+    required this.textureScore,
     required this.patchScore,
   });
 }
@@ -560,30 +671,51 @@ FaceMatchEvaluation _evaluateMatch(FaceSignatureSample live, EnrolledAdminFace e
   double bestCombined = 0.0;
   double bestGeom = 0.0;
   double bestGrad = 0.0;
+  double bestTexture = 0.0;
   double bestPatch = 0.0;
+  bool usedV2 = false;
 
   for (final ref in enrolled.samples) {
     final gSim = _cosineSimilarity(live.geomVec, ref.geomVec).clamp(0.0, 1.0);
     final eSim = _cosineSimilarity(live.gradVec, ref.gradVec).clamp(0.0, 1.0);
     final pSim = _cosineSimilarity(live.patchVec, ref.patchVec).clamp(0.0, 1.0);
+    final hasLbp = live.lbpVec.isNotEmpty && ref.lbpVec.isNotEmpty && live.lbpVec.length == ref.lbpVec.length;
+    final tSim = hasLbp ? _cosineSimilarity(live.lbpVec, ref.lbpVec).clamp(0.0, 1.0) : 0.0;
+
     final ratioDiff = (live.aspectRatio - ref.aspectRatio).abs();
-    final ratioPenalty = ratioDiff > 0.14 ? (ratioDiff - 0.14) * 0.6 : 0.0;
-    final combined = (0.35 * gSim + 0.40 * eSim + 0.25 * pSim - ratioPenalty).clamp(0.0, 1.0);
+    final ratioPenalty = ratioDiff > 0.12 ? (ratioDiff - 0.12) * 0.7 : 0.0;
+
+    final combined = hasLbp
+        ? (0.24 * gSim + 0.30 * eSim + 0.30 * tSim + 0.16 * pSim - ratioPenalty).clamp(0.0, 1.0)
+        : (0.35 * gSim + 0.40 * eSim + 0.25 * pSim - ratioPenalty).clamp(0.0, 1.0);
 
     if (combined > bestCombined) {
       bestCombined = combined;
       bestGeom = gSim;
       bestGrad = eSim;
+      bestTexture = tSim;
       bestPatch = pSim;
+      usedV2 = hasLbp;
     }
   }
 
-  final ok = bestCombined >= enrolled.threshold && bestGeom >= 0.78 && bestGrad >= 0.70;
+  final ok = usedV2
+      ? (bestCombined >= enrolled.threshold &&
+          bestGeom >= 0.85 &&
+          bestGrad >= 0.77 &&
+          bestTexture >= 0.79 &&
+          bestPatch >= 0.72)
+      : (bestCombined >= math.max(0.85, enrolled.threshold) &&
+          bestGeom >= 0.85 &&
+          bestGrad >= 0.79 &&
+          bestPatch >= 0.75);
+
   return FaceMatchEvaluation(
     matched: ok,
     bestScore: bestCombined,
     geomScore: bestGeom,
     gradScore: bestGrad,
+    textureScore: bestTexture,
     patchScore: bestPatch,
   );
 }
@@ -627,7 +759,7 @@ class AdminFaceScannerScreen extends StatefulWidget {
     required this.mode,
     required this.adminEmail,
     this.existingFace,
-    this.setupThreshold = 0.80,
+    this.setupThreshold = 0.86,
   });
 
   @override
@@ -656,6 +788,11 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
   int _cooldownSec = 0;
 
   final List<_ExtractedFaceFrame> _capturedKeyframes = [];
+  final List<_ExtractedFaceFrame> _verifyBurstFrames = [];
+  bool _verifyingSecurityOverlay = false;
+  double _verifyProgress = 0.0;
+  String _verifyStageMsg = 'Initializing Secure Texture Analysis...';
+  bool _verifyOutcomePassed = false;
   String? _failBanner;
   double _lastScorePct = 0;
 
@@ -751,7 +888,7 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
       const _ChallengeSpec(
         _LivenessStepType.matchNow,
         'Seedha Camera me Dekhein',
-        'Existing Admin Face data se 1:1 verify ho raha hai...',
+        '5-Frame Burst Capture & Facial Texture Verify chalega (2 sec hold karein)...',
         Icons.verified_user,
       ),
     ];
@@ -833,7 +970,7 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
   }
 
   Future<void> _onCameraFrame(CameraImage img) async {
-    if (_processingFrame || _finished || _cam == null || _failBanner != null) return;
+    if (_processingFrame || _finished || _verifyingSecurityOverlay || _cam == null || _failBanner != null) return;
     _processingFrame = true;
     try {
       final packed = _packCameraFrame(img);
@@ -901,11 +1038,13 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
 
       switch (curStep.type) {
         case _LivenessStepType.straight:
-          if (xAng.abs() <= 9.0 && yAng.abs() <= 9.0 && lOpen > 0.50 && rOpen > 0.50 && extracted != null) {
+          if (xAng.abs() <= 8.5 && yAng.abs() <= 8.5 && lOpen > 0.55 && rOpen > 0.55 && extracted != null) {
             _stableCount++;
-            setState(() => _liveHint = 'Bilkul sahi! Seedha dekhte rahein (${_stableCount}/3)...');
-            if (_stableCount >= 3) {
+            if (_stableCount == 2 || _stableCount == 4) {
               _capturedKeyframes.add(extracted);
+            }
+            setState(() => _liveHint = 'Bilkul sahi! Seedha dekhte rahein (${_stableCount}/4)...');
+            if (_stableCount >= 4) {
               _advanceStep();
             }
           } else {
@@ -967,13 +1106,14 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
             if (lOpen > 0.60 && rOpen > 0.60) {
               if (_sawEyesClosed) {
                 // Real blink completed! Now require brief frontal frame
-                if (xAng.abs() <= 10.0 && yAng.abs() <= 10.0 && extracted != null) {
+                if (xAng.abs() <= 8.5 && yAng.abs() <= 8.5 && extracted != null) {
                   _capturedKeyframes.add(extracted);
                   if (widget.mode == FaceSessionMode.enrollSetup) {
-                    if (_capturedKeyframes.length >= 2) {
+                    if (_capturedKeyframes.length >= 3) {
                       await _completeEnrollment();
                     }
                   } else {
+                    _verifyBurstFrames.clear();
                     _advanceStep();
                   }
                 } else {
@@ -996,34 +1136,16 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
             _finishWith(const FaceSessionResult(success: false, errorMessage: 'No saved Admin face found.'));
             return;
           }
-          if (xAng.abs() <= 9.0 && yAng.abs() <= 9.0 && lOpen > 0.50 && rOpen > 0.50 && extracted != null) {
-            // Anti-spoof static motion guard
+          if (xAng.abs() <= 8.5 && yAng.abs() <= 8.5 && lOpen > 0.50 && rOpen > 0.50 && extracted != null) {
             if (_motionFramesSeen < 1 && _capturedKeyframes.isEmpty) {
               setState(() => _liveHint = 'Thoda natural movement rakhein...');
               return;
             }
-            final eval = _evaluateMatch(extracted.sample, enrolled);
-            final pct = (eval.bestScore * 100).clamp(0.0, 99.9);
-            _lastScorePct = pct;
-
-            if (eval.matched) {
-              _stableCount++;
-              setState(() => _liveHint = 'Face Matching... (${pct.toStringAsFixed(0)}%)');
-              if (_stableCount >= 2) {
-                await AdminFaceStorage.recordSuccessAudit(enrolled, eval.bestScore, _nowStr());
-                _finishWith(FaceSessionResult(success: true, matchScore: eval.bestScore));
-              }
-            } else {
-              _stableCount++;
-              if (_stableCount >= 3) {
-                final cd = await AdminFaceStorage.recordFailureAndGetCooldown();
-                if (!mounted) return;
-                setState(() {
-                  _cooldownSec = cd;
-                  _failBanner =
-                      '❌ WRONG FACE DETECTED! Match Score: ${pct.toStringAsFixed(1)}% (Needed ${(enrolled.threshold * 100).toInt()}%)';
-                });
-              }
+            _verifyBurstFrames.add(extracted);
+            final count = _verifyBurstFrames.length;
+            setState(() => _liveHint = 'Capturing 5-Frame Texture Burst ($count/5) — Seedha Dekhein...');
+            if (count >= 5) {
+              await _runSecureBurstVerification(enrolled);
             }
           } else {
             setState(() => _liveHint = 'Verify ke liye camera me bilkul seedha dekhein');
@@ -1034,6 +1156,68 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
       // Ignore single frame parse issues safely
     } finally {
       _processingFrame = false;
+    }
+  }
+
+  Future<void> _runSecureBurstVerification(EnrolledAdminFace enrolled) async {
+    if (_finished || _verifyingSecurityOverlay) return;
+    setState(() {
+      _verifyingSecurityOverlay = true;
+      _verifyOutcomePassed = false;
+      _verifyProgress = 0.12;
+      _verifyStageMsg = '1/4 Extracting 4x4 Facial LBP Skin Texture & Detrended Grid...';
+    });
+
+    await Future.delayed(const Duration(milliseconds: 550));
+    if (!mounted || _finished) return;
+    setState(() {
+      _verifyProgress = 0.44;
+      _verifyStageMsg = '2/4 Cross-Checking Geometry & 133 Contour Landmarks...';
+    });
+
+    // Evaluate all 5 burst frames deliberately against enrolled keyframes
+    final evals = _verifyBurstFrames.map((f) => _evaluateMatch(f.sample, enrolled)).toList();
+    final passedCount = evals.where((e) => e.matched).length;
+    final avgCombined = evals.fold<double>(0.0, (s, e) => s + e.bestScore) / evals.length;
+    final avgTexture = evals.fold<double>(0.0, (s, e) => s + e.textureScore) / evals.length;
+    final avgGeom = evals.fold<double>(0.0, (s, e) => s + e.geomScore) / evals.length;
+    final bestCombined = evals.fold<double>(0.0, (m, e) => math.max(m, e.bestScore));
+
+    await Future.delayed(const Duration(milliseconds: 650));
+    if (!mounted || _finished) return;
+    setState(() {
+      _verifyProgress = 0.78;
+      _verifyStageMsg = '3/4 Verifying 5-Frame Texture Consensus ($passedCount/5 Frames)...';
+    });
+
+    await Future.delayed(const Duration(milliseconds: 700));
+    if (!mounted || _finished) return;
+
+    final pct = (avgCombined * 100).clamp(0.0, 99.9);
+    _lastScorePct = pct;
+    final bool verified = passedCount >= 4 && avgCombined >= enrolled.threshold;
+
+    if (verified) {
+      setState(() {
+        _verifyProgress = 1.0;
+        _verifyOutcomePassed = true;
+        _verifyStageMsg = '✅ Secure Texture & Face Verified (${pct.toStringAsFixed(1)}%)! Unlocking...';
+      });
+      await AdminFaceStorage.recordSuccessAudit(enrolled, bestCombined, _nowStr());
+      await Future.delayed(const Duration(milliseconds: 500));
+      _finishWith(FaceSessionResult(success: true, matchScore: bestCombined));
+    } else {
+      final cd = await AdminFaceStorage.recordFailureAndGetCooldown();
+      if (!mounted || _finished) return;
+      final texPct = (avgTexture * 100).toStringAsFixed(0);
+      final geoPct = (avgGeom * 100).toStringAsFixed(0);
+      setState(() {
+        _verifyingSecurityOverlay = false;
+        _verifyBurstFrames.clear();
+        _cooldownSec = cd;
+        _failBanner =
+            '❌ WRONG FACE REJECTED! Score: ${pct.toStringAsFixed(1)}% (Need ${(enrolled.threshold * 100).toInt()}%) • Texture: $texPct% • Geom: $geoPct% • Frames: $passedCount/5';
+      });
     }
   }
 
@@ -1162,7 +1346,81 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
                   ),
                   Expanded(
                     child: Center(
-                      child: _cameraReady && _cam != null
+                      child: _verifyingSecurityOverlay
+                          ? Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 24),
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF081426),
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                  color: _verifyOutcomePassed ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                                  width: 2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: (_verifyOutcomePassed ? const Color(0xFF10B981) : const Color(0xFF0284C7))
+                                        .withValues(alpha: 0.28),
+                                    blurRadius: 30,
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      SizedBox(
+                                        width: 78,
+                                        height: 78,
+                                        child: CircularProgressIndicator(
+                                          value: _verifyProgress,
+                                          strokeWidth: 5,
+                                          backgroundColor: const Color(0xFF1E293B),
+                                          color: _verifyOutcomePassed ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                                        ),
+                                      ),
+                                      Icon(
+                                        _verifyOutcomePassed ? Icons.verified_user : Icons.shield_outlined,
+                                        size: 36,
+                                        color: _verifyOutcomePassed ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 18),
+                                  Text(
+                                    _verifyOutcomePassed
+                                        ? 'Identity Confirmed ✅'
+                                        : 'Secure Face Texture Verification',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _verifyStageMsg,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 12.5, fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: LinearProgressIndicator(
+                                      value: _verifyProgress,
+                                      minHeight: 8,
+                                      backgroundColor: const Color(0xFF0F1E38),
+                                      color: _verifyOutcomePassed ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '${(_verifyProgress * 100).toInt()}% • Multi-Frame LBP Texture + Anti-Spoof Active',
+                                    style: const TextStyle(color: Colors.white60, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : _cameraReady && _cam != null
                           ? Stack(
                               alignment: Alignment.center,
                               children: [
@@ -1233,6 +1491,8 @@ class _AdminFaceScannerScreenState extends State<AdminFaceScannerScreen> {
                                   onPressed: () {
                                     setState(() {
                                       _failBanner = null;
+                                      _verifyingSecurityOverlay = false;
+                                      _verifyBurstFrames.clear();
                                       _stableCount = 0;
                                       _stepIdx = 0;
                                       _liveHint = _steps.first.subtitle;

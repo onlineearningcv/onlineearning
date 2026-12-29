@@ -64,7 +64,7 @@ jobs:
         with:
           tag_name: latest-admin-apk
           name: Online Earning Admin APK (Latest)
-          body: OE Admin APK v1.2.7 — Dual Login (Face Liveness + Password), Guided Face Setup (Up/Down/Left/Right/Blink Eye), Anti-Spoof Lock & Mantra L1 Removed.
+          body: OE Admin APK v1.2.8 — Enhanced Face Texture (LBP + Elliptical Detrend), Strict Match Strictness (82-94%), 5-Frame Burst Consensus & Secure Verify Loading.
           files: OnlineEarningAdmin.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

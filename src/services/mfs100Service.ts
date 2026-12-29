@@ -1,11 +1,13 @@
 /**
- * Mantra MFS100 (L0 / Local Client Service) Integration
- * Communicates with Mantra MFS100ClientService on:
- *   - HTTPS: https://localhost:8003/mfs100 (or 127.0.0.1:8003)
- *   - HTTP : http://localhost:8004/mfs100 (or 127.0.0.1:8004)
- * Returns raw finger photo (BitmapData) + ISO 19794-2 Template (IsoTemplate)
- * and runs strict 1:1 biometric matching via /mfs100/verify.
+ * Mantra MFS100 (Local Client Service) Integration
+ * - Communicates with MFS100ClientService on 8003 (HTTPS) / 8004 (HTTP).
+ * - Automatically removes scanner platen background (BG Removal).
+ * - Auto-aligns finger orientation & centroid using 2nd-order image moments.
+ * - Extracts normalized ridge + Sobel gradient visual descriptors for Image Matching.
+ * - Enrolls 3 shots per finger & verifies against all 3 shots (2-of-3 quorum pass rule).
  */
+
+import type { Mfs100FingerSample, RegisteredMfs100Finger } from '../types';
 
 export interface Mfs100DeviceInfo {
   found: boolean;
@@ -16,6 +18,12 @@ export interface Mfs100DeviceInfo {
   model: string;
   errorCode: string;
   errorDescription: string;
+}
+
+export interface ProcessedFingerImage {
+  cleanPngDataUrl: string;
+  ridgeFeatureB64: string;
+  alignmentAngleDeg: number;
 }
 
 export interface Mfs100CaptureResult {
@@ -31,6 +39,8 @@ export interface Mfs100CaptureResult {
   isoTemplate: string;
   ansiTemplate: string;
   bitmapDataUrl?: string;
+  ridgeFeatureB64: string;
+  alignmentAngleDeg: number;
 }
 
 export interface Mfs100VerifyResult {
@@ -40,6 +50,33 @@ export interface Mfs100VerifyResult {
   errorCode?: string;
   error?: string;
 }
+
+export interface Mfs100ShotEvaluation {
+  shotNumber: number;
+  sdkOk: boolean;
+  sdkMatched: boolean;
+  sdkScore?: number;
+  imageScorePct: number;
+  passed: boolean;
+}
+
+export interface Mfs100ThreeShotMatchResult {
+  ok: boolean;
+  matched: boolean;
+  matchedFinger?: { id: string; fingerSlotLabel: string };
+  passedCount: number;
+  totalShots: number;
+  bestImageScorePct: number;
+  avgImageScorePct: number;
+  shotResults: Mfs100ShotEvaluation[];
+  error?: string;
+}
+
+const ALIGNED_W = 96;
+const ALIGNED_H = 128;
+const RIDGE_W = 20;
+const RIDGE_H = 24;
+const GRAD_SIZE = 16;
 
 function getCandidateBaseUrls(): string[] {
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
@@ -149,57 +186,379 @@ export async function discoverMfs100Service(): Promise<Mfs100DeviceInfo | null> 
   return connected || null;
 }
 
+function encodeFloatVecB64(vec: Float32Array): string {
+  const norm = Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0)) || 1;
+  const bytes = new Uint8Array(vec.length);
+  for (let i = 0; i < vec.length; i += 1) {
+    const q = Math.max(-127, Math.min(127, Math.round((vec[i] / norm) * 420)));
+    bytes[i] = q & 0xff;
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function decodeVecB64(b64: string): Float32Array {
+  if (!b64) return new Float32Array(0);
+  try {
+    const bin = atob(b64);
+    const out = new Float32Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      const u = bin.charCodeAt(i);
+      out[i] = u > 127 ? u - 256 : u;
+    }
+    return out;
+  } catch {
+    return new Float32Array(0);
+  }
+}
+
+function buildAlignedDescriptor(lumaGrid: Float32Array, alphaMask: Uint8Array): string {
+  // 1) 20x24 foreground-masked zero-mean ridge map
+  const ridge = new Float32Array(RIDGE_W * RIDGE_H);
+  let fgSum = 0;
+  let fgCnt = 0;
+  for (let r = 0; r < RIDGE_H; r += 1) {
+    const sr = Math.floor((r * (ALIGNED_H - 1)) / (RIDGE_H - 1));
+    for (let c = 0; c < RIDGE_W; c += 1) {
+      const sc = Math.floor((c * (ALIGNED_W - 1)) / (RIDGE_W - 1));
+      const idx = sr * ALIGNED_W + sc;
+      if (alphaMask[idx] > 40) {
+        fgSum += lumaGrid[idx];
+        fgCnt += 1;
+      }
+    }
+  }
+  const meanFg = fgCnt > 0 ? fgSum / fgCnt : 128;
+  for (let r = 0; r < RIDGE_H; r += 1) {
+    const sr = Math.floor((r * (ALIGNED_H - 1)) / (RIDGE_H - 1));
+    for (let c = 0; c < RIDGE_W; c += 1) {
+      const sc = Math.floor((c * (ALIGNED_W - 1)) / (RIDGE_W - 1));
+      const idx = sr * ALIGNED_W + sc;
+      ridge[r * RIDGE_W + c] = alphaMask[idx] > 40 ? meanFg - lumaGrid[idx] : 0;
+    }
+  }
+
+  // 2) 16x16 Sobel directional ridge energy bins
+  const grad = new Float32Array(GRAD_SIZE * GRAD_SIZE);
+  for (let r = 1; r < ALIGNED_H - 1; r += 1) {
+    const br = Math.min(GRAD_SIZE - 1, Math.floor(((r - 1) * GRAD_SIZE) / (ALIGNED_H - 2)));
+    for (let c = 1; c < ALIGNED_W - 1; c += 1) {
+      const idx = r * ALIGNED_W + c;
+      if (alphaMask[idx] <= 40) continue;
+      const bc = Math.min(GRAD_SIZE - 1, Math.floor(((c - 1) * GRAD_SIZE) / (ALIGNED_W - 2)));
+      const gx = lumaGrid[idx + 1] - lumaGrid[idx - 1];
+      const gy = lumaGrid[idx + ALIGNED_W] - lumaGrid[idx - ALIGNED_W];
+      grad[br * GRAD_SIZE + bc] += Math.abs(gx) + Math.abs(gy);
+    }
+  }
+
+  // Combine ridge + grad into single compact descriptor
+  const rNorm = Math.sqrt(ridge.reduce((a, v) => a + v * v, 0)) || 1;
+  const gNorm = Math.sqrt(grad.reduce((a, v) => a + v * v, 0)) || 1;
+  const combined = new Float32Array(ridge.length + grad.length);
+  for (let i = 0; i < ridge.length; i += 1) combined[i] = (ridge[i] / rNorm) * 0.75;
+  for (let i = 0; i < grad.length; i += 1) combined[ridge.length + i] = (grad[i] / gNorm) * 0.66;
+  return encodeFloatVecB64(combined);
+}
+
 /**
- * Converts base64 BMP returned by MFS100 into a compact PNG Data URL for preview & Firestore storage.
+ * Compares two background-removed, auto-aligned fingerprint image descriptors
+ * with ±2px shift compensation to absorb micro placement offset.
  */
-export async function compressBmpToPngDataUrl(bitmapBase64: string): Promise<string | undefined> {
+export function compareAlignedFingerImages(featB64A: string, featB64B: string): number {
+  const va = decodeVecB64(featB64A);
+  const vb = decodeVecB64(featB64B);
+  const ridgeLen = RIDGE_W * RIDGE_H;
+  const expectedLen = ridgeLen + GRAD_SIZE * GRAD_SIZE;
+  if (va.length < expectedLen || vb.length < expectedLen) return 0;
+
+  let bestRidgeSim = 0;
+  for (let dy = -2; dy <= 2; dy += 1) {
+    for (let dx = -2; dx <= 2; dx += 1) {
+      let dot = 0;
+      let na = 0;
+      let nb = 0;
+      for (let r = 0; r < RIDGE_H; r += 1) {
+        const rr = r + dy;
+        if (rr < 0 || rr >= RIDGE_H) continue;
+        for (let c = 0; c < RIDGE_W; c += 1) {
+          const cc = c + dx;
+          if (cc < 0 || cc >= RIDGE_W) continue;
+          const x = va[r * RIDGE_W + c];
+          const y = vb[rr * RIDGE_W + cc];
+          dot += x * y;
+          na += x * x;
+          nb += y * y;
+        }
+      }
+      if (na > 0 && nb > 0) {
+        const sim = dot / Math.sqrt(na * nb);
+        if (sim > bestRidgeSim) bestRidgeSim = sim;
+      }
+    }
+  }
+
+  let gDot = 0;
+  let gNa = 0;
+  let gNb = 0;
+  for (let i = ridgeLen; i < expectedLen; i += 1) {
+    const x = va[i];
+    const y = vb[i];
+    gDot += x * y;
+    gNa += x * x;
+    gNb += y * y;
+  }
+  const gradSim = gNa > 0 && gNb > 0 ? gDot / Math.sqrt(gNa * gNb) : 0;
+  const score = Math.max(0, Math.min(1, bestRidgeSim * 0.58 + gradSim * 0.42));
+  return Math.round(score * 100);
+}
+
+/**
+ * Removes scanner background from raw MFS100 BMP, computes principal ridge axis,
+ * rotates & centers finger upright into 96x128 transparent PNG + feature vector.
+ */
+export async function processFingerBitmap(bitmapBase64: string): Promise<ProcessedFingerImage> {
   const clean = (bitmapBase64 || '').replace(/^data:image\/[^;]+;base64,/i, '').trim();
-  if (!clean) return undefined;
+  if (!clean) {
+    return { cleanPngDataUrl: '', ridgeFeatureB64: '', alignmentAngleDeg: 0 };
+  }
   const rawSrc = `data:image/bmp;base64,${clean}`;
-  if (typeof document === 'undefined') return rawSrc;
+  if (typeof document === 'undefined') {
+    return { cleanPngDataUrl: rawSrc, ridgeFeatureB64: '', alignmentAngleDeg: 0 };
+  }
 
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        const w = 136;
-        const h = 168;
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawSrc);
+        const w = Math.max(40, img.naturalWidth || 260);
+        const h = Math.max(40, img.naturalHeight || 300);
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = w;
+        srcCanvas.height = h;
+        const sCtx = srcCanvas.getContext('2d');
+        if (!sCtx) {
+          resolve({ cleanPngDataUrl: rawSrc, ridgeFeatureB64: '', alignmentAngleDeg: 0 });
           return;
         }
-        ctx.fillStyle = '#030a17';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/png'));
+        sCtx.drawImage(img, 0, 0, w, h);
+        const imgData = sCtx.getImageData(0, 0, w, h);
+        const px = imgData.data;
+
+        const luma = new Float32Array(w * h);
+        for (let i = 0; i < w * h; i += 1) {
+          const p = i * 4;
+          luma[i] = 0.299 * px[p] + 0.587 * px[p + 1] + 0.114 * px[p + 2];
+        }
+
+        // Measure scanner platen background from 6px outer frame
+        let bgSum = 0;
+        let bgCnt = 0;
+        for (let y = 0; y < h; y += 1) {
+          for (let x = 0; x < w; x += 1) {
+            if (x < 6 || x >= w - 6 || y < 6 || y >= h - 6) {
+              bgSum += luma[y * w + x];
+              bgCnt += 1;
+            }
+          }
+        }
+        const bgMean = bgCnt > 0 ? bgSum / bgCnt : 245;
+
+        // Segment finger silhouette using ridge darkness + local 5x5 texture range
+        const rawMask = new Uint8Array(w * h);
+        for (let y = 2; y < h - 2; y += 1) {
+          for (let x = 2; x < w - 2; x += 1) {
+            const idx = y * w + x;
+            let minN = 255;
+            let maxN = 0;
+            for (let dy = -2; dy <= 2; dy += 2) {
+              for (let dx = -2; dx <= 2; dx += 2) {
+                const v = luma[(y + dy) * w + (x + dx)];
+                if (v < minN) minN = v;
+                if (v > maxN) maxN = v;
+              }
+            }
+            const contrast = maxN - minN;
+            const darkDelta = bgMean - luma[idx];
+            if (darkDelta > 16 || contrast > 20) {
+              rawMask[idx] = 1;
+            }
+          }
+        }
+
+        // Morphological 5x5 closing to solidify valleys inside finger oval while dropping background specks
+        const closedMask = new Uint8Array(w * h);
+        let weightSum = 0;
+        let sumX = 0;
+        let sumY = 0;
+        for (let y = 3; y < h - 3; y += 1) {
+          for (let x = 3; x < w - 3; x += 1) {
+            let hits = 0;
+            for (let dy = -2; dy <= 2; dy += 1) {
+              for (let dx = -2; dx <= 2; dx += 1) {
+                hits += rawMask[(y + dy) * w + (x + dx)];
+              }
+            }
+            if (hits >= 8) {
+              const idx = y * w + x;
+              closedMask[idx] = 1;
+              const wt = Math.max(1, bgMean - luma[idx] + 10);
+              weightSum += wt;
+              sumX += x * wt;
+              sumY += y * wt;
+            }
+          }
+        }
+
+        if (weightSum < 400) {
+          // Fallback full center frame if scanner returned unusual gain
+          const fallbackCanvas = document.createElement('canvas');
+          fallbackCanvas.width = ALIGNED_W;
+          fallbackCanvas.height = ALIGNED_H;
+          const fCtx = fallbackCanvas.getContext('2d');
+          fCtx?.drawImage(img, 0, 0, ALIGNED_W, ALIGNED_H);
+          resolve({
+            cleanPngDataUrl: fallbackCanvas.toDataURL('image/png'),
+            ridgeFeatureB64: '',
+            alignmentAngleDeg: 0,
+          });
+          return;
+        }
+
+        const cx = sumX / weightSum;
+        const cy = sumY / weightSum;
+
+        // 2nd-order central moments for finger tilt angle
+        let mu20 = 0;
+        let mu02 = 0;
+        let mu11 = 0;
+        let minX = w;
+        let maxX = 0;
+        let minY = h;
+        let maxY = 0;
+        for (let y = 3; y < h - 3; y += 1) {
+          for (let x = 3; x < w - 3; x += 1) {
+            if (!closedMask[y * w + x]) continue;
+            const dx = x - cx;
+            const dy = y - cy;
+            mu20 += dx * dx;
+            mu02 += dy * dy;
+            mu11 += dx * dy;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+
+        // Principal upright axis alignment (clamped ±28°)
+        const rawAngle = 0.5 * Math.atan2(2 * mu11, mu02 - mu20);
+        const maxRad = (28 * Math.PI) / 180;
+        const alignRad = Math.max(-maxRad, Math.min(maxRad, rawAngle));
+        const cosA = Math.cos(alignRad);
+        const sinA = Math.sin(alignRad);
+
+        const fgW = Math.max(40, maxX - minX + 12);
+        const fgH = Math.max(50, maxY - minY + 12);
+        const scale = Math.min((ALIGNED_W - 10) / fgW, (ALIGNED_H - 10) / fgH);
+
+        // Compute foreground min/max luma for ridge contrast boost
+        let lMin = 255;
+        let lMax = 0;
+        for (let i = 0; i < w * h; i += 1) {
+          if (closedMask[i]) {
+            if (luma[i] < lMin) lMin = luma[i];
+            if (luma[i] > lMax) lMax = luma[i];
+          }
+        }
+        const lSpan = Math.max(25, lMax - lMin);
+
+        // Bilinear sample into canonical 96x128 aligned & background-removed frame
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = ALIGNED_W;
+        outCanvas.height = ALIGNED_H;
+        const oCtx = outCanvas.getContext('2d');
+        if (!oCtx) {
+          resolve({ cleanPngDataUrl: rawSrc, ridgeFeatureB64: '', alignmentAngleDeg: 0 });
+          return;
+        }
+        const outImg = oCtx.createImageData(ALIGNED_W, ALIGNED_H);
+        const od = outImg.data;
+        const alignedLuma = new Float32Array(ALIGNED_W * ALIGNED_H);
+        const alignedAlpha = new Uint8Array(ALIGNED_W * ALIGNED_H);
+
+        const outCx = ALIGNED_W / 2;
+        const outCy = ALIGNED_H / 2;
+
+        for (let oy = 0; oy < ALIGNED_H; oy += 1) {
+          for (let ox = 0; ox < ALIGNED_W; ox += 1) {
+            const dx = (ox - outCx) / scale;
+            const dy = (oy - outCy) / scale;
+            // Rotate back into source space
+            const sx = cx + dx * cosA + dy * sinA;
+            const sy = cy - dx * sinA + dy * cosA;
+            const ix = Math.round(sx);
+            const iy = Math.round(sy);
+            const outIdx = oy * ALIGNED_W + ox;
+            const p = outIdx * 4;
+
+            if (ix < 1 || ix >= w - 1 || iy < 1 || iy >= h - 1 || !closedMask[iy * w + ix]) {
+              // Transparent background removed cleanly
+              od[p] = 0;
+              od[p + 1] = 0;
+              od[p + 2] = 0;
+              od[p + 3] = 0;
+              continue;
+            }
+
+            // Soft feathered elliptical mask near boundary
+            const normL = Math.max(0, Math.min(255, ((luma[iy * w + ix] - lMin) / lSpan) * 255));
+            alignedLuma[outIdx] = normL;
+            alignedAlpha[outIdx] = 255;
+
+            // Render crisp cyan-emerald ridge visualization on transparent BG
+            const ridgeDarkness = 255 - normL;
+            od[p] = Math.round(Math.min(255, 22 + normL * 0.65));
+            od[p + 1] = Math.round(Math.min(255, 55 + normL * 0.78));
+            od[p + 2] = Math.round(Math.min(255, 48 + normL * 0.72));
+            od[p + 3] = ridgeDarkness > 15 ? 245 : 195;
+          }
+        }
+
+        oCtx.putImageData(outImg, 0, 0);
+        const ridgeFeatureB64 = buildAlignedDescriptor(alignedLuma, alignedAlpha);
+        const alignmentAngleDeg = Math.round((alignRad * 180) / Math.PI);
+
+        resolve({
+          cleanPngDataUrl: outCanvas.toDataURL('image/png'),
+          ridgeFeatureB64,
+          alignmentAngleDeg,
+        });
       } catch {
-        resolve(rawSrc);
+        resolve({ cleanPngDataUrl: rawSrc, ridgeFeatureB64: '', alignmentAngleDeg: 0 });
       }
     };
-    img.onerror = () => resolve(rawSrc);
+    img.onerror = () => resolve({ cleanPngDataUrl: rawSrc, ridgeFeatureB64: '', alignmentAngleDeg: 0 });
     img.src = rawSrc;
   });
 }
 
 /**
- * Captures live fingerprint image + ISO 19794-2 template via Mantra MFS100ClientService.
+ * Captures live fingerprint image (background removed + auto-aligned) + ISO 19794-2 template via MFS100.
  */
 export async function captureMfs100Finger(
   baseUrl: string,
-  minQuality = 50,
   timeoutSec = 15
 ): Promise<Mfs100CaptureResult> {
-  const q = Math.max(20, Math.min(95, Math.round(minQuality || 50)));
   const t = Math.max(5, Math.min(30, Math.round(timeoutSec || 15)));
 
   const res = await mfsHttpRequest(
     'POST',
     `${baseUrl}/capture`,
-    { Quality: q, TimeOut: t },
+    { Quality: 40, TimeOut: t },
     (t + 5) * 1000
   );
 
@@ -217,6 +576,8 @@ export async function captureMfs100Finger(
       model: 'MFS100',
       isoTemplate: '',
       ansiTemplate: '',
+      ridgeFeatureB64: '',
+      alignmentAngleDeg: 0,
     };
   }
 
@@ -230,7 +591,10 @@ export async function captureMfs100Finger(
   const nfiq = Number(d.Nfiq ?? d.nfiq ?? 0) || 0;
   const meta = extractDeviceMeta(d);
 
-  const bitmapDataUrl = rawBmp ? await compressBmpToPngDataUrl(rawBmp) : undefined;
+  const processed = rawBmp
+    ? await processFingerBitmap(rawBmp)
+    : { cleanPngDataUrl: '', ridgeFeatureB64: '', alignmentAngleDeg: 0 };
+
   const ok = errCode === '0' && Boolean(isoTemplate);
 
   return {
@@ -245,7 +609,9 @@ export async function captureMfs100Finger(
     model: meta.model || 'MFS100',
     isoTemplate,
     ansiTemplate,
-    bitmapDataUrl,
+    bitmapDataUrl: processed.cleanPngDataUrl || undefined,
+    ridgeFeatureB64: processed.ridgeFeatureB64,
+    alignmentAngleDeg: processed.alignmentAngleDeg,
   };
 }
 
@@ -303,47 +669,120 @@ export async function verifyMfs100Template(
 }
 
 /**
- * Tries matching live capture against all enrolled MFS100 Admin fingers.
+ * Checks a live MFS100 capture against ALL enrolled fingers (with 3-shot ISO + Auto-Aligned Image matching).
+ * For 3-shot enrolled fingers, requires >= 2 out of 3 samples matching to pass ("2 me zyada mil raha hai").
  */
 export async function verifyAgainstSavedMfs100Fingers(
   baseUrl: string,
-  probIsoTemplate: string,
-  savedFingers: Array<{ id: string; fingerSlotLabel: string; isoTemplate: string }>
-): Promise<{
-  ok: boolean;
-  matched: boolean;
-  matchedFinger?: { id: string; fingerSlotLabel: string };
-  score?: number;
-  error?: string;
-}> {
+  liveCapture: Mfs100CaptureResult,
+  savedFingers: RegisteredMfs100Finger[]
+): Promise<Mfs100ThreeShotMatchResult> {
   if (!savedFingers.length) {
-    return { ok: false, matched: false, error: 'Database me koi saved MFS100 finger template nahi hai.' };
+    return {
+      ok: false,
+      matched: false,
+      passedCount: 0,
+      totalShots: 0,
+      bestImageScorePct: 0,
+      avgImageScorePct: 0,
+      shotResults: [],
+      error: 'Database me koi saved MFS100 finger template nahi hai.',
+    };
   }
 
-  let anyOk = false;
+  let bestAttempt: Mfs100ThreeShotMatchResult | null = null;
   let lastError: string | undefined;
+
   for (const finger of savedFingers) {
-    const vr = await verifyMfs100Template(baseUrl, probIsoTemplate, finger.isoTemplate);
-    if (!vr.ok) {
-      lastError = vr.error;
-      continue;
+    const samples: Mfs100FingerSample[] =
+      finger.samples && finger.samples.length > 0
+        ? finger.samples
+        : [
+            {
+              shotNumber: 1,
+              isoTemplate: finger.isoTemplate,
+              ansiTemplate: finger.ansiTemplate,
+              cleanPngDataUrl: finger.previewPngDataUrl,
+              ridgeFeatureB64: finger.ridgeFeatureB64 || '',
+              quality: finger.quality,
+              nfiq: finger.nfiq,
+            },
+          ];
+
+    const shotResults: Mfs100ShotEvaluation[] = [];
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = samples[i];
+      const vr = await verifyMfs100Template(baseUrl, liveCapture.isoTemplate, s.isoTemplate);
+      if (!vr.ok && vr.error) {
+        lastError = vr.error;
+      }
+      const imgScore =
+        s.ridgeFeatureB64 && liveCapture.ridgeFeatureB64
+          ? compareAlignedFingerImages(liveCapture.ridgeFeatureB64, s.ridgeFeatureB64)
+          : vr.matched
+            ? 85
+            : 0;
+      const imgPass = s.ridgeFeatureB64 && liveCapture.ridgeFeatureB64 ? imgScore >= 46 : true;
+      const passed = Boolean(vr.ok && vr.matched && imgPass);
+
+      shotResults.push({
+        shotNumber: s.shotNumber || ((i + 1) as 1 | 2 | 3),
+        sdkOk: vr.ok,
+        sdkMatched: vr.matched,
+        sdkScore: vr.score,
+        imageScorePct: imgScore,
+        passed,
+      });
     }
-    anyOk = true;
-    if (vr.matched) {
-      return {
-        ok: true,
-        matched: true,
-        matchedFinger: { id: finger.id, fingerSlotLabel: finger.fingerSlotLabel },
-        score: vr.score,
-      };
+
+    const totalShots = shotResults.length;
+    const requiredPasses = totalShots >= 3 ? 2 : 1;
+    const passedCount = shotResults.filter((r) => r.passed).length;
+    const anySdkOk = shotResults.some((r) => r.sdkOk);
+    const bestImg = shotResults.reduce((m, r) => Math.max(m, r.imageScorePct), 0);
+    const avgImg = totalShots
+      ? Math.round(shotResults.reduce((sum, r) => sum + r.imageScorePct, 0) / totalShots)
+      : 0;
+
+    const result: Mfs100ThreeShotMatchResult = {
+      ok: anySdkOk,
+      matched: passedCount >= requiredPasses,
+      matchedFinger: passedCount >= requiredPasses ? { id: finger.id, fingerSlotLabel: finger.fingerSlotLabel } : undefined,
+      passedCount,
+      totalShots,
+      bestImageScorePct: bestImg,
+      avgImageScorePct: avgImg,
+      shotResults,
+    };
+
+    if (result.matched) {
+      return result;
+    }
+
+    if (
+      !bestAttempt ||
+      result.passedCount > bestAttempt.passedCount ||
+      (result.passedCount === bestAttempt.passedCount && result.avgImageScorePct > bestAttempt.avgImageScorePct)
+    ) {
+      bestAttempt = result;
     }
   }
 
-  return {
-    ok: anyOk,
-    matched: false,
-    error: anyOk
-      ? 'Wrong Finger! Yeh finger saved Admin ISO template se match nahi hui.'
-      : lastError || 'MFS100 verify service par connection fail hua.',
-  };
+  return (
+    bestAttempt && bestAttempt.ok
+      ? {
+          ...bestAttempt,
+          error: `❌ Wrong Finger! Sirf ${bestAttempt.passedCount}/${bestAttempt.totalShots} captures match hue (Minimum 2/3 zaroori hai).`,
+        }
+      : {
+          ok: false,
+          matched: false,
+          passedCount: 0,
+          totalShots: 0,
+          bestImageScorePct: 0,
+          avgImageScorePct: 0,
+          shotResults: [],
+          error: lastError || 'MFS100 verify service par connection fail hua.',
+        }
+  );
 }

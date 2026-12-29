@@ -1318,11 +1318,11 @@ export default function App() {
           onStep1PasswordSignIn={handleAdminPasswordLogin}
           onStep1GoogleSignIn={handleAdminGoogleLogin}
           onBackPublic={() => navigateWithHistory('landing')}
-          onStage2BiometricUnlock={async (device, pidDigest, matchedMfsFingerId) => {
+          onStage2BiometricUnlock={async (serialNo, fingerSlotLabel, matchedMfsFingerId, matchSummary) => {
             await recordAdminBiometricUnlock(
               bioConfig,
-              device,
-              pidDigest,
+              serialNo,
+              matchSummary,
               matchedMfsFingerId
             );
             try {
@@ -1331,11 +1331,7 @@ export default function App() {
               // ignore
             }
             setAdminBioUnlocked(true);
-            showToast(
-              matchedMfsFingerId
-                ? `Admin unlocked with Mantra L0 MFS100 (${device.fingerSlotLabel || device.label})`
-                : `Admin unlocked with ${device.label}`
-            );
+            showToast(`Admin unlocked via MFS100 (${matchSummary || fingerSlotLabel})`);
           }}
           onStage2PasswordReauth={handleStage2PasswordReauth}
           onStage2GoogleReauth={handleStage2GoogleReauth}
@@ -1396,7 +1392,7 @@ export default function App() {
               // ignore
             }
             setAdminBioUnlocked(false);
-            showToast('Admin Panel locked — Mantra L0 finger scan required to unlock');
+            showToast('Admin Panel locked — MFS100 finger scan required to unlock');
           }}
           onSeedDefaults={handleSeedDefaults}
           onToast={showToast}

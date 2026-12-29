@@ -1172,7 +1172,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         }`}
       >
         <span className="inline-flex items-center gap-2.5">
-          <Fingerprint className="w-4 h-4 shrink-0" /> Mantra L0 Finger Setup
+          <Fingerprint className="w-4 h-4 shrink-0" /> MFS100 Finger Setup
         </span>
         {bioConfig?.enforceOnLogin && (
           <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[10px] font-bold">
@@ -1258,7 +1258,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-amber-300 bg-amber-500/15 hover:bg-amber-600 hover:text-white border border-amber-400/35 cursor-pointer transition-colors"
           >
-            <Lock className="w-4 h-4 shrink-0" /> Lock App (Mantra L0)
+            <Lock className="w-4 h-4 shrink-0" /> Lock App (MFS100)
           </button>
         )}
         <button
@@ -2822,16 +2822,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
-          {/* 12B. MANTRA L0 FINGER SETUP & BIOMETRIC LOCK */}
+          {/* 12B. MANTRA MFS100 3-SHOT FINGER SETUP & BIOMETRIC LOCK */}
           {tab === 'finger_setup' && (
             <div className="max-w-3xl oe-theme-card rounded border border-emerald-400/30 bg-[#060d1b] p-5 space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h1 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Fingerprint className="w-5 h-5 text-emerald-400" /> Mantra L0 Finger Setup &amp; Biometric Lock
+                    <Fingerprint className="w-5 h-5 text-emerald-400" /> MFS100 3-Shot Finger Setup &amp; Image Lock
                   </h1>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Localhost aur live GitHub/web portal ke liye Mantra MFS100 (L0) finger photo + ISO 1:1 template lock manage karein.
+                    Morpho/L1 setup hata diya gaya hai. MFS100 se ek finger 3 baar scan karein (BG Removed + Auto-Aligned • 2/3 Match Rule).
                   </p>
                 </div>
                 {bioConfig?.enforceOnLogin && onLockAdmin && (
@@ -2852,7 +2852,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 />
               ) : (
                 <div className="p-4 rounded border border-sky-400/25 bg-[#030a17] text-slate-300">
-                  Mantra L0 configuration loading...
+                  MFS100 configuration loading...
                 </div>
               )}
             </div>
@@ -2865,12 +2865,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="p-3.5 rounded-lg border border-emerald-400/35 bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Fingerprint className="w-4 h-4" /> Mantra L0 (MFS100) Admin Biometric Lock
+                    <Fingerprint className="w-4 h-4" /> Mantra MFS100 3-Shot Admin Finger Lock
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5">
-                    Status: <strong>{bioConfig?.enforceOnLogin ? 'Enabled ✅' : 'Disabled'}</strong> • MFS100 Fingers:{' '}
-                    <strong>{bioConfig?.mfs100Fingers?.length || 0}</strong> • L0 RD Devices:{' '}
-                    <strong>{bioConfig?.devices?.length || 0}</strong>
+                    Status: <strong>{bioConfig?.enforceOnLogin ? 'Enabled ✅' : 'Disabled'}</strong> • Enrolled MFS100 Fingers:{' '}
+                    <strong>{bioConfig?.mfs100Fingers?.length || 0}</strong> (BG Removed + 2/3 Image Match)
                   </div>
                 </div>
                 <button
@@ -2878,7 +2877,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   onClick={() => navigate('finger_setup')}
                   className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
                 >
-                  Open Mantra L0 Setup →
+                  Open MFS100 Setup →
                 </button>
               </div>
               {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}

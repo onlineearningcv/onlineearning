@@ -417,7 +417,7 @@ class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
               Text(widget.adminUser.email ?? AdminFirebaseOptions.adminEmail, style: const TextStyle(color: kSky, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
-                'Threshold: ${(_enrolledFace!.threshold * 100).toInt()}% • Random Liveness + Blink Eye Active',
+                'Threshold: ${(_enrolledFace!.threshold * 100).toInt()}% • 4x4 LBP Texture + 5-Frame Burst + Blink Active',
                 style: const TextStyle(color: Colors.white60, fontSize: 11),
               ),
               const SizedBox(height: 20),
@@ -3586,7 +3586,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
   bool _saving = false;
   EnrolledAdminFace? _enrolledFace;
   bool _faceLoading = true;
-  double _threshold = 0.80;
+  double _threshold = 0.86;
 
   @override
   void initState() {
@@ -3599,7 +3599,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
     if (!mounted) return;
     setState(() {
       _enrolledFace = f;
-      _threshold = f?.threshold ?? 0.80;
+      _threshold = (f?.threshold ?? 0.86).clamp(0.82, 0.95);
       _faceLoading = false;
     });
   }
@@ -3694,9 +3694,15 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                           _faceLoading
                               ? 'Loading face status...'
                               : _enrolledFace != null
-                                  ? 'Active ✅ • Enrolled: ${_enrolledFace!.enrolledAt}'
+                                  ? (_enrolledFace!.hasTextureV2
+                                      ? 'Texture v2 Active ✅ • Enrolled: ${_enrolledFace!.enrolledAt}'
+                                      : 'Legacy v1 ⚠️ Re-Enroll for Texture v2!')
                                   : 'Not Enrolled ⚠️ • Guided Setup Karein',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _enrolledFace != null ? kEmerald : kAmber),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _enrolledFace != null && _enrolledFace!.hasTextureV2 ? kEmerald : kAmber,
+                          ),
                         ),
                         if (_enrolledFace != null && _enrolledFace!.lastVerifiedAt.isNotEmpty)
                           Text(
@@ -3718,14 +3724,14 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('Match Strictness: ${(_threshold * 100).toInt()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kSky)),
-                  const Text('72% — 90%', style: TextStyle(fontSize: 10.5, color: Colors.white54)),
+                  const Text('82% — 95%', style: TextStyle(fontSize: 10.5, color: Colors.white54)),
                 ],
               ),
               Slider(
-                value: _threshold,
-                min: 0.72,
-                max: 0.90,
-                divisions: 9,
+                value: _threshold.clamp(0.82, 0.95),
+                min: 0.82,
+                max: 0.95,
+                divisions: 13,
                 activeColor: kEmerald,
                 onChanged: (v) => setState(() => _threshold = v),
                 onChangeEnd: (v) async {

@@ -2,27 +2,25 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Fingerprint,
-  RefreshCw,
+  RotateCcw,
   ShieldAlert,
+  Sparkles,
   Trash2,
-  Usb,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
-  captureMantraL0RdFinger,
-  discoverMantraL0RdService,
-  type MantraL0RdDeviceDetails,
-} from '../services/mantraL0RdService';
-import {
   captureMfs100Finger,
+  compareAlignedFingerImages,
   discoverMfs100Service,
   verifyAgainstSavedMfs100Fingers,
+  verifyMfs100Template,
   type Mfs100DeviceInfo,
+  type Mfs100ThreeShotMatchResult,
 } from '../services/mfs100Service';
 import { nowLabel } from '../store/portalStore';
 import type {
   AdminBiometricConfig,
-  RegisteredMantraL0Device,
+  Mfs100FingerSample,
   RegisteredMfs100Finger,
 } from '../types';
 
@@ -31,6 +29,21 @@ function maskSerial(raw: string): string {
   if (s.length <= 4) return s || '—';
   return `${'•'.repeat(Math.max(4, s.length - 4))}${s.slice(-4)}`;
 }
+
+const SHOT_GUIDES: Record<1 | 2 | 3, { title: string; subtitle: string }> = {
+  1: {
+    title: 'Shot 1/3: Seedha Finger Rakhein',
+    subtitle: 'Apni finger MFS100 sensor ke bilkul beech me seedha rakhein (Auto BG Remove + Align).',
+  },
+  2: {
+    title: 'Shot 2/3: Halka Angle Badalkar Rakhein',
+    subtitle: 'Wahi finger uthakar thoda angle badalkar dubara rakhein — Shot 1 se same-finger check hoga.',
+  },
+  3: {
+    title: 'Shot 3/3: Final Confirm Press Karein',
+    subtitle: 'Teesri baar confirm scan karein taaki 3-shot image + ISO template save ho sake.',
+  },
+};
 
 interface AdminBiometricManagerProps {
   config: AdminBiometricConfig;
@@ -44,31 +57,28 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
   onToast,
 }) => {
   const mfsFingers = config.mfs100Fingers || [];
-  const devices = config.devices || [];
 
-  // MFS100 Local Client Service (Ports 8003/8004 — Finger Photo + 1:1 ISO Wrong-Finger Reject)
   const [mfsBusy, setMfsBusy] = useState(false);
   const [mfsInfo, setMfsInfo] = useState<Mfs100DeviceInfo | null>(null);
   const [mfsError, setMfsError] = useState<string | null>(null);
   const [mfsProof, setMfsProof] = useState<string | null>(null);
-  const [mfsPreviewImg, setMfsPreviewImg] = useState<string | null>(null);
   const [mfsSlotLabel, setMfsSlotLabel] = useState('Right Thumb (Admin)');
-  const [mfsMinQuality, setMfsMinQuality] = useState(config.mfs100MinQuality ?? 50);
-  const [mfsTestOutcome, setMfsTestOutcome] = useState<{
-    matched: boolean;
-    imgUrl?: string;
-    quality: number;
-    message: string;
+
+  // 3-shot enrollment buffer (same finger captured 3 times, BG removed + Auto-Aligned)
+  const [enrolledShots, setEnrolledShots] = useState<Mfs100FingerSample[]>([]);
+  const [lastSerial, setLastSerial] = useState('');
+  const [lastMake, setLastMake] = useState('Mantra');
+  const [lastModel, setLastModel] = useState('MFS100');
+
+  // Test live match result (checks all 3 stored shots, passes if >= 2/3 match)
+  const [testOutcome, setTestOutcome] = useState<{
+    result: Mfs100ThreeShotMatchResult;
+    liveImgUrl?: string;
+    alignmentDeg: number;
   } | null>(null);
 
-  // Mantra L0 RD Service (Ports 11100–11105 — Hardware Register Fallback)
-  const [rdProbing, setRdProbing] = useState(false);
-  const [rdCapturing, setRdCapturing] = useState(false);
-  const [detectedRd, setDetectedRd] = useState<MantraL0RdDeviceDetails | null>(null);
-  const [rdError, setRdError] = useState<string | null>(null);
-  const [rdProof, setRdProof] = useState<string | null>(null);
-  const [deviceLabel, setDeviceLabel] = useState('Mantra MFS100 L0 Admin PC');
-  const [rdSlotLabel, setRdSlotLabel] = useState('Right Thumb (Admin)');
+  const nextShotNum = (enrolledShots.length + 1) as 1 | 2 | 3;
+  const currentGuide = SHOT_GUIDES[Math.min(3, Math.max(1, nextShotNum)) as 1 | 2 | 3];
 
   const handleDetectMfs100 = async () => {
     setMfsBusy(true);
@@ -79,30 +89,31 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
       setMfsInfo(dev);
       if (!dev) {
         setMfsError(
-          'Mantra MFS100 Client Service (ports 8003/8004) nahi mili. MFS100ClientService Windows par start karein (ya niche Mantra L0 RD Service 11100 use karein).'
+          'Mantra MFS100 Client Service (ports 8003/8004) nahi mili. MFS100ClientService Windows par start karein.'
         );
         return;
       }
       if (!dev.ready) {
         setMfsError(
-          `Service mili (${dev.baseUrl}), lekin scanner READY nahi hai (${dev.errorCode}: ${dev.errorDescription}). MFS100 USB cable check karein.`
+          `Service mili (${dev.baseUrl}), lekin scanner READY nahi hai (${dev.errorCode}: ${dev.errorDescription}). MFS100 USB check karein.`
         );
         return;
       }
       setMfsProof(
         `MFS100 READY at ${dev.baseUrl} • Serial: ${dev.serialNo || 'OK'} • ${dev.make} ${dev.model}`
       );
-      onToast('Mantra MFS100 Client Service READY!');
+      onToast('Mantra MFS100 Ready for 3-Shot Enrollment!');
     } finally {
       setMfsBusy(false);
     }
   };
 
-  const handleCaptureEnrollMfs100 = async () => {
+  const handleCaptureNextShot = async () => {
+    if (enrolledShots.length >= 3) return;
     setMfsBusy(true);
     setMfsError(null);
     setMfsProof(null);
-    setMfsTestOutcome(null);
+    setTestOutcome(null);
     try {
       let dev = mfsInfo;
       if (!dev || !dev.ready) {
@@ -116,29 +127,70 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         return;
       }
 
-      onToast('MFS100 light ON hui — ab apni Admin finger scanner par rakhein...');
-      const cap = await captureMfs100Finger(dev.baseUrl, mfsMinQuality, 15);
-      if (cap.bitmapDataUrl) {
-        setMfsPreviewImg(cap.bitmapDataUrl);
-      }
+      const shotNum = (enrolledShots.length + 1) as 1 | 2 | 3;
+      onToast(`${SHOT_GUIDES[shotNum].title} — MFS100 sensor par finger rakhein...`);
+      const cap = await captureMfs100Finger(dev.baseUrl, 15);
       if (!cap.success) {
-        setMfsError(`Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+        setMfsError(`Shot ${shotNum}/3 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
         return;
       }
 
-      const stamped = nowLabel();
-      const email = auth.currentUser?.email || 'sunnyroy121521@gmail.com';
-      const entry: RegisteredMfs100Finger = {
-        id: `MFS_${Date.now().toString(36)}`,
-        label: `${cap.make} ${cap.model} (${cap.serialNo || 'USB'})`,
-        fingerSlotLabel: mfsSlotLabel,
-        serialNo: cap.serialNo || dev.serialNo || 'MFS100',
-        make: cap.make,
-        model: cap.model,
+      // Ensure Shots 2 & 3 are the SAME finger as Shot 1 (stops accidental wrong-finger mixing during setup)
+      if (enrolledShots.length > 0) {
+        const refShot = enrolledShots[0];
+        const isoCheck = await verifyMfs100Template(dev.baseUrl, cap.isoTemplate, refShot.isoTemplate);
+        const imgSim =
+          refShot.ridgeFeatureB64 && cap.ridgeFeatureB64
+            ? compareAlignedFingerImages(cap.ridgeFeatureB64, refShot.ridgeFeatureB64)
+            : 100;
+        if (!isoCheck.ok || !isoCheck.matched || imgSim < 42) {
+          setMfsError(
+            `Shot ${shotNum}/3 reject hua! Yeh Shot 1 wali finger se match nahi ho rahi (Image: ${imgSim}%). Wahi ${mfsSlotLabel} finger dubara rakhein.`
+          );
+          return;
+        }
+      }
+
+      const sample: Mfs100FingerSample = {
+        shotNumber: shotNum,
         isoTemplate: cap.isoTemplate,
         ansiTemplate: cap.ansiTemplate || undefined,
-        previewPngDataUrl: cap.bitmapDataUrl,
+        cleanPngDataUrl: cap.bitmapDataUrl,
+        ridgeFeatureB64: cap.ridgeFeatureB64,
         quality: cap.quality,
+        nfiq: cap.nfiq,
+      };
+
+      const nextShots = [...enrolledShots, sample];
+      setEnrolledShots(nextShots);
+      setLastSerial(cap.serialNo || dev.serialNo || 'MFS100');
+      setLastMake(cap.make || dev.make || 'Mantra');
+      setLastModel(cap.model || dev.model || 'MFS100');
+
+      if (nextShots.length < 3) {
+        setMfsProof(
+          `Shot ${shotNum}/3 captured (BG Removed • Auto-Aligned ${cap.alignmentAngleDeg}°). Ab ${SHOT_GUIDES[(shotNum + 1) as 2 | 3].title}!`
+        );
+        return;
+      }
+
+      // All 3 shots captured! Save into Firestore admins/biometricLock
+      const stamped = nowLabel();
+      const email = auth.currentUser?.email || 'sunnyroy121521@gmail.com';
+      const avgQual = Math.round(nextShots.reduce((a, s) => a + s.quality, 0) / nextShots.length);
+      const entry: RegisteredMfs100Finger = {
+        id: `MFS3_${Date.now().toString(36)}`,
+        label: `${cap.make || lastMake} ${cap.model || lastModel} (3-Shot)`,
+        fingerSlotLabel: mfsSlotLabel,
+        serialNo: cap.serialNo || lastSerial || dev.serialNo || 'MFS100',
+        make: cap.make || lastMake,
+        model: cap.model || lastModel,
+        isoTemplate: nextShots[0].isoTemplate,
+        ansiTemplate: nextShots[0].ansiTemplate,
+        previewPngDataUrl: nextShots[0].cleanPngDataUrl,
+        ridgeFeatureB64: nextShots[0].ridgeFeatureB64,
+        samples: nextShots,
+        quality: avgQual,
         nfiq: cap.nfiq,
         registeredByEmail: email,
         registeredAt: stamped,
@@ -150,29 +202,29 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         ...config,
         enforceOnLogin: true,
         requireMfs100Match: true,
-        mfs100MinQuality: mfsMinQuality,
         mfs100Fingers: nextList,
         updatedAt: stamped,
         lastVerifiedAt: stamped,
         lastVerifiedDeviceSrno: entry.serialNo,
-        lastVerifiedQuality: String(cap.quality),
+        lastVerifiedQuality: `${avgQual}% (3-Shot)`,
       });
 
       setMfsProof(
-        `✅ MFS100 Finger Photo & ISO Template Saved! Slot: ${mfsSlotLabel} • Quality: ${cap.quality}% • NFIQ: ${cap.nfiq || '—'}`
+        `✅ All 3 Shots Saved! ${mfsSlotLabel} (BG Removed + Auto-Aligned + 2-of-3 Image/ISO Match Active)`
       );
-      onToast(`${mfsSlotLabel} captured & saved for 1:1 Wrong-Finger blocking!`);
+      onToast(`${mfsSlotLabel} 3-Shot enrollment complete & saved!`);
+      setEnrolledShots([]);
     } catch (err) {
-      setMfsError(err instanceof Error ? err.message : 'MFS100 enroll fail ho gaya.');
+      setMfsError(err instanceof Error ? err.message : 'MFS100 capture fail ho gaya.');
     } finally {
       setMfsBusy(false);
     }
   };
 
-  const handleTestVerifyMfs100 = async () => {
+  const handleTestVerifyAll3 = async () => {
     setMfsBusy(true);
     setMfsError(null);
-    setMfsTestOutcome(null);
+    setTestOutcome(null);
     try {
       let dev = mfsInfo;
       if (!dev || !dev.ready) {
@@ -184,134 +236,21 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
         return;
       }
 
-      onToast('Test Scan: Ab scanner par Right ya Wrong finger rakhkar test karein...');
-      const cap = await captureMfs100Finger(dev.baseUrl, mfsMinQuality, 15);
+      onToast('Test Scan: Ab scanner par Right ya Wrong finger rakhein (All 3 shots check honge)...');
+      const cap = await captureMfs100Finger(dev.baseUrl, 15);
       if (!cap.success) {
         setMfsError(`Test Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
         return;
       }
 
-      const vr = await verifyAgainstSavedMfs100Fingers(dev.baseUrl, cap.isoTemplate, mfsFingers);
-      setMfsTestOutcome({
-        matched: vr.matched,
-        imgUrl: cap.bitmapDataUrl,
-        quality: cap.quality,
-        message: vr.matched
-          ? `✅ MATCHED! Yeh saved finger (${vr.matchedFinger?.fingerSlotLabel}) se 100% verify ho gayi.`
-          : '❌ WRONG FINGER REJECTED! Yeh finger saved Admin ISO template se match nahi hui.',
+      const result = await verifyAgainstSavedMfs100Fingers(dev.baseUrl, cap, mfsFingers);
+      setTestOutcome({
+        result,
+        liveImgUrl: cap.bitmapDataUrl,
+        alignmentDeg: cap.alignmentAngleDeg,
       });
     } finally {
       setMfsBusy(false);
-    }
-  };
-
-  const handleDetectRdL0 = async () => {
-    setRdProbing(true);
-    setRdError(null);
-    setRdProof(null);
-    try {
-      const disc = await discoverMantraL0RdService();
-      const dev = disc.readyDevice || disc.notReadyDevice;
-      if (!dev) {
-        setDetectedRd(null);
-        setRdError(
-          'Mantra L0 RD Service localhost ports (11100–11105) par nahi mili. USB plug lagakar Mantra L0 RD Service start karein.'
-        );
-        return;
-      }
-      setDetectedRd(dev);
-      if (dev.rdStatus !== 'READY') {
-        setRdError(
-          `${dev.vendor} service mili (${dev.baseUrl}), status: ${dev.rdStatus}. Scanner USB check karein.`
-        );
-      } else {
-        setRdProof(`${dev.vendor} READY at ${dev.baseUrl} • Serial: ${dev.srno || dev.dc || 'OK'}`);
-        onToast(`${dev.vendor} READY (${dev.baseUrl})`);
-      }
-    } finally {
-      setRdProbing(false);
-    }
-  };
-
-  const handleRegisterRdL0 = async () => {
-    setRdCapturing(true);
-    setRdError(null);
-    setRdProof(null);
-    try {
-      let dev = detectedRd;
-      if (!dev || dev.rdStatus !== 'READY') {
-        const disc = await discoverMantraL0RdService();
-        dev = disc.readyDevice;
-        setDetectedRd(dev || disc.notReadyDevice);
-      }
-      if (!dev || dev.rdStatus !== 'READY') {
-        setRdError('Pehle Mantra MFS100 L0 USB device READY state mein connect karein.');
-        return;
-      }
-
-      onToast(`${dev.vendor} light ON hui — ab finger scanner par rakhein...`);
-      const cap = await captureMantraL0RdFinger(dev);
-      if (!cap.success) {
-        setRdError(`Capture Failed (${cap.errCode}): ${cap.errInfo}`);
-        return;
-      }
-
-      const d = cap.device;
-      const serial = (d.srno || d.dc || '').trim();
-      if (!serial) {
-        setRdError('Device Serial Number (srno/dc) capture XML mein nahi mila.');
-        return;
-      }
-
-      const email = auth.currentUser?.email || 'sunnyroy121521@gmail.com';
-      const stamped = nowLabel();
-      const newEntry: RegisteredMantraL0Device = {
-        id: `MANTRA_L0_${serial.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)}`,
-        label: deviceLabel.trim() || `${d.vendor} (${serial})`,
-        fingerSlotLabel: rdSlotLabel,
-        srno: d.srno || serial,
-        dc: d.dc || serial,
-        dpId: d.dpId || 'MANTRA',
-        mi: d.mi || 'MFS100',
-        rdsId: d.rdsId || 'MANTRA.L0',
-        rdsVer: d.rdsVer || '1.0',
-        vendor: d.vendor,
-        lastQuality: cap.qScore || 'OK',
-        lastNmPoints: cap.nmPoints || '—',
-        fTypeUsed: cap.fTypeUsed,
-        lastPidDigest: cap.pidDigest,
-        registeredByEmail: email,
-        registeredAt: stamped,
-        lastVerifiedAt: stamped,
-      };
-
-      const filtered = devices.filter(
-        (x) =>
-          (x.srno || '').toUpperCase() !== newEntry.srno.toUpperCase() &&
-          (x.dc || '').toUpperCase() !== newEntry.dc.toUpperCase()
-      );
-
-      await onSaveConfig({
-        ...config,
-        enforceOnLogin: true,
-        devices: [newEntry, ...filtered],
-        updatedAt: stamped,
-        lastVerifiedAt: stamped,
-        lastVerifiedDeviceSrno: newEntry.srno,
-        lastPidDigest: cap.pidDigest,
-        lastVerifiedQuality: cap.qScore || 'OK',
-        lastVerifiedNmPoints: cap.nmPoints || '—',
-      });
-
-      setDetectedRd(d);
-      setRdProof(
-        `✅ Mantra L0 Hardware Registered! Serial: ${newEntry.srno} • Quality: ${cap.qScore || 'OK'} • Minutiae: ${cap.nmPoints || '—'}`
-      );
-      onToast(`${newEntry.vendor} device Cloud Database mein register ho gaya!`);
-    } catch (err) {
-      setRdError(err instanceof Error ? err.message : 'Mantra L0 registration fail hua.');
-    } finally {
-      setRdCapturing(false);
     }
   };
 
@@ -320,57 +259,39 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-emerald-300 flex items-center gap-2">
-            <Fingerprint className="w-4 h-4" /> Mantra L0 (MFS100) Biometric Lock Setup
+            <Fingerprint className="w-4 h-4" /> Mantra MFS100 3-Shot Biometric Lock (BG Removed + Auto-Align)
           </h3>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Localhost aur live website dono ke liye Mantra MFS100 L0 biometric verification setup aur 1:1 finger match.
+            Ek hi finger ko 3 baar scan karke save karein. Login par scanner background hatakar (Remove BG + Auto-Align) teeno shots se match hota hai — <b>3 me 2+ match</b> par unlock!
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-400/30 bg-[#030a17] font-bold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={config.enforceOnLogin}
-              disabled={devices.length === 0 && mfsFingers.length === 0}
-              onChange={(e) =>
-                onSaveConfig({
-                  ...config,
-                  enforceOnLogin: e.target.checked,
-                  updatedAt: nowLabel(),
-                })
-              }
-            />
-            <span>Enforce Lock on Login</span>
-          </label>
-          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-emerald-400/40 bg-emerald-950/30 text-emerald-200 font-bold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(config.requireMfs100Match ?? mfsFingers.length > 0)}
-              disabled={mfsFingers.length === 0}
-              onChange={(e) =>
-                onSaveConfig({
-                  ...config,
-                  requireMfs100Match: e.target.checked,
-                  updatedAt: nowLabel(),
-                })
-              }
-            />
-            <span>Strict 1:1 MFS100 Match</span>
-          </label>
-        </div>
+        <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-sky-400/30 bg-[#030a17] font-bold cursor-pointer">
+          <input
+            type="checkbox"
+            checked={config.enforceOnLogin}
+            disabled={mfsFingers.length === 0}
+            onChange={(e) =>
+              onSaveConfig({
+                ...config,
+                enforceOnLogin: e.target.checked,
+                updatedAt: nowLabel(),
+              })
+            }
+          />
+          <span>Enforce MFS100 Lock on Login</span>
+        </label>
       </div>
 
-      {/* SECTION 1: MANTRA MFS100 LOCAL CLIENT SERVICE (8003/8004 — FINGER PHOTO + 1:1 MATCH) */}
+      {/* 3-SHOT ENROLLMENT WIZARD */}
       <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/20 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h4 className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-1.5">
-              <Fingerprint className="w-4 h-4" /> Mantra MFS100 L0 Local Client (Finger Photo + Wrong-Finger Block)
+              <Sparkles className="w-4 h-4" /> Step-by-Step 3-Shot Same-Finger Setup
             </h4>
-            <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-              Ports <span className="font-mono text-emerald-300">8003/8004</span> par chalne wali{' '}
-              <b>MFS100ClientService</b> se finger photo (<b>BitmapData</b>) + <b>ISO Template</b> save karta hai aur login par{' '}
-              <b>1:1 Verify</b> karke <b>Wrong Finger ko reject</b> karta hai.
+            <p className="text-[11px] text-slate-300 mt-0.5">
+              Ports <span className="font-mono text-emerald-300">8003/8004</span> (MFS100ClientService) •{' '}
+              <b>No manual quality filter</b> — automatic BG Removal, Moment Axis Auto-Align &amp; 2-of-3 Quorum Verification.
             </p>
           </div>
           {mfsInfo && (
@@ -386,11 +307,13 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
           )}
         </div>
 
-        <div className="grid sm:grid-cols-3 gap-2.5">
-          <label className="block space-y-1">
+        {/* Finger slot + controls */}
+        <div className="flex flex-wrap items-end gap-2.5">
+          <label className="block space-y-1 min-w-[200px] flex-1">
             <span className="font-semibold text-slate-300">Admin Finger Slot</span>
             <select
               value={mfsSlotLabel}
+              disabled={enrolledShots.length > 0 || mfsBusy}
               onChange={(e) => setMfsSlotLabel(e.target.value)}
               className="w-full px-3 py-2 rounded border border-emerald-400/30 bg-[#030a17] text-white"
             >
@@ -400,52 +323,96 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
               <option value="Left Index Finger">Left Index Finger</option>
             </select>
           </label>
-          <label className="block space-y-1">
-            <span className="font-semibold text-slate-300">Minimum Finger Quality ({mfsMinQuality}%)</span>
-            <input
-              type="number"
-              min={25}
-              max={95}
-              value={mfsMinQuality}
-              onChange={(e) => setMfsMinQuality(Math.max(25, Math.min(95, Number(e.target.value) || 50)))}
-              onBlur={() => {
-                if (mfsFingers.length > 0 && mfsMinQuality !== config.mfs100MinQuality) {
-                  onSaveConfig({ ...config, mfs100MinQuality: mfsMinQuality, updatedAt: nowLabel() });
-                }
+          <button
+            type="button"
+            disabled={mfsBusy}
+            onClick={handleDetectMfs100}
+            className="px-3.5 py-2 rounded bg-[#0284C7] hover:bg-sky-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+          >
+            1. Detect MFS100
+          </button>
+          <button
+            type="button"
+            disabled={mfsBusy}
+            onClick={handleCaptureNextShot}
+            className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
+          >
+            {mfsBusy
+              ? 'Scanning & Aligning...'
+              : `2. Scan ${SHOT_GUIDES[Math.min(3, enrolledShots.length + 1) as 1 | 2 | 3].title.split(':')[0]}`}
+          </button>
+          {enrolledShots.length > 0 && (
+            <button
+              type="button"
+              disabled={mfsBusy}
+              onClick={() => {
+                setEnrolledShots([]);
+                setMfsProof(null);
+                setMfsError(null);
               }}
-              className="w-full px-3 py-2 rounded border border-emerald-400/30 bg-[#030a17] text-white font-mono"
-            />
-          </label>
-          <div className="flex flex-wrap items-end gap-2">
-            <button
-              type="button"
-              disabled={mfsBusy}
-              onClick={handleDetectMfs100}
-              className="px-3 py-2 rounded bg-[#0284C7] hover:bg-sky-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+              className="px-3 py-2 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
             >
-              1. Detect MFS100
+              <RotateCcw className="w-3.5 h-3.5" /> Reset Shots
             </button>
-            <button
-              type="button"
-              disabled={mfsBusy}
-              onClick={handleCaptureEnrollMfs100}
-              className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
-            >
-              {mfsBusy ? 'Scanning...' : '2. Capture & Save Finger'}
-            </button>
+          )}
+        </div>
+
+        {/* Active Guided Instruction Banner */}
+        <div className="rounded-lg border border-sky-400/35 bg-[#030a17] p-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-extrabold text-sky-300">{currentGuide.title}</div>
+            <div className="text-[11px] text-slate-300 mt-0.5">{currentGuide.subtitle}</div>
           </div>
+          <span className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono font-bold">
+            Progress: {enrolledShots.length} / 3
+          </span>
+        </div>
+
+        {/* 3 Visual Aligned Slots */}
+        <div className="grid grid-cols-3 gap-2.5">
+          {([1, 2, 3] as const).map((shotNo) => {
+            const shot = enrolledShots[shotNo - 1];
+            const isNext = enrolledShots.length + 1 === shotNo;
+            return (
+              <div
+                key={shotNo}
+                className={`rounded-lg border p-2.5 flex flex-col items-center justify-center text-center gap-1.5 min-h-[118px] ${
+                  shot
+                    ? 'border-emerald-400/60 bg-emerald-950/30'
+                    : isNext
+                      ? 'border-sky-400/60 bg-sky-950/25'
+                      : 'border-slate-700 bg-[#030a17]'
+                }`}
+              >
+                {shot?.cleanPngDataUrl ? (
+                  <img
+                    src={shot.cleanPngDataUrl}
+                    alt={`Shot ${shotNo} BG Removed`}
+                    className="w-16 h-20 object-contain rounded border border-emerald-400/35 bg-[#020817]"
+                  />
+                ) : (
+                  <div className="w-12 h-14 rounded border border-dashed border-slate-600 flex items-center justify-center text-slate-500">
+                    <Fingerprint className="w-6 h-6" />
+                  </div>
+                )}
+                <div className="text-[10px] font-bold text-white">
+                  Shot {shotNo}/3 {shot ? '✅' : isNext ? '• Next' : ''}
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         {mfsFingers.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
               disabled={mfsBusy}
-              onClick={handleTestVerifyMfs100}
+              onClick={handleTestVerifyAll3}
               className="px-3.5 py-2 rounded border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Fingerprint className="w-3.5 h-3.5" />
-              Test Live Match (Right vs Wrong Finger Check)
+              Test Live Match (Checks All 3 Shots • 2/3 Pass Rule)
             </button>
           </div>
         )}
@@ -480,227 +447,118 @@ export const AdminBiometricManager: React.FC<AdminBiometricManagerProps> = ({
           </div>
         )}
 
-        {mfsPreviewImg && (
-          <div className="rounded-lg border border-emerald-400/35 bg-[#030a17] p-3 flex items-center gap-3">
-            <img
-              src={mfsPreviewImg}
-              alt="Enrolled Admin Finger"
-              className="w-16 h-20 rounded-lg border border-emerald-400/45 object-contain bg-black shrink-0"
-            />
-            <div className="text-[11px] space-y-1">
-              <div className="font-bold text-emerald-300">Captured Admin Finger Photo (Saved in DB)</div>
-              <div className="text-slate-300">
-                Slot: <strong>{mfsSlotLabel}</strong> • Min Quality: <strong>{mfsMinQuality}%</strong>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mfsTestOutcome && (
+        {testOutcome && (
           <div
-            className={`rounded-lg border p-3 flex items-center gap-3 ${
-              mfsTestOutcome.matched
+            className={`rounded-lg border p-3 space-y-2 ${
+              testOutcome.result.matched
                 ? 'border-emerald-400/50 bg-emerald-950/35 text-emerald-200'
                 : 'border-rose-500/50 bg-rose-950/40 text-rose-200'
             }`}
           >
-            {mfsTestOutcome.imgUrl && (
-              <img
-                src={mfsTestOutcome.imgUrl}
-                alt="Test Finger Scan"
-                className="w-14 h-18 rounded border border-white/20 object-contain bg-black shrink-0"
-              />
-            )}
-            <div className="text-xs font-bold space-y-0.5">
-              <div>{mfsTestOutcome.message}</div>
-              <div className="text-[11px] font-normal opacity-90">
-                Live Scan Quality: {mfsTestOutcome.quality}%
+            <div className="flex items-center gap-3">
+              {testOutcome.liveImgUrl && (
+                <img
+                  src={testOutcome.liveImgUrl}
+                  alt="Aligned Live Finger"
+                  className="w-14 h-18 rounded border border-white/25 object-contain bg-[#020817] shrink-0"
+                />
+              )}
+              <div className="text-xs space-y-0.5">
+                <div className="font-extrabold">
+                  {testOutcome.result.matched
+                    ? `✅ VERIFIED (${testOutcome.result.passedCount}/${testOutcome.result.totalShots} Shots Matched • Avg Img ${testOutcome.result.avgImageScorePct}%)`
+                    : testOutcome.result.error || '❌ WRONG FINGER REJECTED!'}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  BG Removed • Auto-Aligned ({testOutcome.alignmentDeg}°) • Best Image Match:{' '}
+                  {testOutcome.result.bestImageScorePct}%
+                </div>
               </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {testOutcome.result.shotResults.map((sr) => (
+                <div
+                  key={sr.shotNumber}
+                  className={`px-2 py-1 rounded text-center text-[10px] font-bold border ${
+                    sr.passed
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                  }`}
+                >
+                  Shot {sr.shotNumber}: {sr.passed ? '✅ MATCH' : '❌ FAIL'} • Img {sr.imageScorePct}%
+                </div>
+              ))}
             </div>
           </div>
         )}
 
         {mfsFingers.length > 0 && (
-          <div className="space-y-1.5">
+          <div className="space-y-2 pt-1">
             <div className="font-bold text-emerald-200 text-[11px]">
               Saved Admin MFS100 Fingers ({mfsFingers.length})
             </div>
-            <div className="grid sm:grid-cols-2 gap-2">
-              {mfsFingers.map((f) => (
-                <div
-                  key={f.id}
-                  className="rounded-lg border border-emerald-400/25 bg-[#030a17] p-2.5 flex items-center justify-between gap-2.5"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {f.previewPngDataUrl ? (
-                      <img
-                        src={f.previewPngDataUrl}
-                        alt={f.fingerSlotLabel}
-                        className="w-12 h-14 rounded border border-emerald-400/35 object-contain bg-black shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-14 rounded border border-emerald-400/25 bg-emerald-950/30 flex items-center justify-center shrink-0">
-                        <Fingerprint className="w-6 h-6 text-emerald-400" />
-                      </div>
-                    )}
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-bold text-white truncate">{f.fingerSlotLabel}</div>
-                      <div className="text-[10px] text-emerald-300 font-mono">
-                        Quality: {f.quality}% • Serial: {maskSerial(f.serialNo)}
-                      </div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        Saved: {f.registeredAt}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const remaining = mfsFingers.filter((x) => x.id !== f.id);
-                      onSaveConfig({
-                        ...config,
-                        requireMfs100Match: remaining.length > 0 ? config.requireMfs100Match : false,
-                        enforceOnLogin:
-                          remaining.length > 0 || devices.length > 0 ? config.enforceOnLogin : false,
-                        mfs100Fingers: remaining,
-                        updatedAt: nowLabel(),
-                      });
-                      onToast(`Removed ${f.fingerSlotLabel}`);
-                    }}
-                    className="p-1.5 rounded border border-rose-500/40 bg-rose-600/15 hover:bg-rose-600 text-rose-300 hover:text-white cursor-pointer shrink-0"
-                    title="Delete saved finger"
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {mfsFingers.map((f) => {
+                const shotThumbs =
+                  f.samples && f.samples.length > 0
+                    ? f.samples
+                    : [{ shotNumber: 1 as const, cleanPngDataUrl: f.previewPngDataUrl }];
+                return (
+                  <div
+                    key={f.id}
+                    className="rounded-lg border border-emerald-400/25 bg-[#030a17] p-2.5 flex items-start justify-between gap-2.5"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* SECTION 2: MANTRA L0 RD SERVICE (PORTS 11100–11105) */}
-      <div className="rounded-xl border border-sky-400/35 bg-[#030a17] p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h4 className="text-xs sm:text-sm font-extrabold text-sky-300 flex items-center gap-1.5">
-              <Usb className="w-4 h-4" /> Mantra L0 RD Service (Ports 11100–11105)
-            </h4>
-            <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-              Agar aapke PC par sirf <b>Mantra MFS100 L0 RD Service</b> (11100) chal rahi hai to yahan se MFS100 hardware register karein. Wrong-finger rejection ke liye upar MFS100ClientService (8003/8004) bhi chalu rakhein.
-            </p>
-          </div>
-          {detectedRd && (
-            <span
-              className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                detectedRd.rdStatus === 'READY'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-              }`}
-            >
-              {detectedRd.vendor} • {detectedRd.rdStatus}
-            </span>
-          )}
-        </div>
-
-        <div className="grid sm:grid-cols-3 gap-2.5">
-          <label className="block space-y-1">
-            <span className="font-semibold text-slate-300">Device Label</span>
-            <input
-              type="text"
-              value={deviceLabel}
-              onChange={(e) => setDeviceLabel(e.target.value)}
-              className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#060d1b] text-white"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="font-semibold text-slate-300">Finger Slot Label</span>
-            <select
-              value={rdSlotLabel}
-              onChange={(e) => setRdSlotLabel(e.target.value)}
-              className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#060d1b] text-white"
-            >
-              <option value="Right Thumb (Admin)">Right Thumb (Admin)</option>
-              <option value="Right Index Finger">Right Index Finger</option>
-              <option value="Left Thumb (Admin)">Left Thumb (Admin)</option>
-              <option value="Left Index Finger">Left Index Finger</option>
-            </select>
-          </label>
-          <div className="flex flex-wrap items-end gap-2">
-            <button
-              type="button"
-              disabled={rdProbing || rdCapturing}
-              onClick={handleDetectRdL0}
-              className="px-3 py-2 rounded bg-[#0284C7] hover:bg-sky-500 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {rdProbing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-              1. Detect L0 RD
-            </button>
-            <button
-              type="button"
-              disabled={rdProbing || rdCapturing}
-              onClick={handleRegisterRdL0}
-              className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
-            >
-              {rdCapturing ? 'Scanning...' : '2. Scan & Save L0'}
-            </button>
-          </div>
-        </div>
-
-        {rdError && (
-          <div className="p-2.5 rounded border border-rose-500/40 bg-rose-950/35 text-rose-200 flex items-start gap-2">
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            <span>{rdError}</span>
-          </div>
-        )}
-
-        {rdProof && (
-          <div className="p-2.5 rounded border border-emerald-500/40 bg-emerald-950/35 text-emerald-200 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{rdProof}</span>
-          </div>
-        )}
-
-        {devices.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="font-bold text-sky-200 text-[11px]">
-              Registered Mantra L0 RD Devices ({devices.length})
-            </div>
-            <div className="grid sm:grid-cols-2 gap-2">
-              {devices.map((d) => (
-                <div
-                  key={d.id}
-                  className="rounded-lg border border-sky-400/25 bg-[#060d1b] p-2.5 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="font-bold text-white truncate">{d.label}</div>
-                    <div className="text-[10px] text-sky-300 font-mono">
-                      SRNO: {maskSerial(d.srno)} • MI: {d.mi || 'MFS100'}
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-white truncate">{f.fingerSlotLabel}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">
+                          {shotThumbs.length}-Shot
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {shotThumbs.map((st, idx) =>
+                          st.cleanPngDataUrl ? (
+                            <img
+                              key={idx}
+                              src={st.cleanPngDataUrl}
+                              alt={`Shot ${idx + 1}`}
+                              className="w-10 h-12 rounded border border-emerald-400/35 object-contain bg-[#020817]"
+                            />
+                          ) : (
+                            <div
+                              key={idx}
+                              className="w-10 h-12 rounded border border-emerald-400/25 bg-emerald-950/30 flex items-center justify-center"
+                            >
+                              <Fingerprint className="w-4 h-4 text-emerald-400" />
+                            </div>
+                          )
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Serial: {maskSerial(f.serialNo)} • Saved: {f.registeredAt}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-slate-400 truncate">
-                      {d.fingerSlotLabel || 'Admin'} • Quality: {d.lastQuality || 'OK'}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const remaining = mfsFingers.filter((x) => x.id !== f.id);
+                        onSaveConfig({
+                          ...config,
+                          requireMfs100Match: remaining.length > 0,
+                          enforceOnLogin: remaining.length > 0 ? config.enforceOnLogin : false,
+                          mfs100Fingers: remaining,
+                          updatedAt: nowLabel(),
+                        });
+                        onToast(`Removed ${f.fingerSlotLabel}`);
+                      }}
+                      className="p-1.5 rounded border border-rose-500/40 bg-rose-600/15 hover:bg-rose-600 text-rose-300 hover:text-white cursor-pointer shrink-0"
+                      title="Delete saved finger"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const remaining = devices.filter((x) => x.id !== d.id);
-                      onSaveConfig({
-                        ...config,
-                        enforceOnLogin:
-                          remaining.length > 0 || mfsFingers.length > 0 ? config.enforceOnLogin : false,
-                        devices: remaining,
-                        updatedAt: nowLabel(),
-                      });
-                      onToast(`Removed ${d.label}`);
-                    }}
-                    className="p-1.5 rounded border border-rose-500/40 bg-rose-600/15 hover:bg-rose-600 text-rose-300 hover:text-white cursor-pointer shrink-0"
-                    title="Delete registered L0 device"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

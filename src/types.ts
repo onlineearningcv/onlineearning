@@ -265,24 +265,14 @@ export interface RecycleItem {
   payload: unknown;
 }
 
-export interface RegisteredMantraL0Device {
-  id: string;
-  label: string;
-  fingerSlotLabel?: string;
-  srno: string;
-  dc: string;
-  dpId: string;
-  mi: string;
-  rdsId: string;
-  rdsVer: string;
-  vendor: 'Mantra MFS100' | 'Mantra L0';
-  lastQuality?: string;
-  lastNmPoints?: string;
-  fTypeUsed?: '0' | '2';
-  lastPidDigest?: string;
-  registeredByEmail?: string;
-  registeredAt: string;
-  lastVerifiedAt?: string;
+export interface Mfs100FingerSample {
+  shotNumber: 1 | 2 | 3;
+  isoTemplate: string;
+  ansiTemplate?: string;
+  cleanPngDataUrl?: string;
+  ridgeFeatureB64: string;
+  quality: number;
+  nfiq?: number;
 }
 
 export interface RegisteredMfs100Finger {
@@ -295,6 +285,8 @@ export interface RegisteredMfs100Finger {
   isoTemplate: string;
   ansiTemplate?: string;
   previewPngDataUrl?: string;
+  ridgeFeatureB64?: string;
+  samples?: Mfs100FingerSample[];
   quality: number;
   nfiq?: number;
   registeredByEmail?: string;
@@ -304,16 +296,12 @@ export interface RegisteredMfs100Finger {
 
 export interface AdminBiometricConfig {
   enforceOnLogin: boolean;
-  devices: RegisteredMantraL0Device[];
   requireMfs100Match?: boolean;
-  mfs100MinQuality?: number;
   mfs100Fingers?: RegisteredMfs100Finger[];
   updatedAt?: string;
   lastVerifiedAt?: string;
   lastVerifiedDeviceSrno?: string;
-  lastPidDigest?: string;
   lastVerifiedQuality?: string;
-  lastVerifiedNmPoints?: string;
 }
 
 export interface PortalState {
