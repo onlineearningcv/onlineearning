@@ -17,8 +17,8 @@ import 'security_guard.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.0.2';
-const int kVersionEpoch = 2;
+const String kAppVersion = 'v1.0.3';
+const int kVersionEpoch = 3;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -780,7 +780,43 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('oe_last_email', email);
-      await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
+      final signedUser = cred.user;
+      if (signedUser != null) {
+        try {
+          final db = FirebaseFirestore.instance;
+          final uSnap = await db.collection('users').doc(signedUser.uid).get();
+          final ud = uSnap.data();
+          if (ud != null) {
+            final myCode = (ud['referralCode'] ?? '').toString().trim().toUpperCase();
+            if (myCode.isNotEmpty) {
+              db.collection('referralCodes').doc(myCode).get().then((rc) {
+                if (!rc.exists) {
+                  db.collection('referralCodes').doc(myCode).set({
+                    'uid': signedUser.uid,
+                    'code': myCode,
+                    'name': (ud['name'] ?? signedUser.displayName ?? 'Member').toString(),
+                    'level1Uid': '',
+                    'level2Uid': '',
+                    'createdAt': FieldValue.serverTimestamp(),
+                  }).catchError((_) {});
+                }
+              }).catchError((_) {});
+            }
+            if ((ud['referredBy'] ?? '').toString().trim().isNotEmpty) {
+              db.collection('referrals').doc('REF-${signedUser.uid}').update({
+                'name': (ud['name'] ?? signedUser.displayName ?? 'Member').toString(),
+                if ((ud['email'] ?? signedUser.email ?? '').toString().isNotEmpty)
+                  'email': (ud['email'] ?? signedUser.email).toString(),
+                if ((ud['phone'] ?? '').toString().isNotEmpty) 'phone': (ud['phone'] ?? '').toString(),
+                'loggedIn': true,
+                'loggedInAt': nowFormatted(),
+                'updatedAt': FieldValue.serverTimestamp(),
+              }).catchError((_) {});
+            }
+          }
+        } catch (_) {}
+      }
     } on FirebaseAuthException catch (e) {
       setState(() => _error = e.message ?? 'Login failed.');
     } catch (e) {
@@ -854,19 +890,59 @@ class _LoginScreenState extends State<LoginScreen> {
                               final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: em, password: pw);
                               final name = nameCtrl.text.trim().isEmpty ? em.split('@').first : nameCtrl.text.trim();
                               await cred.user?.updateDisplayName(name);
-                              await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-                                'id': cred.user!.uid,
+                              final db = FirebaseFirestore.instance;
+                              final newUid = cred.user!.uid;
+                              final newRefCode = 'OE${100 + (Random.secure().nextInt(899))}';
+                              final cleanRefInput = refCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+                              num cfgSignupBonus = 5;
+                              num cfgReferralBonus = 2;
+                              try {
+                                final cfgSnap = await db.collection('settings').doc('portal').get();
+                                final cfg = cfgSnap.data();
+                                if (cfg != null) {
+                                  if (cfg['signupBonus'] is num && (cfg['signupBonus'] as num) >= 0 && (cfg['signupBonus'] as num) <= 50) {
+                                    cfgSignupBonus = cfg['signupBonus'] as num;
+                                  }
+                                  if (cfg['referralBonus'] is num && (cfg['referralBonus'] as num) >= 0 && (cfg['referralBonus'] as num) <= 10) {
+                                    cfgReferralBonus = cfg['referralBonus'] as num;
+                                  }
+                                }
+                              } catch (_) {}
+
+                              String l1Uid = '';
+                              String l2Uid = '';
+                              String l3Uid = '';
+                              if (cleanRefInput.isNotEmpty) {
+                                try {
+                                  final refSnap = await db.collection('referralCodes').doc(cleanRefInput).get();
+                                  final rd = refSnap.data();
+                                  if (rd != null) {
+                                    final cand = (rd['uid'] ?? '').toString();
+                                    if (cand.isNotEmpty && cand != newUid) {
+                                      l1Uid = cand;
+                                      l2Uid = (rd['level1Uid'] ?? '').toString();
+                                      l3Uid = (rd['level2Uid'] ?? '').toString();
+                                    }
+                                  }
+                                } catch (_) {}
+                              }
+
+                              final batch = db.batch();
+                              batch.set(db.collection('users').doc(newUid), {
+                                'id': newUid,
                                 'appId': em,
                                 'name': name,
                                 'email': em,
                                 'phone': ph,
                                 'status': 'active',
                                 'role': 'user',
-                                'balance': 0,
+                                'balance': cfgSignupBonus,
                                 'pendingHold': 0,
-                                'totalEarned': 0,
-                                'referralCode': 'OE${100 + (Random.secure().nextInt(899))}',
-                                'referredBy': refCtrl.text.trim(),
+                                'totalEarned': cfgSignupBonus,
+                                'referralCode': newRefCode,
+                                'referredBy': cleanRefInput,
+                                if (l1Uid.isNotEmpty) 'referredByUid': l1Uid,
                                 'verifiedGmails': 0,
                                 'activeReferrals': 0,
                                 'whatsappShares': 0,
@@ -875,6 +951,49 @@ class _LoginScreenState extends State<LoginScreen> {
                                 'createdAt': FieldValue.serverTimestamp(),
                                 'updatedAt': FieldValue.serverTimestamp(),
                               });
+                              batch.set(db.collection('referralCodes').doc(newRefCode), {
+                                'uid': newUid,
+                                'code': newRefCode,
+                                'name': name,
+                                'level1Uid': l1Uid,
+                                'level2Uid': l2Uid,
+                                'createdAt': FieldValue.serverTimestamp(),
+                              });
+                              if (cfgSignupBonus > 0) {
+                                batch.set(db.collection('bonusClaims').doc('SIGNUP-$newUid'), {
+                                  'userId': newUid,
+                                  'userName': name,
+                                  'userEmail': em,
+                                  'type': 'signup',
+                                  'amount': cfgSignupBonus,
+                                  'note': 'New User Welcome Signup Bonus',
+                                  'status': 'Credited',
+                                  'createdAt': nowFormatted(),
+                                  'reviewedAt': nowFormatted(),
+                                  'createdAtServer': FieldValue.serverTimestamp(),
+                                });
+                              }
+                              if (l1Uid.isNotEmpty && l1Uid != newUid) {
+                                batch.set(db.collection('referrals').doc('REF-$newUid'), {
+                                  'referrerId': l1Uid,
+                                  'referredUid': newUid,
+                                  'level1Uid': l1Uid,
+                                  'level2Uid': l2Uid,
+                                  'level3Uid': l3Uid,
+                                  'name': name,
+                                  'email': em,
+                                  'phone': ph,
+                                  'loggedIn': true,
+                                  'loggedInAt': nowFormatted(),
+                                  'joinedAt': nowFormatted(),
+                                  'tasksCompleted': 0,
+                                  'bonusStatus': 'Pending',
+                                  'bonusAmount': cfgReferralBonus,
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                });
+                              }
+                              await batch.commit();
                               if (ctx.mounted) Navigator.pop(ctx);
                             } on FirebaseAuthException catch (e) {
                               setS(() => err = e.message ?? 'Signup failed.');
@@ -2066,8 +2185,27 @@ class _HomeTab extends StatelessWidget {
             children: [
               Text('Hello, $name', style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              Text(fmtINR(balance), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900)),
-              Text('Total Earned: ${fmtINR(totalEarned)}', style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12)),
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: uid).snapshots(),
+                builder: (context, rSnap) {
+                  final refDocs = rSnap.data?.docs ?? [];
+                  final pendingRefSum = refDocs
+                      .where((d) => (d.data()['bonusStatus'] ?? '').toString() == 'Pending')
+                      .fold<num>(0, (s, d) => s + ((d.data()['bonusAmount'] ?? 0) as num));
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(fmtINR(balance + pendingRefSum), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900)),
+                      Text(
+                        pendingRefSum > 0
+                            ? 'Withdrawable: ${fmtINR(balance)} + Pending Ref Verify: ${fmtINR(pendingRefSum)}'
+                            : 'Total Earned: ${fmtINR(totalEarned)}',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 11.5, fontWeight: pendingRefSum > 0 ? FontWeight.w700 : FontWeight.w400),
+                      ),
+                    ],
+                  );
+                },
+              ),
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -3783,80 +3921,308 @@ class _ComplaintsScreenState extends State<ComplaintsScreen> {
 }
 
 // ===== INVITE TAB =====
-class _InviteTab extends StatelessWidget {
+class _InviteTab extends StatefulWidget {
   final String uid;
   final String refCode;
   const _InviteTab({required this.uid, required this.refCode});
 
   @override
+  State<_InviteTab> createState() => _InviteTabState();
+}
+
+class _InviteTabState extends State<_InviteTab> {
+  final _tgCtrl = TextEditingController();
+  bool _claimingTg = false;
+
+  @override
+  void dispose() {
+    _tgCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitTgClaim(num tgBonus) async {
+    final handle = _tgCtrl.text.trim();
+    if (handle.length < 3) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your Telegram @username first.')));
+      return;
+    }
+    setState(() => _claimingTg = true);
+    try {
+      final db = FirebaseFirestore.instance;
+      final claimRef = db.collection('bonusClaims').doc('TG-${widget.uid}');
+      final prev = await claimRef.get();
+      if (prev.exists && (prev.data()?['status'] ?? '') != 'Rejected') {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Telegram bonus already claimed!')));
+        }
+        return;
+      }
+      final u = FirebaseAuth.instance.currentUser;
+      await claimRef.set({
+        'userId': widget.uid,
+        'userName': (u?.displayName ?? 'Member').toString(),
+        if ((u?.email ?? '').isNotEmpty) 'userEmail': u!.email,
+        'type': 'telegram_join',
+        'amount': tgBonus,
+        'telegramHandle': handle,
+        'note': 'Telegram Channel & Group Joining Bonus',
+        'status': 'Pending',
+        'createdAt': nowFormatted(),
+        'createdAtServer': FieldValue.serverTimestamp(),
+      });
+      _tgCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Telegram ₹$tgBonus claim sent for Admin verification!')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Claim error: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _claimingTg = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary]), borderRadius: BorderRadius.circular(22)),
-          child: Column(
-            children: [
-              const Icon(Icons.card_giftcard, color: Colors.white, size: 44),
-              const SizedBox(height: 8),
-              const Text('Invite Friends & Earn ₹5', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(refCode, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kGreenDark)),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: refCode));
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code copied!')));
-                      },
-                      child: const Text('Copy'),
+    final refCode = widget.refCode;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('settings').doc('portal').snapshots(),
+      builder: (context, setSnap) {
+        final sData = setSnap.data?.data() ?? const {};
+        final refBonus = (sData['referralBonus'] ?? 2) as num;
+        final signupBonus = (sData['signupBonus'] ?? 5) as num;
+        final tgBonus = (sData['telegramBonus'] ?? 3) as num;
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(gradient: const LinearGradient(colors: [kGreenDark, kGreenPrimary]), borderRadius: BorderRadius.circular(22)),
+              child: Column(
+                children: [
+                  const Icon(Icons.card_giftcard, color: Colors.white, size: 42),
+                  const SizedBox(height: 8),
+                  Text('Invite Friends & Earn ₹$refBonus / Login', style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Friend ke login karte hi ₹$refBonus Pending Verification me Balance par dikhega. Admin 3-Level Verify karne par withdrawable ho jayega! (Signup Bonus: ₹$signupBonus)',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 11.5),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(refCode, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kGreenDark)),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: refCode));
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code copied!')));
+                          },
+                          child: const Text('Copy'),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70)),
+                    onPressed: () => launchUrl(
+                      Uri.parse('https://wa.me/?text=${Uri.encodeComponent("Join Online Earning App & get ₹$signupBonus welcome bonus! Use my Referral Code: $refCode")}'),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                    icon: const Icon(Icons.share, size: 16),
+                    label: const Text('Share Referral Code'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70)),
-                onPressed: () => launchUrl(
-                  Uri.parse('https://wa.me/?text=${Uri.encodeComponent("Join Online Earning App & earn daily! Use referral code: $refCode")}'),
-                  mode: LaunchMode.externalApplication,
-                ),
-                icon: const Icon(Icons.share, size: 16),
-                label: const Text('Share on WhatsApp'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        const Text('My Referrals', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: uid).snapshots(),
-          builder: (context, snap) {
-            final docs = snap.data?.docs ?? [];
-            if (docs.isEmpty) {
-              return Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: const Text('No referrals yet.', style: TextStyle(color: kTextMuted)));
-            }
-            return Column(
-              children: docs
-                  .map((d) => ListTile(
-                        tileColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        title: Text((d.data()['name'] ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text((d.data()['joinedAt'] ?? '').toString()),
-                        trailing: Text('+${fmtINR((d.data()['bonusAmount'] ?? 0) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900)),
-                      ))
-                  .toList(),
-            );
-          },
-        ),
-      ],
+            ),
+            const SizedBox(height: 14),
+            // Telegram Joining Bonus Program
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('bonusClaims').doc('TG-${widget.uid}').snapshots(),
+              builder: (context, tgSnap) {
+                final tgData = tgSnap.data?.data();
+                final tgStatus = (tgData?['status'] ?? '').toString();
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFBAE6FD))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.send, color: Color(0xFF0284C7), size: 18),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text('Telegram Joining Bonus (₹$tgBonus)', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14))),
+                          OutlinedButton(
+                            onPressed: () => launchUrl(Uri.parse('https://t.me/onlineearningdesk'), mode: LaunchMode.externalApplication),
+                            child: const Text('Join TG', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      if (tgData != null && tgStatus != 'Rejected')
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: const Color(0xFFF0FDF4), borderRadius: BorderRadius.circular(10)),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(child: Text('Handle: ${tgData['telegramHandle'] ?? 'Submitted'}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                              Text(
+                                tgStatus == 'Credited' ? 'Credited ₹${tgData['amount']} ✅' : 'Pending Verify',
+                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: tgStatus == 'Credited' ? kGreenPrimary : const Color(0xFFD97706)),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        TextField(
+                          controller: _tgCtrl,
+                          decoration: _inputDec('@YourTelegramUsername', Icons.alternate_email),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                            onPressed: _claimingTg ? null : () => _submitTgClaim(tgBonus),
+                            child: Text(_claimingTg ? 'Submitting...' : 'Claim ₹$tgBonus Telegram Bonus', style: const TextStyle(fontWeight: FontWeight.w800)),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+            const Text('Referred Friends & Contact Details', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: widget.uid).snapshots(),
+              builder: (context, snap) {
+                final docs = snap.data?.docs ?? [];
+                if (docs.isEmpty) {
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                    child: const Text('Abhi tak kisi friend ne login nahi kiya hai.', style: TextStyle(color: kTextMuted)),
+                  );
+                }
+                return Column(
+                  children: docs.map((d) {
+                    final r = d.data();
+                    final rEmail = (r['email'] ?? '').toString();
+                    final rPhone = (r['phone'] ?? '').toString();
+                    final bStatus = (r['bonusStatus'] ?? 'Pending').toString();
+                    final loginAt = (r['loggedInAt'] ?? r['joinedAt'] ?? '').toString();
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: bStatus == 'Credited' ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                            child: Icon(
+                              bStatus == 'Credited' ? Icons.verified_user : Icons.hourglass_top,
+                              color: bStatus == 'Credited' ? kGreenPrimary : const Color(0xFFD97706),
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text((r['name'] ?? 'Friend').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                                if (rEmail.isNotEmpty) Text('Email: $rEmail', style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
+                                if (rPhone.isNotEmpty) Text('Phone: $rPhone', style: const TextStyle(fontSize: 11.5, color: kTextMuted)),
+                                Text('Logged In: $loginAt', style: const TextStyle(fontSize: 10.5, color: Color(0xFF0284C7))),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text('+${fmtINR((r['bonusAmount'] ?? refBonus) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900, fontSize: 14)),
+                              Text(
+                                bStatus == 'Credited' ? 'Withdrawable' : bStatus == 'Rejected' ? 'Rejected' : 'Pending Verify',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: bStatus == 'Credited' ? kGreenPrimary : bStatus == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+            const Text('My Bonus History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('bonusClaims').where('userId', isEqualTo: widget.uid).snapshots(),
+              builder: (context, bSnap) {
+                final bDocs = bSnap.data?.docs ?? [];
+                if (bDocs.isEmpty) {
+                  return Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                    child: const Text('No bonuses recorded yet.', style: TextStyle(color: kTextMuted, fontSize: 12)),
+                  );
+                }
+                return Column(
+                  children: bDocs.map((d) {
+                    final b = d.data();
+                    final st = (b['status'] ?? 'Pending').toString();
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.redeem, color: kGreenPrimary, size: 18),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text((b['note'] ?? b['type'] ?? 'Bonus').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                Text('${(b['type'] ?? '').toString().toUpperCase()} • ${b['createdAt'] ?? ''}', style: const TextStyle(fontSize: 10.5, color: kTextMuted)),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text('+${fmtINR((b['amount'] ?? 0) as num)}', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w900)),
+                              Text(st, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: st == 'Credited' ? kGreenPrimary : st == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFFD97706))),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -3935,12 +4301,25 @@ class _WalletTabState extends State<_WalletTab> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(fmtINR(widget.balance), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900)),
-                          Text('Total Earned: ${fmtINR(widget.totalEarned)} • Paid: ${fmtINR(totalPaid)}', style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 11.5)),
-                        ],
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: FirebaseFirestore.instance.collection('referrals').where('referrerId', isEqualTo: widget.uid).snapshots(),
+                        builder: (context, rSnap) {
+                          final pendingRefSum = (rSnap.data?.docs ?? [])
+                              .where((d) => (d.data()['bonusStatus'] ?? '').toString() == 'Pending')
+                              .fold<num>(0, (s, d) => s + ((d.data()['bonusAmount'] ?? 0) as num));
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(fmtINR(widget.balance), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900)),
+                              Text(
+                                pendingRefSum > 0
+                                    ? '+ ${fmtINR(pendingRefSum)} Ref Verify Pending (Showing ${fmtINR(widget.balance + pendingRefSum)})'
+                                    : 'Total Earned: ${fmtINR(widget.totalEarned)} • Paid: ${fmtINR(totalPaid)}',
+                                style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 11),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kGreenDark, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11)),

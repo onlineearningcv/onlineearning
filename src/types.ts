@@ -34,6 +34,8 @@ export type AdminTab =
   | 'users'
   | 'complaints'
   | 'affiliate'
+  | 'referrals'
+  | 'bonuses'
   | 'workers_create'
   | 'workers_roster'
   | 'telegram'
@@ -156,11 +158,36 @@ export interface ComplaintTicket {
 export interface ReferralEntry {
   id: string;
   referrerId?: string;
+  referredUid?: string;
+  level1Uid?: string;
+  level2Uid?: string;
+  level3Uid?: string;
   name: string;
+  email?: string;
+  phone?: string;
+  loggedIn?: boolean;
+  loggedInAt?: string;
   joinedAt: string;
   tasksCompleted: number;
-  bonusStatus: 'Credited' | 'Pending';
+  bonusStatus: 'Credited' | 'Pending' | 'Rejected';
   bonusAmount: number;
+  verifiedAt?: string;
+}
+
+export type BonusClaimType = 'signup' | 'telegram_join' | 'referral' | 'admin_gift';
+
+export interface BonusClaimRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail?: string;
+  type: BonusClaimType;
+  amount: number;
+  telegramHandle?: string;
+  note?: string;
+  status: 'Pending' | 'Credited' | 'Rejected';
+  createdAt: string;
+  reviewedAt?: string;
 }
 
 export interface AffiliateVideo {
@@ -240,6 +267,8 @@ export interface AppSettings {
   maintenanceMode: boolean;
   minWithdrawal: number;
   referralBonus: number;
+  signupBonus?: number;
+  telegramBonus?: number;
   siteLook?: 'govt' | 'ai';
   versionEpoch?: number;
 }
@@ -343,6 +372,7 @@ export interface PortalState {
   complaints: ComplaintTicket[];
   referrals: ReferralEntry[];
   affiliateVideos: AffiliateVideo[];
+  bonusClaims?: BonusClaimRecord[];
   contactMessages: ContactMessage[];
   settings: AppSettings;
 }

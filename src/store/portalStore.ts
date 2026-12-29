@@ -42,7 +42,9 @@ export const PORTAL_CONFIG = {
   smartTaskMinReward: 14,
   smartTaskMaxReward: 35,
   minWithdrawal: 25,
-  referralBonus: 5,
+  referralBonus: 2,
+  signupBonus: 5,
+  telegramBonus: 3,
   defaultWithdrawMethods: {
     UPI: false,
     Bank: true,
@@ -523,7 +525,9 @@ export function createInitialState(): PortalState {
       withdrawalsEnabled: true,
       maintenanceMode: false,
       minWithdrawal: 25,
-      referralBonus: 5,
+      referralBonus: 2,
+      signupBonus: 5,
+      telegramBonus: 3,
       versionEpoch: PORTAL_CONFIG.versionEpoch,
     },
   };

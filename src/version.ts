@@ -6,17 +6,17 @@
  * Example sequence:
  *   1.0.2 -> 1.0.3 -> 1.0.4 -> 1.0.5 -> 1.1.0 -> 1.1.1 -> ... -> 1.5.5 -> 2.0.0
  */
-export const VERSION_EPOCH = 2;
-export const APP_VERSION = 'v1.0.2';
-export const APK_VERSION = 'v1.0.2';
-export const ADMIN_APK_VERSION = 'v1.0.2';
+export const VERSION_EPOCH = 3;
+export const APP_VERSION = 'v1.0.3';
+export const APK_VERSION = 'v1.0.3';
+export const ADMIN_APK_VERSION = 'v1.0.3';
 
 export const USER_APK_FILE = `OnlineEarning_${APK_VERSION}.apk`;
 export const ADMIN_APK_FILE = `OnlineEarningAdmin_${ADMIN_APK_VERSION}.apk`;
 
 export function incrementBase6Version(version: string): string {
   const m = String(version || '').match(/(\d+)\.(\d+)\.(\d+)/);
-  if (!m) return 'v1.0.2';
+  if (!m) return 'v1.0.3';
   let major = Number(m[1]);
   let minor = Number(m[2]);
   let patch = Number(m[3]) + 1;

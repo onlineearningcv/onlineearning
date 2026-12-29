@@ -18,6 +18,7 @@ import {
 } from 'firebase/auth';
 import { AdminDesk } from './components/AdminDesk';
 import { AdminPortalLogin } from './components/AdminPortalLogin';
+import { AdminVaultPinGate } from './components/AdminVaultPinGate';
 import { AuthPortal } from './components/AuthPortal';
 import { triggerLogoRotate } from './components/BrandMark';
 import { Dashboard } from './components/Dashboard';
@@ -65,12 +66,14 @@ import {
   adminDeleteTaskDoc,
   adminDeleteWorkerDoc,
   adminEmptyRecycleBinDoc,
+  adminGrantManualBonus,
   adminMoveItemToRecycleBin,
   adminPayWithdrawal,
   adminRejectSubmission,
   adminRejectWithdrawalBatch,
   adminResolveComplaint,
   adminRestoreRecycleItemDoc,
+  adminReviewBonusClaimBatch,
   adminSaveSettingsDoc,
   adminSaveSpecialConfig,
   adminSaveTaskDoc,
@@ -80,6 +83,7 @@ import {
   adminSyncOldRtdbPendingToFirestore,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
+  adminVerifyReferralBonusBatch,
   adminWarnUserDoc,
   createAffiliateVideoDoc,
   createComplaintDoc,
@@ -96,10 +100,12 @@ import {
   savePrivatePaymentDoc,
   saveUserProfileDoc,
   submitSpecialRequestDoc,
+  submitTelegramJoinBonusClaim,
   subscribeAdminBiometricConfig,
   subscribeAffiliateVideos,
   subscribeAllSpecialRequestsAdmin,
   subscribeAllUsersAdmin,
+  subscribeBonusClaims,
   subscribeComplaints,
   subscribeContactMessagesAdmin,
   subscribeCurrentUser,
@@ -126,6 +132,7 @@ import type {
   AppSettings,
   AppView,
   AuthMode,
+  BonusClaimRecord,
   ComplaintTicket,
   ContactMessage,
   NoticeCategory,
@@ -233,6 +240,7 @@ export default function App() {
   const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
   const [referrals, setReferrals] = useState<ReferralEntry[]>([]);
   const [affiliateVideos, setAffiliateVideos] = useState<AffiliateVideo[]>([]);
+  const [bonusClaims, setBonusClaims] = useState<BonusClaimRecord[]>([]);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
   const [specialRequest, setSpecialRequest] = useState<SpecialTaskRequest | null>(null);
@@ -249,6 +257,7 @@ export default function App() {
       return false;
     }
   });
+  const [adminPinUnlocked, setAdminPinUnlocked] = useState(false);
   const [forceProfileOpen, setForceProfileOpen] = useState(false);
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
@@ -424,6 +433,7 @@ export default function App() {
         setComplaints([]);
         setReferrals([]);
         setAffiliateVideos([]);
+        setBonusClaims([]);
         setContactMessages([]);
         setWorkers([]);
         setSpecialRequest(null);
@@ -431,6 +441,7 @@ export default function App() {
         setBioConfig(DEFAULT_ADMIN_BIOMETRIC_CONFIG);
         setBioConfigLoaded(false);
         setAdminBioUnlocked(false);
+        setAdminPinUnlocked(false);
         try {
           sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
         } catch {
@@ -478,6 +489,7 @@ export default function App() {
       subscribeComplaints(uid, isAdmin, setComplaints),
       subscribeReferrals(uid, isAdmin, setReferrals),
       subscribeAffiliateVideos(uid, isAdmin, setAffiliateVideos),
+      subscribeBonusClaims(uid, isAdmin, setBonusClaims),
       subscribeSpecialRequestForUser(uid, setSpecialRequest),
     ];
 
@@ -527,6 +539,7 @@ export default function App() {
       complaints,
       referrals,
       affiliateVideos,
+      bonusClaims,
       contactMessages,
       settings,
     }),
@@ -541,6 +554,7 @@ export default function App() {
       complaints,
       referrals,
       affiliateVideos,
+      bonusClaims,
       contactMessages,
       settings,
     ]
@@ -615,6 +629,7 @@ export default function App() {
     await signOut(auth);
     triggerLogoRotate();
     setAdminBioUnlocked(false);
+    setAdminPinUnlocked(false);
     setBioConfigLoaded(false);
     try {
       sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
@@ -1142,6 +1157,48 @@ export default function App() {
     showToast(`Affiliate video ${id} approved`);
   };
 
+  const handleSubmitTelegramBonusClaim = async (telegramHandle: string): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    try {
+      const amt = Number(settings.telegramBonus ?? 3);
+      const res = await submitTelegramJoinBonusClaim(hydratedUser, telegramHandle, amt);
+      if (res === 'already_claimed') {
+        return 'Telegram joining bonus already submitted/credited for your account.';
+      }
+      showToast(`Telegram bonus claim (₹${amt}) submitted for Admin verification!`);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not submit Telegram bonus claim.';
+    }
+  };
+
+  const handleVerifyReferralBonus = async (entry: ReferralEntry, approve: boolean) => {
+    await adminVerifyReferralBonusBatch(entry, approve);
+    showToast(
+      approve
+        ? `Referral ₹${entry.bonusAmount} verified & unlocked for withdrawal!`
+        : `Referral entry ${entry.name} rejected`
+    );
+  };
+
+  const handleReviewBonusClaim = async (claim: BonusClaimRecord, approve: boolean) => {
+    await adminReviewBonusClaimBatch(claim, approve);
+    showToast(
+      approve
+        ? `Bonus claim ₹${claim.amount} verified & credited to ${claim.userName}`
+        : `Bonus claim rejected`
+    );
+  };
+
+  const handleGrantManualBonus = async (payload: {
+    targetUser: UserAccount;
+    amount: number;
+    note: string;
+  }) => {
+    await adminGrantManualBonus(payload);
+    showToast(`₹${payload.amount} bonus credited to ${payload.targetUser.name}!`);
+  };
+
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -1275,6 +1332,7 @@ export default function App() {
           complaints={complaints}
           referrals={referrals}
           affiliateVideos={affiliateVideos}
+          bonusClaims={bonusClaims}
           specialConfig={specialConfig}
           specialRequest={specialRequest}
           isDark={isDark}
@@ -1285,7 +1343,10 @@ export default function App() {
           onToggleTheme={handleToggleDarkLight}
           onGoPublic={() => navigateWithHistory('landing')}
           onSwitchToAdmin={() => {
-            if (isAdmin) navigateWithHistory('admin');
+            if (isAdmin) {
+              setAdminPinUnlocked(false);
+              navigateWithHistory('admin');
+            }
           }}
           onLogout={() => handleLogout(false)}
           onSubmitTask={handleSubmitTask}
@@ -1297,6 +1358,7 @@ export default function App() {
           onRequestWithdrawal={handleRequestWithdrawal}
           onSubmitComplaint={handleSubmitComplaint}
           onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
+          onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
           onMarkMobileVerified={handleMarkMobileVerified}
@@ -1356,7 +1418,17 @@ export default function App() {
           onAdminLogout={() => handleLogout(true)}
         />
       )}
-      {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && (
+      {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && !adminPinUnlocked && (
+        <AdminVaultPinGate
+          onUnlocked={() => setAdminPinUnlocked(true)}
+          onBackToUser={() => {
+            setAdminPinUnlocked(false);
+            navigateWithHistory('dashboard');
+          }}
+          onToast={showToast}
+        />
+      )}
+      {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && adminPinUnlocked && (
         <AdminDesk
           state={portalState}
           isDark={isDark}
@@ -1372,8 +1444,14 @@ export default function App() {
           onOpenThemeStudio={() => setThemeStudioOpen(true)}
           onOpenPreview={(mode, reason) => setPreviewState({ mode, reason })}
           onToggleTheme={handleToggleDarkLight}
-          onBackToUser={() => navigateWithHistory('dashboard')}
-          onGoPublic={() => navigateWithHistory('landing')}
+          onBackToUser={() => {
+            setAdminPinUnlocked(false);
+            navigateWithHistory('dashboard');
+          }}
+          onGoPublic={() => {
+            setAdminPinUnlocked(false);
+            navigateWithHistory('landing');
+          }}
           onApproveSubmission={handleApproveSubmission}
           onRejectSubmission={handleRejectSubmission}
           onPayWithdrawal={handlePayWithdrawal}
@@ -1382,6 +1460,9 @@ export default function App() {
           onDeleteNotice={handleDeleteNotice}
           onResolveComplaint={handleResolveComplaint}
           onApproveAffiliate={handleApproveAffiliate}
+          onVerifyReferral={handleVerifyReferralBonus}
+          onReviewBonusClaim={handleReviewBonusClaim}
+          onGrantManualBonus={handleGrantManualBonus}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
           onDeleteTask={handleDeleteTask}
@@ -1409,6 +1490,7 @@ export default function App() {
             } catch {
               // ignore
             }
+            setAdminPinUnlocked(false);
             setAdminBioUnlocked(false);
             showToast('Admin Panel locked — Finger Verification scan required to unlock');
           }}

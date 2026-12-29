@@ -377,7 +377,7 @@ class MainActivity : FlutterActivity() {{
             return
         }}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
-            emitOta("PERMISSION_NEEDED", 0, "Please allow Install Unknown Apps for $APP_LABEL, then tap Retry Update.")
+            emitOta("PERMISSION_NEEDED", 0, "Please allow Install Unknown Apps for {APP_LABEL}, then tap Retry Update.")
             openUnknownSourcesSettings()
             return
         }}
@@ -478,7 +478,7 @@ class MainActivity : FlutterActivity() {{
             }} finally {{
                 otaBusy = false
             }}
-        }}().start()
+        }}.start()
     }}
 
     @Suppress("DEPRECATION")

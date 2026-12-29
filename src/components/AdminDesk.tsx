@@ -16,6 +16,9 @@ import {
   FileText,
   Fingerprint,
   Flag,
+  Gift,
+  GitBranch,
+  KeyRound,
   LayoutDashboard,
   Layers,
   ListChecks,
@@ -43,6 +46,7 @@ import {
 } from 'lucide-react';
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
 import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
+import { loadAdminSecurityPinState, saveAdmin12DigitPin } from '../services/adminCrypto';
 import { normalizeBankAccountKey } from '../data/indianBanks';
 import { compareFaceVectors } from '../services/userFaceService';
 import type { SiteLookMode } from '../data/themes';
@@ -50,9 +54,11 @@ import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
   AdminBiometricConfig,
   AdminTab,
+  BonusClaimRecord,
   NoticeCategory,
   PortalState,
   RecycleItem,
+  ReferralEntry,
   SpecialTaskConfig,
   SpecialTaskRequest,
   TaskDefinition,
@@ -95,6 +101,9 @@ interface AdminDeskProps {
   onDeleteNotice: (id: string) => void;
   onResolveComplaint: (id: string, reply: string) => void;
   onApproveAffiliate: (id: string) => void;
+  onVerifyReferral?: (entry: ReferralEntry, approve: boolean) => Promise<void> | void;
+  onReviewBonusClaim?: (claim: BonusClaimRecord, approve: boolean) => Promise<void> | void;
+  onGrantManualBonus?: (payload: { targetUser: UserAccount; amount: number; note: string }) => Promise<void> | void;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
@@ -174,6 +183,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onDeleteNotice,
     onResolveComplaint,
     onApproveAffiliate,
+    onVerifyReferral,
+    onReviewBonusClaim,
+    onGrantManualBonus,
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
@@ -205,7 +217,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const p = new URLSearchParams(window.location.search).get('tab');
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
-        'users', 'complaints', 'affiliate', 'workers_create', 'workers_roster',
+        'users', 'complaints', 'affiliate', 'referrals', 'bonuses', 'workers_create', 'workers_roster',
         'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
@@ -277,6 +289,33 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [apkPushStatus, setApkPushStatus] = useState<string | null>(null);
   const [apkPushBusy, setApkPushBusy] = useState(false);
   const [showSensitiveData, setShowSensitiveData] = useState(false);
+
+  // 3-Level Referral Verification Tree & Bonus Program state
+  const [refStatusFilter, setRefStatusFilter] = useState<'all' | 'Pending' | 'Credited' | 'Rejected'>('all');
+  const [bonusTargetUid, setBonusTargetUid] = useState('');
+  const [bonusAmountStr, setBonusAmountStr] = useState('10');
+  const [bonusNote, setBonusNote] = useState('Festival / Performance Bonus');
+  const [bonusGrantBusy, setBonusGrantBusy] = useState(false);
+  const [pin12Configured, setPin12Configured] = useState(false);
+  const [pin12New, setPin12New] = useState('');
+  const [pin12Confirm, setPin12Confirm] = useState('');
+  const [pin12Saving, setPin12Saving] = useState(false);
+
+  useEffect(() => {
+    loadAdminSecurityPinState()
+      .then((s) => setPin12Configured(s.is12DigitConfigured))
+      .catch(() => {});
+  }, []);
+
+  const pendingReferralCount = useMemo(
+    () => state.referrals.filter((r) => r.bonusStatus === 'Pending').length,
+    [state.referrals]
+  );
+  const bonusClaimsList = useMemo(() => state.bonusClaims || [], [state.bonusClaims]);
+  const pendingBonusClaimsCount = useMemo(
+    () => bonusClaimsList.filter((b) => b.status === 'Pending').length,
+    [bonusClaimsList]
+  );
 
   const maskMoney = (amt: number) => (showSensitiveData ? formatINR(amt) : '₹ XXXXXX');
   const maskCount = (val: number | string) => (showSensitiveData ? String(val) : 'XXXX');
@@ -1102,6 +1141,44 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         <Video className="w-4 h-4 shrink-0" /> Affiliate
       </button>
 
+      <button
+        type="button"
+        onClick={() => navigate('referrals')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'referrals'
+            ? 'bg-emerald-600 text-white'
+            : 'text-emerald-300 hover:bg-emerald-500/15'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <GitBranch className="w-4 h-4 shrink-0" /> Referral Tree (3-Lvl)
+        </span>
+        {pendingReferralCount > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {pendingReferralCount}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('bonuses')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'bonuses'
+            ? 'bg-indigo-600 text-white'
+            : 'text-indigo-300 hover:bg-indigo-500/15'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <Gift className="w-4 h-4 shrink-0" /> Bonus Program
+        </span>
+        {pendingBonusClaimsCount > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {pendingBonusClaimsCount}
+          </span>
+        )}
+      </button>
+
       {/* Staff / Workers Accordion */}
       <div>
         <button
@@ -1262,7 +1339,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         }`}
       >
         <span className="inline-flex items-center gap-2.5">
-          <Fingerprint className="w-4 h-4 shrink-0" /> MFS100 Finger Setup
+          <Fingerprint className="w-4 h-4 shrink-0" /> Finger Verification Setup
         </span>
         {bioConfig?.enforceOnLogin && (
           <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 text-[10px] font-bold">
@@ -1350,7 +1427,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-amber-300 bg-amber-500/15 hover:bg-amber-600 hover:text-white border border-amber-400/35 cursor-pointer transition-colors"
           >
-            <Lock className="w-4 h-4 shrink-0" /> Lock App (MFS100)
+            <Lock className="w-4 h-4 shrink-0" /> Lock App (Finger)
           </button>
         )}
         <button
@@ -2685,7 +2762,434 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
-          {/* 9. STAFF / WORKERS CREATE */}
+          {/* 8B. 3-LEVEL REFERRAL VERIFICATION TREE */}
+          {tab === 'referrals' && (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-bold text-white flex items-center gap-2">
+                    <GitBranch className="w-5 h-5 text-emerald-400" />
+                    3-Level Referral Verification Tree (₹{state.settings.referralBonus} / Login)
+                  </h1>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Har referral friend ke login ke baad ₹{state.settings.referralBonus} Pending Verification mein aata hai. Admin verify karte hi Referrer ke withdrawable wallet mein unlock ho jata hai.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['all', 'Pending', 'Credited', 'Rejected'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setRefStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded font-bold cursor-pointer ${
+                        refStatusFilter === st
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#060d1b] border border-sky-400/25 text-slate-300'
+                      }`}
+                    >
+                      {st === 'all' ? `All (${state.referrals.length})` : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(() => {
+                const userMap = new Map(state.users.map((u) => [u.id, u]));
+                const filtered = state.referrals.filter(
+                  (r) => refStatusFilter === 'all' || r.bonusStatus === refStatusFilter
+                );
+                if (filtered.length === 0) {
+                  return (
+                    <div className="oe-theme-card rounded border border-sky-400/25 bg-[#060d1b] p-8 text-center text-slate-400">
+                      Is filter ke liye koi referral entry nahi hai.
+                    </div>
+                  );
+                }
+
+                // Group by Level 1 Referrer UID
+                const byRoot = new Map<string, ReferralEntry[]>();
+                for (const r of filtered) {
+                  const l1 = r.level1Uid || r.referrerId || 'unknown';
+                  const list = byRoot.get(l1) || [];
+                  list.push(r);
+                  byRoot.set(l1, list);
+                }
+
+                return Array.from(byRoot.entries()).map(([l1Uid, lvl1List]) => {
+                  const l1Owner = userMap.get(l1Uid);
+                  return (
+                    <div
+                      key={l1Uid}
+                      className="oe-theme-card rounded-lg border border-emerald-400/30 bg-[#060d1b] p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-sky-400/20">
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-emerald-400">
+                            Tree Root (Sponsor)
+                          </div>
+                          <div className="font-bold text-sm text-white">
+                            {l1Owner?.name || 'Sponsor'}{' '}
+                            <span className="font-mono text-xs text-sky-300">
+                              ({l1Owner?.email || l1Uid.slice(0, 8)})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Code: <span className="font-mono text-amber-300">{l1Owner?.referralCode || 'N/A'}</span> •
+                            Phone: <span className="font-mono text-emerald-300">{l1Owner?.phone || 'N/A'}</span>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-bold">
+                          {lvl1List.length} Direct Node(s)
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5 pl-3 border-l-2 border-emerald-500/40">
+                        {lvl1List.map((r1) => {
+                          const lvl2Kids = state.referrals.filter(
+                            (x) =>
+                              (x.level1Uid || x.referrerId) &&
+                              (x.level1Uid || x.referrerId) === (r1.referredUid || '')
+                          );
+                          return (
+                            <div key={r1.id} className="space-y-2">
+                              <div className="p-3 rounded-md bg-[#030a17] border border-sky-400/25 flex flex-wrap items-center justify-between gap-3">
+                                <div className="space-y-0.5 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                                      LVL 1
+                                    </span>
+                                    <span className="font-bold text-white">{r1.name}</span>
+                                    <span className="font-mono text-[11px] text-sky-300">
+                                      {r1.email || 'No Email'}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-emerald-300">
+                                      {r1.phone || 'No Phone'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    Logged In: {r1.loggedIn === false ? 'Pending' : 'Yes ✅'} ({r1.loggedInAt || r1.joinedAt}) • Bonus:{' '}
+                                    <strong className="text-amber-300">₹{r1.bonusAmount.toFixed(2)}</strong> • Status:{' '}
+                                    <strong
+                                      className={
+                                        r1.bonusStatus === 'Credited'
+                                          ? 'text-emerald-400'
+                                          : r1.bonusStatus === 'Rejected'
+                                          ? 'text-rose-400'
+                                          : 'text-amber-400'
+                                      }
+                                    >
+                                      {r1.bonusStatus}
+                                    </strong>
+                                  </div>
+                                </div>
+                                {r1.bonusStatus === 'Pending' && onVerifyReferral && (
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => onVerifyReferral(r1, true)}
+                                      className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                                    >
+                                      Verify &amp; Release ₹{r1.bonusAmount}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onVerifyReferral(r1, false)}
+                                      className="px-2.5 py-1.5 rounded bg-rose-600/90 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Level 2 Children */}
+                              {lvl2Kids.length > 0 && (
+                                <div className="pl-4 border-l-2 border-sky-500/40 space-y-1.5">
+                                  {lvl2Kids.map((r2) => {
+                                    const lvl3Kids = state.referrals.filter(
+                                      (x) =>
+                                        (x.level1Uid || x.referrerId) &&
+                                        (x.level1Uid || x.referrerId) === (r2.referredUid || '')
+                                    );
+                                    return (
+                                      <div key={r2.id} className="space-y-1.5">
+                                        <div className="p-2.5 rounded bg-[#020817] border border-sky-400/20 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                                              LVL 2
+                                            </span>
+                                            <span className="font-semibold text-white">{r2.name}</span>
+                                            <span className="font-mono text-[10px] text-slate-300">{r2.email || ''} {r2.phone || ''}</span>
+                                            <span className="text-[10px] text-amber-300">
+                                              ₹{r2.bonusAmount} ({r2.bonusStatus})
+                                            </span>
+                                          </div>
+                                          {r2.bonusStatus === 'Pending' && onVerifyReferral && (
+                                            <div className="flex gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => onVerifyReferral(r2, true)}
+                                                className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                              >
+                                                Verify ₹{r2.bonusAmount}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => onVerifyReferral(r2, false)}
+                                                className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
+                                              >
+                                                Reject
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {/* Level 3 Children */}
+                                        {lvl3Kids.length > 0 && (
+                                          <div className="pl-4 border-l-2 border-purple-500/40 space-y-1">
+                                            {lvl3Kids.map((r3) => (
+                                              <div
+                                                key={r3.id}
+                                                className="p-2 rounded bg-[#020817] border border-purple-400/20 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                              >
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                  <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                                                    LVL 3
+                                                  </span>
+                                                  <span className="font-semibold text-white">{r3.name}</span>
+                                                  <span className="font-mono text-[10px] text-slate-300">{r3.email || ''} {r3.phone || ''}</span>
+                                                  <span className="text-[10px] text-amber-300">
+                                                    ₹{r3.bonusAmount} ({r3.bonusStatus})
+                                                  </span>
+                                                </div>
+                                                {r3.bonusStatus === 'Pending' && onVerifyReferral && (
+                                                  <div className="flex gap-1.5">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => onVerifyReferral(r3, true)}
+                                                      className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                                                    >
+                                                      Verify ₹{r3.bonusAmount}
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => onVerifyReferral(r3, false)}
+                                                      className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                                                    >
+                                                      Reject
+                                                    </button>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+
+          {/* 8C. BONUS PROGRAM, TELEGRAM JOIN BONUS & MANUAL USER BONUS */}
+          {tab === 'bonuses' && (
+            <div className="space-y-5 text-xs">
+              <div className="oe-theme-card rounded-lg border border-indigo-400/30 bg-[#060d1b] p-5 space-y-4">
+                <h1 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Gift className="w-5 h-5 text-indigo-400" />
+                  Bonus Program Configuration &amp; Direct Rewards
+                </h1>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-200">New User Signup Bonus (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={state.settings.signupBonus ?? 5}
+                      onChange={(e) => onUpdateSettings({ signupBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white font-mono"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-200">Refer Friend Login Bonus (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={state.settings.referralBonus}
+                      onChange={(e) => onUpdateSettings({ referralBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white font-mono"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-200">Telegram Joining Bonus (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={state.settings.telegramBonus ?? 3}
+                      onChange={(e) => onUpdateSettings({ telegramBonus: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white font-mono"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Give Bonus to Any User */}
+              <div className="oe-theme-card rounded-lg border border-emerald-400/30 bg-[#060d1b] p-5 space-y-3">
+                <h2 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
+                  <Gift className="w-4 h-4" /> Send Bonus to Any User (Admin Gift Credit)
+                </h2>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <select
+                    value={bonusTargetUid}
+                    onChange={(e) => setBonusTargetUid(e.target.value)}
+                    className="px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white"
+                  >
+                    <option value="">-- Select Member --</option>
+                    {state.users
+                      .filter((u) => u.role !== 'admin')
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.email || u.phone || u.appId})
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    value={bonusAmountStr}
+                    onChange={(e) => setBonusAmountStr(e.target.value)}
+                    placeholder="Amount ₹"
+                    className="px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={bonusNote}
+                    onChange={(e) => setBonusNote(e.target.value)}
+                    placeholder="Bonus reason / note"
+                    className="px-3 py-2 rounded border border-sky-400/25 bg-[#030a17] text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={bonusGrantBusy || !bonusTargetUid || !onGrantManualBonus}
+                  onClick={async () => {
+                    const target = state.users.find((u) => u.id === bonusTargetUid);
+                    const amt = Number(bonusAmountStr);
+                    if (!target || !amt || amt <= 0) {
+                      onToast('Select user & valid amount > 0');
+                      return;
+                    }
+                    setBonusGrantBusy(true);
+                    try {
+                      await onGrantManualBonus?.({
+                        targetUser: target,
+                        amount: amt,
+                        note: bonusNote.trim() || 'Admin Bonus Credit',
+                      });
+                      setBonusTargetUid('');
+                    } finally {
+                      setBonusGrantBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+                >
+                  {bonusGrantBusy ? 'Crediting...' : 'Credit Bonus ₹ Now'}
+                </button>
+              </div>
+
+              {/* Telegram Bonus Claims & History */}
+              <div className="oe-theme-card rounded-lg border border-sky-400/25 bg-[#060d1b] overflow-hidden">
+                <div className="px-4 py-3 border-b border-sky-400/20 flex items-center justify-between">
+                  <h2 className="font-bold text-sm text-white">
+                    Telegram Joining Bonus &amp; Bonus Claims ({bonusClaimsList.length})
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
+                      <tr>
+                        <th className="p-3">User</th>
+                        <th className="p-3">Type</th>
+                        <th className="p-3">Telegram / Note</th>
+                        <th className="p-3 text-right">Amount</th>
+                        <th className="p-3">Status</th>
+                        <th className="p-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {bonusClaimsList.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-slate-400">
+                            Koi bonus claim/history abhi nahi hai.
+                          </td>
+                        </tr>
+                      ) : (
+                        bonusClaimsList.map((c) => (
+                          <tr key={c.id}>
+                            <td className="p-3">
+                              <div className="font-bold text-white">{c.userName}</div>
+                              <div className="text-[10px] text-sky-300">{c.userEmail || c.userId.slice(0, 8)}</div>
+                            </td>
+                            <td className="p-3 uppercase font-mono text-sky-300">{c.type.replace('_', ' ')}</td>
+                            <td className="p-3 text-slate-200">{c.telegramHandle || c.note || '—'}</td>
+                            <td className="p-3 text-right font-mono font-bold text-emerald-400">₹{c.amount.toFixed(2)}</td>
+                            <td className="p-3 font-bold">
+                              <span
+                                className={
+                                  c.status === 'Credited'
+                                    ? 'text-emerald-400'
+                                    : c.status === 'Rejected'
+                                    ? 'text-rose-400'
+                                    : 'text-amber-400'
+                                }
+                              >
+                                {c.status}
+                              </span>
+                            </td>
+                            <td className="p-3">
+                              {c.status === 'Pending' && onReviewBonusClaim ? (
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onReviewBonusClaim(c, true)}
+                                    className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                                  >
+                                    Verify &amp; Pay
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onReviewBonusClaim(c, false)}
+                                    className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-500">{c.reviewedAt || c.createdAt}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
           {tab === 'workers_create' && (
             <div className="max-w-lg oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Create Staff / Worker Account</h1>
@@ -3017,11 +3521,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               <div className="p-3.5 rounded-lg border border-emerald-400/35 bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Fingerprint className="w-4 h-4" /> Mantra MFS100 3-Shot Admin Finger Lock
+                    <Fingerprint className="w-4 h-4" /> Finger Verification 3-Shot Admin Lock (AES-256-GCM Encrypted)
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5">
-                    Status: <strong>{bioConfig?.enforceOnLogin ? 'Enabled ✅' : 'Disabled'}</strong> • Enrolled MFS100 Fingers:{' '}
-                    <strong>{bioConfig?.mfs100Fingers?.length || 0}</strong> (BG Removed + 2/3 Image Match)
+                    Status: <strong>{bioConfig?.enforceOnLogin ? 'Enabled ✅' : 'Disabled'}</strong> • Enrolled Fingers:{' '}
+                    <strong>{bioConfig?.mfs100Fingers?.length || 0}</strong> (BG Removed + 2/3 Image Match + Encrypted Vault)
                   </div>
                 </div>
                 <button
@@ -3029,7 +3533,64 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   onClick={() => navigate('finger_setup')}
                   className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
                 >
-                  Open MFS100 Setup →
+                  Open Finger Setup →
+                </button>
+              </div>
+              <div className="p-4 rounded-lg border border-indigo-400/35 bg-indigo-950/25 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-indigo-300 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4" /> 12-Digit Admin Desk Security Code
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      pin12Configured ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                    }`}
+                  >
+                    {pin12Configured ? '12-Digit Code Active (Salted SHA-256)' : 'Default Initial Code (121521)'}
+                  </span>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={pin12New}
+                    onChange={(e) => setPin12New(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                    placeholder="New 12-digit numeric code"
+                    className="px-3 py-1.5 rounded border border-indigo-400/30 bg-[#030a17] text-white font-mono"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={pin12Confirm}
+                    onChange={(e) => setPin12Confirm(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                    placeholder="Confirm 12-digit code"
+                    className="px-3 py-1.5 rounded border border-indigo-400/30 bg-[#030a17] text-white font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={pin12Saving}
+                  onClick={async () => {
+                    if (!/^\d{12}$/.test(pin12New) || pin12New !== pin12Confirm) {
+                      onToast('Dono inputs me exact matching 12 digits dalein.');
+                      return;
+                    }
+                    setPin12Saving(true);
+                    try {
+                      await saveAdmin12DigitPin(pin12New);
+                      setPin12Configured(true);
+                      setPin12New('');
+                      setPin12Confirm('');
+                      onToast('🔐 Permanent 12-Digit Admin Vault Code saved (SHA-256 Encrypted)!');
+                    } finally {
+                      setPin12Saving(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                >
+                  {pin12Saving ? 'Saving...' : pin12Configured ? 'Rotate 12-Digit Code' : 'Save 12-Digit Code'}
                 </button>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">

@@ -13,8 +13,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'face_verify.dart';
 import 'security_guard.dart';
+import 'admin_vault_and_bonus.dart';
 
-const int kAdminVersionEpoch = 2;
+const int kAdminVersionEpoch = 3;
 
 Uint8List? decodeDataUrlBytes(dynamic raw) {
   final str = (raw ?? '').toString().trim();
@@ -627,6 +628,7 @@ class _AdminFaceLockGate extends StatefulWidget {
 class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
   bool _loading = true;
   bool _unlocked = false;
+  bool _pinUnlocked = false;
   EnrolledAdminFace? _enrolledFace;
   String? _error;
   bool _showPasswordUnlock = false;
@@ -707,20 +709,25 @@ class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
       return const Scaffold(body: Center(child: CircularProgressIndicator(color: kSky)));
     }
     if (_unlocked || _enrolledFace == null) {
+      if (!_pinUnlocked) {
+        return AdminVaultPinGateScreen(
+          onUnlocked: () => setState(() => _pinUnlocked = true),
+          onSignOut: () => FirebaseAuth.instance.signOut(),
+        );
+      }
       return AdminCommandShell(
         adminUser: widget.adminUser,
         onLockApp: () async {
           final latest = await AdminFaceStorage.loadFromCloudAndSyncCache();
           if (!mounted) return;
           if (latest == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Pehle Settings -> Admin Face Setup me apna Face register karein.')),
-            );
+            setState(() => _pinUnlocked = false);
             return;
           }
           setState(() {
             _enrolledFace = latest;
             _unlocked = false;
+            _pinUnlocked = false;
             _showPasswordUnlock = false;
             _error = null;
           });
@@ -1178,6 +1185,8 @@ enum AdminSection {
   withdrawals,
   users,
   tasks,
+  referrals,
+  bonuses,
   flags,
   warnings,
   tickets,
@@ -1214,6 +1223,8 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   List<Map<String, dynamic>> _users = [];
   List<Map<String, dynamic>> _tasks = [];
   List<Map<String, dynamic>> _complaints = [];
+  List<Map<String, dynamic>> _referrals = [];
+  List<Map<String, dynamic>> _bonusClaims = [];
   List<Map<String, dynamic>> _notices = [];
   List<Map<String, dynamic>> _recycleBin = [];
   Map<String, dynamic> _portalSettings = {};
@@ -1349,6 +1360,14 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
       if (mounted) setState(() => _complaints = list);
     }));
+    _subs.add(db.collection('referrals').limit(300).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _referrals = list);
+    }));
+    _subs.add(db.collection('bonusClaims').limit(250).snapshots().listen((snap) {
+      final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
+      if (mounted) setState(() => _bonusClaims = list);
+    }));
     _subs.add(db.collection('notices').limit(100).snapshots().listen((snap) {
       final list = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList()..sort(sortCreatedDesc);
       if (mounted) setState(() => _notices = list);
@@ -1459,6 +1478,10 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         return 'Registered Users';
       case AdminSection.tasks:
         return 'Task Manager';
+      case AdminSection.referrals:
+        return '3-Level Referral Tree';
+      case AdminSection.bonuses:
+        return 'Bonus Program & Claims';
       case AdminSection.flags:
         return 'Flags & Duplicates Tree';
       case AdminSection.warnings:
@@ -1603,6 +1626,8 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
 
   Widget _buildExecutiveDrawer(int pendingSubs, int pendingWd, int openTickets) {
     final warnedUsers = _users.where((u) => (u['adminWarning'] ?? '').toString().trim().isNotEmpty).length;
+    final pendingRefCount = _referrals.where((r) => (r['bonusStatus'] ?? 'Pending').toString() == 'Pending').length;
+    final pendingBonusCount = _bonusClaims.where((b) => (b['status'] ?? 'Pending').toString() == 'Pending').length;
     return Drawer(
       backgroundColor: kCardSubtle,
       child: SafeArea(
@@ -1634,6 +1659,8 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
             _drawerTile(AdminSection.withdrawals, Icons.payments, 'Withdrawal Payouts', badge: pendingWd, badgeColor: kSky),
             _drawerTile(AdminSection.users, Icons.people, 'Registered Users (${_users.length})'),
             _drawerTile(AdminSection.tasks, Icons.assignment, 'Task Manager (${_tasks.length})'),
+            _drawerTile(AdminSection.referrals, Icons.account_tree_outlined, 'Referral Tree (3-Lvl)', badge: pendingRefCount, badgeColor: kEmerald),
+            _drawerTile(AdminSection.bonuses, Icons.card_giftcard, 'Bonus Program', badge: pendingBonusCount, badgeColor: kAmber),
             const Divider(color: kBorderBlue, height: 18),
             _drawerTile(AdminSection.flags, Icons.account_tree, 'Flags & Duplicates Tree', badgeColor: kRose),
             _drawerTile(AdminSection.warnings, Icons.warning_amber, 'Warnings List', badge: warnedUsers, badgeColor: kAmber),
@@ -1712,6 +1739,10 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         return _UsersAdminTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
       case AdminSection.tasks:
         return _TaskManagerTab(tasks: _tasks);
+      case AdminSection.referrals:
+        return AdminReferralTreeTab(referrals: _referrals, users: _users);
+      case AdminSection.bonuses:
+        return AdminBonusProgramTab(portalSettings: _portalSettings, users: _users, bonusClaims: _bonusClaims);
       case AdminSection.flags:
         return _FlagsTreeTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
       case AdminSection.warnings:
@@ -4291,6 +4322,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        const Admin12DigitPinManagerCard(),
         // ADMIN FACE SECURITY & GUIDED LIVENESS SETUP CARD
         Container(
           padding: const EdgeInsets.all(14),
@@ -4481,8 +4513,8 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
       final q = token != null && token.isNotEmpty ? '?auth=$token' : '';
       final uUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json$q');
       final aUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json$q');
-      final uRes = await http.put(uUrl, body: jsonEncode({'version': userVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $userVer available with Native OTA Updater, Bank 25% Tax Withdrawals, Face Check & VPN Shield.'}));
-      final aRes = await http.put(aUrl, body: jsonEncode({'version': adminVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $adminVer available with Native OTA Updater, Batched Recycle Bin & Face Audit.'}));
+      final uRes = await http.put(uUrl, body: jsonEncode({'version': userVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $userVer: Native OTA Updater, Signup Bonus, ₹2 Refer-on-Login, Telegram Bonus, Bank 25% Tax & VPN Shield.'}));
+      final aRes = await http.put(aUrl, body: jsonEncode({'version': adminVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $adminVer: 12-Digit Encrypted Vault PIN, 3-Level Referral Tree, Bonus Program & Native OTA.'}));
       if (mounted) {
         final msg = (uRes.statusCode == 200 && aRes.statusCode == 200)
             ? 'Synced to BOTH Firestore & RTDB ($userVer / $adminVer)!'

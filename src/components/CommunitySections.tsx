@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Copy, ExternalLink, Lock, Send, Unlock } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Gift, Lock, Send, Unlock, Users } from 'lucide-react';
 import { COMPLAINT_CATEGORIES, PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
   AffiliateVideo,
   AppSettings,
+  BonusClaimRecord,
   ComplaintTicket,
   ReferralEntry,
   UserAccount,
@@ -14,6 +15,8 @@ interface ReferSectionProps {
   user: UserAccount;
   settings: AppSettings;
   referrals: ReferralEntry[];
+  bonusClaims?: BonusClaimRecord[];
+  onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
   onToast: (msg: string) => void;
 }
 
@@ -21,9 +24,23 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
   user,
   settings,
   referrals,
+  bonusClaims = [],
+  onSubmitTelegramBonus,
   onToast,
 }) => {
   const refLink = `https://onlineearning.cv/?ref=${user.referralCode}`;
+  const [tgHandle, setTgHandle] = useState('');
+  const [claimingTg, setClaimingTg] = useState(false);
+
+  const pendingRefBonus = referrals
+    .filter((r) => r.bonusStatus === 'Pending')
+    .reduce((s, r) => s + r.bonusAmount, 0);
+  const creditedRefBonus = referrals
+    .filter((r) => r.bonusStatus === 'Credited')
+    .reduce((s, r) => s + r.bonusAmount, 0);
+  const tgClaim = bonusClaims.find((c) => c.type === 'telegram_join');
+  const tgBonusAmt = Number(settings.telegramBonus ?? 3);
+  const signupBonusAmt = Number(settings.signupBonus ?? 5);
 
   const copyText = async (txt: string, label: string) => {
     try {
@@ -34,26 +51,67 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
     onToast(`${label} copied`);
   };
 
+  const handleTgClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitTelegramBonus) return;
+    const clean = tgHandle.trim();
+    if (clean.length < 3) {
+      onToast('Enter your Telegram @username or mobile number after joining.');
+      return;
+    }
+    setClaimingTg(true);
+    try {
+      const err = await onSubmitTelegramBonus(clean);
+      if (err) onToast(err);
+      else setTgHandle('');
+    } finally {
+      setClaimingTg(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-xl">
             <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
-              Invite &amp; Earn Program
+              Invite, Login &amp; Bonus Program
             </p>
             <h2 className="font-display text-2xl font-bold text-white dark:text-white mt-0.5">
-              Refer Friends, Earn Unlimited ₹
+              Refer Friends — ₹{settings.referralBonus.toFixed(0)} Per Login
             </h2>
             <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
-              Share your unique referral link or code. The ₹{settings.referralBonus.toFixed(2)} bonus credits to your wallet once your referred friend completes at least 2 verified tasks.
+              Jab aapka friend aapke link/code se Signup karke Login karta hai, ₹{settings.referralBonus.toFixed(2)} turant Balance mein &ldquo;Pending Verification&rdquo; dikhta hai. Admin 3-Level Tree verify karne ke baad yeh withdrawable ban jata hai.
             </p>
           </div>
           <div className="p-4 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/20 dark:border-sky-400/20 text-right shrink-0">
-            <p className="text-xs text-slate-400 dark:text-slate-400">Bonus Per Referral</p>
+            <p className="text-xs text-slate-400 dark:text-slate-400">Per Friend Login</p>
             <p className="font-mono-nums text-2xl font-bold text-[#059669] dark:text-emerald-400">
               {formatINR(settings.referralBonus)}
             </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+          <div className="rounded-md bg-[#030a17] border border-sky-400/20 p-3.5">
+            <p className="text-[11px] text-slate-400">Total Friends Joined</p>
+            <p className="font-mono-nums text-lg font-bold text-white mt-0.5 flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-sky-400" /> {referrals.length}
+            </p>
+          </div>
+          <div className="rounded-md bg-[#030a17] border border-amber-400/30 p-3.5">
+            <p className="text-[11px] text-amber-300">Pending Admin Verification</p>
+            <p className="font-mono-nums text-lg font-bold text-amber-400 mt-0.5">
+              {formatINR(pendingRefBonus)}
+            </p>
+            <p className="text-[10px] text-slate-400">Shown in Balance • Unlocks on verify</p>
+          </div>
+          <div className="rounded-md bg-[#030a17] border border-emerald-400/30 p-3.5">
+            <p className="text-[11px] text-emerald-300">Verified &amp; Withdrawable</p>
+            <p className="font-mono-nums text-lg font-bold text-emerald-400 mt-0.5">
+              {formatINR(creditedRefBonus)}
+            </p>
+            <p className="text-[10px] text-slate-400">Signup Bonus: {formatINR(signupBonusAmt)}</p>
           </div>
         </div>
 
@@ -95,10 +153,72 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
         </div>
       </div>
 
+      {/* Telegram Joining Bonus Card */}
+      <div className="bg-[#060d1b] border border-sky-400/25 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-sky-400 flex items-center gap-1.5">
+              <Gift className="w-4 h-4" /> Telegram Joining Bonus Program
+            </p>
+            <h3 className="font-display text-base font-bold text-white mt-0.5">
+              Join Official Telegram &amp; Claim {formatINR(tgBonusAmt)} Bonus
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Telegram channel join karne ke baad apna @username yahan submit karein. Admin verify karte hi bonus credit hoga.
+            </p>
+          </div>
+          <a
+            href={PORTAL_CONFIG.tgChannel}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3.5 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            Open Telegram <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        {tgClaim && tgClaim.status !== 'Rejected' ? (
+          <div className="p-3 rounded-md bg-[#030a17] border border-emerald-400/30 flex items-center justify-between gap-3 text-xs">
+            <span className="text-slate-200 inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              Telegram Handle: <strong className="text-white">{tgClaim.telegramHandle || 'Submitted'}</strong>
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded font-bold ${
+                tgClaim.status === 'Credited'
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {tgClaim.status === 'Credited' ? `Credited ${formatINR(tgClaim.amount)}` : 'Pending Verify'}
+            </span>
+          </div>
+        ) : (
+          <form onSubmit={handleTgClaim} className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={tgHandle}
+              onChange={(e) => setTgHandle(e.target.value)}
+              placeholder="@YourTelegramUsername"
+              className="flex-1 min-w-[200px] h-10 px-3 rounded-md bg-[#030a17] border border-sky-400/25 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+            <button
+              type="submit"
+              disabled={claimingTg}
+              className="h-10 px-4 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {claimingTg ? 'Submitting...' : `Claim ₹${tgBonusAmt} Bonus`}
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Referred Friends & Contact Details */}
       <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20">
+        <div className="px-5 py-3.5 border-b border-sky-400/20 dark:border-sky-400/20 flex items-center justify-between">
           <h3 className="font-display text-sm font-bold text-white dark:text-white">
-            Your Referred Friends
+            Your Referred Friends &amp; Contact Details ({referrals.length})
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -106,30 +226,112 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
             <thead className="bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-300 dark:text-slate-400 border-b border-sky-400/20 dark:border-sky-400/20">
               <tr>
                 <th className="px-4 py-3">Friend</th>
-                <th className="px-4 py-3">Joined</th>
-                <th className="px-4 py-3 text-right">Verified Tasks</th>
+                <th className="px-4 py-3">Contact Details</th>
+                <th className="px-4 py-3">Login Activity</th>
                 <th className="px-4 py-3 text-right">Bonus</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Verification</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-sky-400/15">
-              {referrals.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-4 py-3 font-semibold text-white dark:text-white">{r.name}</td>
-                  <td className="px-4 py-3 font-mono-nums text-xs text-slate-400 dark:text-slate-400">{r.joinedAt}</td>
-                  <td className="px-4 py-3 text-right font-mono-nums">{r.tasksCompleted} / 2</td>
-                  <td className="px-4 py-3 text-right font-mono-nums font-semibold">₹{r.bonusAmount.toFixed(2)}</td>
-                  <td className="px-4 py-3">
-                    <span className={`text-xs font-semibold ${r.bonusStatus === 'Credited' ? 'text-[#059669] dark:text-emerald-400' : 'text-[#D97706] dark:text-amber-400'}`}>
-                      {r.bonusStatus}
-                    </span>
+              {referrals.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-400">
+                    Abhi tak kisi friend ne aapke referral link se login nahi kiya hai.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                referrals.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-white">{r.name || 'Friend'}</div>
+                      <div className="text-[11px] font-mono-nums text-slate-400">Joined {r.joinedAt}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="text-sky-300 font-mono-nums">{r.email || 'Email pending'}</div>
+                      <div className="text-emerald-300 font-mono-nums">{r.phone || 'Mobile pending'}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <span className="text-emerald-400 font-semibold">
+                        {r.loggedIn === false ? 'Pending Login' : 'Logged In ✅'}
+                      </span>
+                      <div className="text-[10px] text-slate-400">{r.loggedInAt || r.joinedAt}</div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono-nums font-bold text-white">
+                      ₹{r.bonusAmount.toFixed(2)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`text-xs font-semibold ${
+                          r.bonusStatus === 'Credited'
+                            ? 'text-emerald-400'
+                            : r.bonusStatus === 'Rejected'
+                            ? 'text-rose-400'
+                            : 'text-amber-400'
+                        }`}
+                      >
+                        {r.bonusStatus === 'Credited'
+                          ? 'Verified (Withdrawable)'
+                          : r.bonusStatus === 'Rejected'
+                          ? 'Rejected'
+                          : 'Pending Verification'}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Bonus Ledger History */}
+      {bonusClaims.length > 0 && (
+        <div className="bg-[#060d1b] border border-sky-400/25 rounded-lg overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-sky-400/20">
+            <h3 className="font-display text-sm font-bold text-white">
+              Bonus &amp; Rewards Ledger ({bonusClaims.length})
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-[#030a17] text-xs font-semibold text-slate-300 border-b border-sky-400/20">
+                <tr>
+                  <th className="px-4 py-2.5">Type</th>
+                  <th className="px-4 py-2.5">Details</th>
+                  <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sky-400/15 text-xs">
+                {bonusClaims.map((b) => (
+                  <tr key={b.id}>
+                    <td className="px-4 py-2.5 font-semibold text-sky-300 uppercase">{b.type.replace('_', ' ')}</td>
+                    <td className="px-4 py-2.5 text-slate-200">{b.note || b.telegramHandle || '—'}</td>
+                    <td className="px-4 py-2.5 text-right font-mono-nums font-bold text-emerald-400">
+                      +₹{b.amount.toFixed(2)}
+                    </td>
+                    <td className="px-4 py-2.5 font-semibold">
+                      <span
+                        className={
+                          b.status === 'Credited'
+                            ? 'text-emerald-400'
+                            : b.status === 'Rejected'
+                            ? 'text-rose-400'
+                            : 'text-amber-400'
+                        }
+                      >
+                        {b.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono-nums text-slate-400">{b.createdAt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

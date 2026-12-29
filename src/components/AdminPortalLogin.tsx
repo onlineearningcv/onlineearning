@@ -18,6 +18,7 @@ import { ADMIN_EMAIL } from '../firebase';
 import {
   captureMfs100Finger,
   discoverMfs100Service,
+  matchMfs100LiveFinger,
   verifyAgainstSavedMfs100Fingers,
   type Mfs100CaptureResult,
   type Mfs100DeviceInfo,
@@ -144,6 +145,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
   const [mfsModalOpen, setMfsModalOpen] = useState(false);
   const [capturedBio, setCapturedBio] = useState<Mfs100CaptureResult | null>(null);
   const [shotScorecard, setShotScorecard] = useState<Mfs100ShotEvaluation[] | null>(null);
+  const [verifyStage, setVerifyStage] = useState<string | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -303,11 +305,13 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     }
 
     setSubmitting(true);
+    setVerifyStage('Starting Dual-Layer Biometric Verification...');
     try {
       const res = await verifyAgainstSavedMfs100Fingers(
         capturedBio.baseUrl,
         capturedBio,
-        mfsFingers
+        mfsFingers,
+        (stageMsg) => setVerifyStage(stageMsg)
       );
       setShotScorecard(res.shotResults);
 
@@ -328,6 +332,70 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
       );
     } finally {
       setSubmitting(false);
+      setVerifyStage(null);
+    }
+  };
+
+  const handleDirectLiveMatch = async () => {
+    setErrorMsg(null);
+    setShotScorecard(null);
+    if (!mfsDevice || !mfsDevice.ready) {
+      await handleVerifyMfs100Device();
+      return;
+    }
+    const mfsFingers = bioConfig?.mfs100Fingers || [];
+    if (!mfsFingers.length) {
+      setErrorMsg('Database me koi saved Finger Verification profile nahi hai.');
+      return;
+    }
+    setSubmitting(true);
+    setVerifyStage('Step 1/3: Scanning finger directly on hardware (/match)...');
+    try {
+      let liveSdkMatchedFinger: (typeof mfsFingers)[number] | null = null;
+      for (const f of mfsFingers) {
+        const tmpl = f.samples?.[0]?.isoTemplate || f.isoTemplate;
+        if (!tmpl) continue;
+        const mRes = await matchMfs100LiveFinger(mfsDevice.baseUrl, tmpl, 12);
+        if (mRes.ok && mRes.matched) {
+          liveSdkMatchedFinger = f;
+          break;
+        }
+      }
+      if (!liveSdkMatchedFinger) {
+        setErrorMsg('❌ Direct Live Match (/match) failed — Wrong finger placed on scanner.');
+        return;
+      }
+      setVerifyStage('Step 2/3: Running BG-Removal & Ridge Alignment Texture Check...');
+      const cap = await captureMfs100Finger(mfsDevice.baseUrl, 12);
+      if (!cap.success) {
+        setErrorMsg(`Texture Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+        return;
+      }
+      setCapturedBio(cap);
+      const dualRes = await verifyAgainstSavedMfs100Fingers(
+        cap.baseUrl,
+        cap,
+        [liveSdkMatchedFinger],
+        (stageMsg) => setVerifyStage(`Step 3/3: ${stageMsg}`)
+      );
+      setShotScorecard(dualRes.shotResults);
+      if (!dualRes.matched || !dualRes.matchedFinger) {
+        setErrorMsg(
+          dualRes.error ||
+            '❌ Texture Alignment Check fail — Finger image stored shots se match nahi hui.'
+        );
+        return;
+      }
+      const summary = `${dualRes.matchedFinger.fingerSlotLabel} (SDK+Texture ${dualRes.passedCount}/${dualRes.totalShots} • ${dualRes.avgImageScorePct}%)`;
+      await onStage2BiometricUnlock?.(
+        cap.serialNo || mfsDevice.serialNo || 'MFS100',
+        dualRes.matchedFinger.fingerSlotLabel,
+        dualRes.matchedFinger.id,
+        summary
+      );
+    } finally {
+      setSubmitting(false);
+      setVerifyStage(null);
     }
   };
 
@@ -707,33 +775,51 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={mfsCapturing || submitting || busy}
-                        onClick={handleCaptureMfs100}
-                        className={`w-full py-3 rounded-xl text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
-                          capturedBio
-                            ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/50'
-                            : 'bg-sky-600 hover:bg-sky-500 border-sky-400/50'
-                        }`}
-                      >
-                        {mfsCapturing ? (
-                          <>
-                            <RefreshCw className="w-4 h-4 animate-spin" />
-                            {isHi ? 'फिंगर स्कैन व BG Remove हो रहा है...' : 'Capturing & Auto-Aligning...'}
-                          </>
-                        ) : capturedBio ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4" />
-                            {isHi ? 'फिंगर कैप्चर हुई — Verify & Unlock दबाएँ' : 'Finger Captured — Re-Scan'}
-                          </>
-                        ) : (
-                          <>
-                            <Fingerprint className="w-4 h-4" />
-                            {isHi ? 'फिंगर कैप्चर करें' : 'Capture Finger'}
-                          </>
-                        )}
-                      </button>
+                      {verifyStage && (
+                        <div className="rounded-xl border border-indigo-400/50 bg-indigo-950/60 px-3 py-2 text-[11px] font-semibold text-indigo-200 flex items-center gap-2">
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400 shrink-0" />
+                          <span>{verifyStage}</span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2">
+                        <button
+                          type="button"
+                          disabled={mfsCapturing || submitting || busy}
+                          onClick={handleCaptureMfs100}
+                          className={`w-full py-3 rounded-xl text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
+                            capturedBio
+                              ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/50'
+                              : 'bg-sky-600 hover:bg-sky-500 border-sky-400/50'
+                          }`}
+                        >
+                          {mfsCapturing ? (
+                            <>
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              {isHi ? 'फिंगर स्कैन व BG Remove हो रहा है...' : 'Capturing & Auto-Aligning...'}
+                            </>
+                          ) : capturedBio ? (
+                            <>
+                              <CheckCircle2 className="w-4 h-4" />
+                              {isHi ? 'फिंगर कैप्चर हुई — Verify & Unlock दबाएँ' : 'Finger Captured — Re-Scan'}
+                            </>
+                          ) : (
+                            <>
+                              <Fingerprint className="w-4 h-4" />
+                              {isHi ? 'फिंगर कैप्चर करें' : 'Capture Finger'}
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={mfsCapturing || submitting || busy}
+                          onClick={handleDirectLiveMatch}
+                          className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1.5 border border-emerald-400/40 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          {isHi ? 'डायरेक्ट SDK + इमेज डुअल वेरीफाई' : 'One-Click Direct Dual Verify (/match + Texture)'}
+                        </button>
+                      </div>
                     </div>
                   )}
 

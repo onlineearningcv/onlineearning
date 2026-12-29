@@ -46,6 +46,7 @@ interface WalletSectionProps {
   user: UserAccount;
   settings: AppSettings;
   withdrawals: WithdrawalRecord[];
+  pendingReferralBonus?: number;
   methodAvailability?: MethodAvailability;
   onSavePayment: (details: Partial<SavedPaymentDetails>) => void;
   onRequestWithdrawal: (payload: {
@@ -78,6 +79,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
   user,
   settings,
   withdrawals,
+  pendingReferralBonus = 0,
   methodAvailability = DEFAULT_AVAILABILITY,
   onSavePayment,
   onRequestWithdrawal,
@@ -343,7 +345,11 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
           <p className="font-mono-nums text-2xl font-bold text-[#0D9488] dark:text-teal-400 mt-1">
             {formatINR(user.balance)}
           </p>
-          <p className="text-[11px] text-slate-400 mt-1">Includes reserve for 25% withdrawal tax</p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            {pendingReferralBonus > 0
+              ? `+ ${formatINR(pendingReferralBonus)} Referral Verify Pending (Total Showing ${formatINR(user.balance + pendingReferralBonus)})`
+              : 'Includes reserve for 25% withdrawal tax'}
+          </p>
         </div>
         <div className="oe-theme-card bg-[#060d1b] border border-sky-400/25 rounded-lg p-5">
           <p className="text-xs font-medium text-slate-400">Pending Hold Balance</p>

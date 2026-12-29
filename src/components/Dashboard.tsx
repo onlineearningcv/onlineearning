@@ -26,6 +26,7 @@ import { createInitialState, formatINR } from '../store/portalStore';
 import type {
   AffiliateVideo,
   AppSettings,
+  BonusClaimRecord,
   ComplaintTicket,
   DashboardTab,
   ReferralEntry,
@@ -54,6 +55,7 @@ interface DashboardProps {
   complaints: ComplaintTicket[];
   referrals: ReferralEntry[];
   affiliateVideos: AffiliateVideo[];
+  bonusClaims?: BonusClaimRecord[];
   specialConfig: SpecialTaskConfig;
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
@@ -106,6 +108,7 @@ interface DashboardProps {
     url: string;
     views: number;
   }) => void;
+  onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
   onMarkMobileVerified: (phone: string) => void;
@@ -200,14 +203,19 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
     const derivedAvailable = Math.max(0, approvedEarnings - (pendingWithdraw + totalWithdrawn));
     // Reconcile smoothly with Firestore balance while never double-spending pending withdrawals
     const available = Math.min(user.balance, Math.max(derivedAvailable, user.balance));
+    const pendingReferral = props.referrals
+      .filter((r) => r.bonusStatus === 'Pending')
+      .reduce((acc, r) => acc + r.bonusAmount, 0);
     return {
       available,
+      pendingReferral,
+      totalDisplayBalance: available + pendingReferral,
       lifetimeEarned: Math.max(user.totalEarned, approvedEarnings),
       pendingVerify,
       pendingWithdraw,
       totalWithdrawn,
     };
-  }, [mySubs, myWds, user.balance, user.totalEarned]);
+  }, [mySubs, myWds, props.referrals, user.balance, user.totalEarned]);
 
   const filteredSubs =
     historyFilter === 'all' ? mySubs : mySubs.filter((s) => s.status === historyFilter);
@@ -432,8 +440,13 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       Welcome back, {user.name.split(' ')[0]} · Anti-Double-Withdrawal Ledger
                     </p>
                     <p className="font-mono-nums text-4xl font-bold tracking-tight mt-1">
-                      {formatINR(ledger.available)}
+                      {formatINR(ledger.totalDisplayBalance)}
                     </p>
+                    {ledger.pendingReferral > 0 && (
+                      <p className="text-[11px] font-semibold text-amber-300 mt-1">
+                        Withdrawable: {formatINR(ledger.available)} + Pending Ref Verification: {formatINR(ledger.pendingReferral)}
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={handleCopyAppId}
@@ -576,6 +589,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               user={user}
               settings={settings}
               withdrawals={withdrawals}
+              pendingReferralBonus={ledger.pendingReferral}
               methodAvailability={props.methodAvailability}
               onSavePayment={props.onSavePayment}
               onRequestWithdrawal={props.onRequestWithdrawal}
@@ -855,6 +869,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               user={user}
               settings={settings}
               referrals={props.referrals}
+              bonusClaims={props.bonusClaims}
+              onSubmitTelegramBonus={props.onSubmitTelegramBonus}
               onToast={onToast}
             />
           )}

@@ -25,10 +25,12 @@ import {
 } from '../firebase';
 import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import { normalizeBankAccountKey } from '../data/indianBanks';
+import { decryptAdminVaultJson, encryptAdminVaultJson } from './adminCrypto';
 import type {
   AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
+  BonusClaimRecord,
   ComplaintTicket,
   ContactMessage,
   Mfs100FingerSample,
@@ -168,12 +170,50 @@ async function ensureUserProfileInternal(
     ? clampStr(pendingReferralCode.toUpperCase().replace(/[^A-Z0-9]/g, ''), 24)
     : '';
 
+  let cfgSignupBonus: number = PORTAL_CONFIG.signupBonus ?? 5;
+  let cfgReferralBonus: number = PORTAL_CONFIG.referralBonus ?? 2;
+  try {
+    const cfgSnap = await getDoc(doc(db, 'settings', 'portal'));
+    if (cfgSnap.exists()) {
+      const cfg = cfgSnap.data();
+      if (typeof cfg.signupBonus === 'number' && cfg.signupBonus >= 0 && cfg.signupBonus <= 50) {
+        cfgSignupBonus = cfg.signupBonus;
+      }
+      if (typeof cfg.referralBonus === 'number' && cfg.referralBonus >= 0 && cfg.referralBonus <= 10) {
+        cfgReferralBonus = cfg.referralBonus;
+      }
+    }
+  } catch {
+    // fallback to PORTAL_CONFIG defaults
+  }
+
+  let refLookup: { level1Uid: string; level2Uid: string; level3Uid: string } | null = null;
+  if (cleanRef) {
+    try {
+      const refCodeSnap = await getDoc(doc(db, 'referralCodes', cleanRef));
+      if (refCodeSnap.exists()) {
+        const rd = refCodeSnap.data();
+        const l1 = String(rd.uid || '');
+        if (l1 && l1 !== uid) {
+          refLookup = {
+            level1Uid: l1,
+            level2Uid: String(rd.level1Uid || ''),
+            level3Uid: String(rd.level2Uid || ''),
+          };
+        }
+      }
+    } catch {
+      // ignore invalid or offline referral code lookup
+    }
+  }
+
   const userRef = doc(db, 'users', uid);
   const privRef = doc(db, 'users', uid, 'private', 'info');
 
   let txResult: {
     userData: Record<string, unknown>;
     privData: Record<string, unknown>;
+    isNewProfile: boolean;
   };
 
   try {
@@ -183,18 +223,22 @@ async function ensureUserProfileInternal(
 
       let userData: Record<string, unknown>;
       let privData: Record<string, unknown>;
+      let isNewProfile = false;
 
       if (!profileSnap.exists()) {
+        isNewProfile = true;
+        const initBalance = isAdmin ? 0 : cfgSignupBonus;
         const newDoc = {
           uid,
           appId,
           name: displayName,
           ...(safeEmail ? { email: safeEmail } : {}),
           ...(safePhone ? { phone: safePhone } : {}),
-          balance: 0,
-          totalEarned: 0,
+          balance: initBalance,
+          totalEarned: initBalance,
           referralCode: refCode,
           ...(cleanRef ? { referredBy: cleanRef } : {}),
+          ...(refLookup?.level1Uid ? { referredByUid: refLookup.level1Uid } : {}),
           verifiedGmails: 0,
           activeReferrals: 0,
           specialLoginBoxes: [] as number[],
@@ -209,6 +253,48 @@ async function ensureUserProfileInternal(
           updatedAt: serverTimestamp(),
         };
         tx.set(userRef, newDoc);
+        tx.set(doc(db, 'referralCodes', refCode), {
+          uid,
+          code: refCode,
+          name: displayName,
+          level1Uid: refLookup?.level1Uid || '',
+          level2Uid: refLookup?.level2Uid || '',
+          createdAt: serverTimestamp(),
+        });
+        if (initBalance > 0) {
+          tx.set(doc(db, 'bonusClaims', `SIGNUP-${uid}`), {
+            userId: uid,
+            userName: displayName,
+            ...(safeEmail ? { userEmail: safeEmail } : {}),
+            type: 'signup',
+            amount: initBalance,
+            note: 'New User Welcome Signup Bonus',
+            status: 'Credited',
+            createdAt: nowLabel(),
+            reviewedAt: nowLabel(),
+            createdAtServer: serverTimestamp(),
+          });
+        }
+        if (refLookup && refLookup.level1Uid !== uid) {
+          tx.set(doc(db, 'referrals', `REF-${uid}`), {
+            referrerId: refLookup.level1Uid,
+            referredUid: uid,
+            level1Uid: refLookup.level1Uid,
+            level2Uid: refLookup.level2Uid,
+            level3Uid: refLookup.level3Uid,
+            name: displayName,
+            email: safeEmail,
+            phone: safePhone,
+            loggedIn: true,
+            loggedInAt: nowLabel(),
+            joinedAt,
+            tasksCompleted: 0,
+            bonusStatus: 'Pending',
+            bonusAmount: cfgReferralBonus,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
         userData = { ...newDoc };
       } else {
         userData = profileSnap.data() as Record<string, unknown>;
@@ -249,10 +335,43 @@ async function ensureUserProfileInternal(
         }
       }
 
-      return { userData, privData };
+      return { userData, privData, isNewProfile };
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `${userPath} (or ${privatePath})`);
+  }
+
+  // Ensure legacy user's referral code is indexed & update login/contact metadata for referred users
+  const existingCode = String(txResult.userData.referralCode || '');
+  if (existingCode) {
+    getDoc(doc(db, 'referralCodes', existingCode))
+      .then((s) => {
+        if (!s.exists()) {
+          setDoc(doc(db, 'referralCodes', existingCode), {
+            uid,
+            code: existingCode,
+            name: String(txResult.userData.name || displayName),
+            level1Uid: '',
+            level2Uid: '',
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+  if (!txResult.isNewProfile && txResult.userData.referredBy) {
+    updateDoc(doc(db, 'referrals', `REF-${uid}`), {
+      name: String(txResult.userData.name || displayName),
+      ...(safeEmail || txResult.privData.email
+        ? { email: String(txResult.privData.email || safeEmail) }
+        : {}),
+      ...(safePhone || txResult.privData.phone
+        ? { phone: String(txResult.privData.phone || safePhone) }
+        : {}),
+      loggedIn: true,
+      loggedInAt: nowLabel(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
   }
 
   return {
@@ -551,7 +670,9 @@ export async function fetchPublicPortalData(): Promise<{
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 25),
-        referralBonus: Number(s.referralBonus || 5),
+        referralBonus: Number(s.referralBonus ?? 2),
+        signupBonus: Number(s.signupBonus ?? 5),
+        telegramBonus: Number(s.telegramBonus ?? 3),
         siteLook: 'govt',
         versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
       };
@@ -1214,8 +1335,8 @@ export function subscribeReferrals(
   onData: (items: ReferralEntry[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'referrals'), limit(100))
-    : query(collection(db, 'referrals'), where('referrerId', '==', uid), limit(50));
+    ? query(collection(db, 'referrals'), limit(300))
+    : query(collection(db, 'referrals'), where('referrerId', '==', uid), limit(100));
 
   return onSnapshot(
     q,
@@ -1225,16 +1346,66 @@ export function subscribeReferrals(
         return {
           id: d.id,
           referrerId: String(x.referrerId || ''),
+          referredUid: x.referredUid ? String(x.referredUid) : undefined,
+          level1Uid: x.level1Uid ? String(x.level1Uid) : String(x.referrerId || ''),
+          level2Uid: x.level2Uid ? String(x.level2Uid) : '',
+          level3Uid: x.level3Uid ? String(x.level3Uid) : '',
           name: String(x.name || ''),
+          email: x.email ? String(x.email) : undefined,
+          phone: x.phone ? String(x.phone) : undefined,
+          loggedIn: Boolean(x.loggedIn ?? true),
+          loggedInAt: x.loggedInAt ? String(x.loggedInAt) : undefined,
           joinedAt: String(x.joinedAt || ''),
           tasksCompleted: Number(x.tasksCompleted || 0),
-          bonusStatus: x.bonusStatus as ReferralEntry['bonusStatus'],
-          bonusAmount: Number(x.bonusAmount || 5),
+          bonusStatus: (x.bonusStatus || 'Pending') as ReferralEntry['bonusStatus'],
+          bonusAmount: Number(x.bonusAmount ?? 2),
+          verifiedAt: x.verifiedAt ? String(x.verifiedAt) : undefined,
         };
       });
       onData(items);
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'referrals')
+  );
+}
+
+export function subscribeBonusClaims(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: BonusClaimRecord[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'bonusClaims'), limit(250))
+    : query(collection(db, 'bonusClaims'), where('userId', '==', uid), limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            userId: String(x.userId || ''),
+            userName: String(x.userName || 'Member'),
+            userEmail: x.userEmail ? String(x.userEmail) : undefined,
+            type: (x.type || 'admin_gift') as BonusClaimRecord['type'],
+            amount: Number(x.amount ?? 0),
+            telegramHandle: x.telegramHandle ? String(x.telegramHandle) : undefined,
+            note: x.note ? String(x.note) : undefined,
+            status: (x.status || 'Pending') as BonusClaimRecord['status'],
+            createdAt: String(x.createdAt || ''),
+            reviewedAt: x.reviewedAt ? String(x.reviewedAt) : undefined,
+            _ts:
+              typeof x.createdAtServer?.toMillis === 'function'
+                ? x.createdAtServer.toMillis()
+                : 0,
+          };
+        })
+        .sort((a, b) => b._ts - a._ts)
+        .map(({ _ts: _, ...rest }) => rest);
+      onData(items);
+    },
+    () => onData([])
   );
 }
 
@@ -1335,7 +1506,9 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 25),
-        referralBonus: Number(s.referralBonus || 5),
+        referralBonus: Number(s.referralBonus ?? 2),
+        signupBonus: Number(s.signupBonus ?? 5),
+        telegramBonus: Number(s.telegramBonus ?? 3),
         siteLook: 'govt',
         versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
       });
@@ -1515,6 +1688,15 @@ export async function saveUserProfileDoc(
   });
   try {
     await batch.commit();
+    // Sync friend's name, email & phone into their referral record if referred
+    updateDoc(doc(db, 'referrals', `REF-${user.id}`), {
+      name: cleanName,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanPhone ? { phone: cleanPhone } : {}),
+      loggedIn: true,
+      loggedInAt: nowLabel(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
   }
@@ -2578,7 +2760,9 @@ export async function adminSaveSettingsDoc(settings: AppSettings) {
       withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
       maintenanceMode: Boolean(settings.maintenanceMode),
       minWithdrawal: Number(settings.minWithdrawal || 25),
-      referralBonus: Number(settings.referralBonus || 5),
+      referralBonus: Number(settings.referralBonus ?? 2),
+      signupBonus: Number(settings.signupBonus ?? 5),
+      telegramBonus: Number(settings.telegramBonus ?? 3),
       versionEpoch: PORTAL_CONFIG.versionEpoch,
       siteLook,
       updatedAt: serverTimestamp(),
@@ -2708,27 +2892,160 @@ function parseMfsSamples(raw: unknown): Mfs100FingerSample[] | undefined {
   return list.length > 0 ? list.slice(0, 3) : undefined;
 }
 
+export async function submitTelegramJoinBonusClaim(
+  user: UserAccount,
+  telegramHandle: string,
+  bonusAmount = 3
+): Promise<'submitted' | 'already_claimed'> {
+  const ref = doc(db, 'bonusClaims', `TG-${user.id}`);
+  const snap = await getDoc(ref);
+  if (snap.exists() && snap.data()?.status !== 'Rejected') {
+    return 'already_claimed';
+  }
+  const safeAmt = Math.max(1, Math.min(50, Number(bonusAmount) || 3));
+  await setDoc(ref, {
+    userId: user.id,
+    userName: clampStr(user.name, 80),
+    ...(user.email ? { userEmail: clampStr(user.email, 160) } : {}),
+    type: 'telegram_join',
+    amount: safeAmt,
+    telegramHandle: clampStr(telegramHandle, 80),
+    note: 'Telegram Channel & Group Joining Bonus',
+    status: 'Pending',
+    createdAt: nowLabel(),
+    createdAtServer: serverTimestamp(),
+  });
+  return 'submitted';
+}
+
+export async function adminVerifyReferralBonusBatch(
+  entry: ReferralEntry,
+  approve: boolean
+) {
+  const refDoc = doc(db, 'referrals', entry.id);
+  const stamp = nowLabel();
+  const batch = writeBatch(db);
+  if (!approve) {
+    batch.update(refDoc, {
+      bonusStatus: 'Rejected',
+      verifiedAt: stamp,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return;
+  }
+
+  batch.update(refDoc, {
+    bonusStatus: 'Credited',
+    verifiedAt: stamp,
+    updatedAt: serverTimestamp(),
+  });
+  const referrerUid = entry.level1Uid || entry.referrerId || '';
+  if (referrerUid && entry.bonusAmount > 0) {
+    batch.update(doc(db, 'users', referrerUid), {
+      balance: increment(entry.bonusAmount),
+      totalEarned: increment(entry.bonusAmount),
+      activeReferrals: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'bonusClaims', `REF-${entry.id}`), {
+      userId: referrerUid,
+      userName: clampStr(entry.name || 'Member', 80),
+      ...(entry.email ? { userEmail: clampStr(entry.email, 160) } : {}),
+      type: 'referral',
+      amount: entry.bonusAmount,
+      note: `Verified Referral Bonus for ${entry.name} (${entry.email || entry.phone || entry.id})`,
+      status: 'Credited',
+      createdAt: stamp,
+      reviewedAt: stamp,
+      createdAtServer: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+}
+
+export async function adminReviewBonusClaimBatch(
+  claim: BonusClaimRecord,
+  approve: boolean
+) {
+  const claimRef = doc(db, 'bonusClaims', claim.id);
+  const stamp = nowLabel();
+  const batch = writeBatch(db);
+  batch.update(claimRef, {
+    status: approve ? 'Credited' : 'Rejected',
+    reviewedAt: stamp,
+  });
+  if (approve && claim.amount > 0 && claim.userId) {
+    batch.update(doc(db, 'users', claim.userId), {
+      balance: increment(claim.amount),
+      totalEarned: increment(claim.amount),
+      ...(claim.type === 'telegram_join' ? { isTelegramVerified: true } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+}
+
+export async function adminGrantManualBonus(payload: {
+  targetUser: UserAccount;
+  amount: number;
+  note: string;
+}) {
+  const safeAmt = Math.max(1, Math.min(5000, Math.round(payload.amount * 100) / 100));
+  const id = `GIFT-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const stamp = nowLabel();
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', payload.targetUser.id), {
+    balance: increment(safeAmt),
+    totalEarned: increment(safeAmt),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'bonusClaims', id), {
+    userId: payload.targetUser.id,
+    userName: clampStr(payload.targetUser.name, 80),
+    ...(payload.targetUser.email ? { userEmail: clampStr(payload.targetUser.email, 160) } : {}),
+    type: 'admin_gift',
+    amount: safeAmt,
+    note: clampStr(payload.note || 'Admin Bonus Credit', 200),
+    status: 'Credited',
+    createdAt: stamp,
+    reviewedAt: stamp,
+    createdAtServer: serverTimestamp(),
+  });
+  await batch.commit();
+  return id;
+}
+
 export function subscribeAdminBiometricConfig(
   onData: (cfg: AdminBiometricConfig, loaded: boolean) => void
 ) {
   return onSnapshot(
     doc(db, 'admins', 'biometricLock'),
-    (snap) => {
+    async (snap) => {
       if (!snap.exists()) {
         onData({ ...DEFAULT_ADMIN_BIOMETRIC_CONFIG }, true);
         return;
       }
       const d = snap.data() as Record<string, unknown>;
-      const rawMfs = Array.isArray(d.mfs100Fingers) ? d.mfs100Fingers : [];
+      let rawMfs: unknown[] = [];
+      if (d.encryptedVault) {
+        const dec = await decryptAdminVaultJson<RegisteredMfs100Finger[]>(d.encryptedVault);
+        if (Array.isArray(dec)) {
+          rawMfs = dec;
+        }
+      }
+      if (!rawMfs.length && Array.isArray(d.mfs100Fingers)) {
+        rawMfs = d.mfs100Fingers;
+      }
       const mfs100Fingers: RegisteredMfs100Finger[] = rawMfs
         .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
         .map((x) => ({
           id: String(x.id || ''),
-          label: String(x.label || 'MFS100 Scanner'),
+          label: String(x.label || 'Finger Verification Scanner'),
           fingerSlotLabel: String(x.fingerSlotLabel || 'Right Thumb (Admin)'),
           serialNo: String(x.serialNo || ''),
-          make: String(x.make || 'Mantra'),
-          model: String(x.model || 'MFS100'),
+          make: String(x.make || 'Biometric'),
+          model: String(x.model || 'Scanner'),
           isoTemplate: String(x.isoTemplate || ''),
           ansiTemplate: x.ansiTemplate ? String(x.ansiTemplate) : undefined,
           previewPngDataUrl: x.previewPngDataUrl ? String(x.previewPngDataUrl) : undefined,
@@ -2802,12 +3119,26 @@ function cleanMfs100FingersForFirestore(
 
 export async function saveAdminBiometricConfig(cfg: AdminBiometricConfig): Promise<void> {
   const safeMfsFingers = cleanMfs100FingersForFirestore(cfg.mfs100Fingers || []);
+  const encryptedVault = await encryptAdminVaultJson(safeMfsFingers);
+  const redactedMeta = safeMfsFingers.map((f) => ({
+    id: f.id,
+    label: f.label,
+    fingerSlotLabel: f.fingerSlotLabel,
+    serialNo: f.serialNo,
+    quality: f.quality,
+    registeredAt: f.registeredAt,
+    ...(f.lastVerifiedAt ? { lastVerifiedAt: f.lastVerifiedAt } : {}),
+  }));
   try {
     await setDoc(doc(db, 'admins', 'biometricLock'), {
       enforceOnLogin: Boolean(cfg.enforceOnLogin && safeMfsFingers.length > 0),
       devices: [],
       requireMfs100Match: safeMfsFingers.length > 0,
-      mfs100Fingers: safeMfsFingers,
+      encrypted: true,
+      encryptedVault,
+      // Plaintext templates stripped from document — metadata only
+      mfs100Fingers: [],
+      mfs100FingersMeta: redactedMeta,
       updatedAt: serverTimestamp(),
       ...(cfg.lastVerifiedAt ? { lastVerifiedAt: cfg.lastVerifiedAt } : {}),
       ...(cfg.lastVerifiedDeviceSrno ? { lastVerifiedDeviceSrno: clampStr(cfg.lastVerifiedDeviceSrno, 80) } : {}),
@@ -2830,11 +3161,15 @@ export async function recordAdminBiometricUnlock(
         f.id === matchedMfsFingerId ? { ...f, lastVerifiedAt: stamp } : f
       )
     : cfg.mfs100Fingers || [];
+  const safeMfs = cleanMfs100FingersForFirestore(nextMfs);
+  const encryptedVault = await encryptAdminVaultJson(safeMfs);
   try {
     await setDoc(
       doc(db, 'admins', 'biometricLock'),
       {
-        mfs100Fingers: cleanMfs100FingersForFirestore(nextMfs),
+        encrypted: true,
+        encryptedVault,
+        mfs100Fingers: [],
         lastVerifiedAt: stamp,
         ...(serialNo ? { lastVerifiedDeviceSrno: clampStr(serialNo, 80) } : {}),
         ...(qualityPct ? { lastVerifiedQuality: clampStr(qualityPct, 20) } : {}),
