@@ -4086,7 +4086,11 @@ class _InviteTabState extends State<_InviteTab> {
                       else ...[
                         TextField(
                           controller: _tgCtrl,
-                          decoration: _inputDec('@YourTelegramUsername', Icons.alternate_email),
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.alternate_email, color: Color(0xFF0284C7)),
+                            hintText: '@YourTelegramUsername',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                          ),
                         ),
                         const SizedBox(height: 8),
                         SizedBox(
