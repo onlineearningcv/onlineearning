@@ -59,7 +59,14 @@ export interface NoticeItem {
 
 export interface TaskDefinition {
   id: string;
-  code: 'smart_gmail' | 'special_login' | 'whatsapp_share' | 'telegram_join' | 'survey_link' | 'instagram_video';
+  code:
+    | 'smart_gmail'
+    | 'special_login'
+    | 'whatsapp_share'
+    | 'telegram_join'
+    | 'survey_link'
+    | 'instagram_video'
+    | 'image_task';
   title: string;
   category: string;
   rewardLabel: string;
@@ -82,6 +89,7 @@ export interface TaskSubmission {
   taskCode: TaskDefinition['code'];
   taskTitle: string;
   proofSummary: string;
+  proofImage?: string;
   submittedEmail?: string;
   submittedPassword?: string;
   amount: number;
@@ -98,6 +106,8 @@ export interface TaskSubmission {
   submittedIp?: string;
   submittedDeviceId?: string;
   submittedLocation?: string;
+  submittedVpnDetected?: boolean;
+  submittedVpnInfo?: string;
 }
 
 export type WithdrawalMethod = 'UPI' | 'Bank' | 'Voucher' | 'Recharge';
@@ -110,7 +120,20 @@ export interface WithdrawalRecord {
   userName: string;
   method: WithdrawalMethod;
   destination: string;
+  bankName?: string;
+  bankIfsc?: string;
+  bankBranch?: string;
+  bankAccountKey?: string;
   amount: number;
+  taxAmount?: number;
+  totalDeducted?: number;
+  facePreview?: string;
+  baselineFacePreview?: string;
+  faceSignature?: number[];
+  faceSelfMatchPct?: number;
+  faceFraudFlag?: string;
+  faceMatchedUid?: string;
+  faceMatchedPct?: number;
   status: WithdrawalStatus;
   requestedAt: string;
   note?: string;
@@ -154,6 +177,7 @@ export interface AffiliateVideo {
 
 export interface SavedPaymentDetails {
   upiId: string;
+  bankName?: string;
   bankHolder: string;
   bankAccount: string;
   bankIfsc: string;
@@ -185,6 +209,12 @@ export interface UserAccount {
   adminWarning?: string;
   adminWarningDismissed?: boolean;
   isTelegramVerified?: boolean;
+  withdrawalFacePreview?: string;
+  withdrawalFaceSig?: number[];
+  faceFraudFlag?: string;
+  faceMatchedUid?: string;
+  faceMatchedPct?: number;
+  suspiciousReason?: string;
   savedPayment: SavedPaymentDetails;
   joinedAt: string;
   ipAddress?: string;
@@ -211,6 +241,7 @@ export interface AppSettings {
   minWithdrawal: number;
   referralBonus: number;
   siteLook?: 'govt' | 'ai';
+  versionEpoch?: number;
 }
 
 export interface WorkerRecord {

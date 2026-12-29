@@ -24,6 +24,7 @@ import {
   handleFirestoreError,
 } from '../firebase';
 import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
+import { normalizeBankAccountKey } from '../data/indianBanks';
 import type {
   AdminBiometricConfig,
   AffiliateVideo,
@@ -298,8 +299,15 @@ export function mapUserDoc(
     adminWarning: data.adminWarning ? String(data.adminWarning) : '',
     adminWarningDismissed: Boolean(data.adminWarningDismissed ?? true),
     isTelegramVerified: Boolean(data.isTelegramVerified),
+    withdrawalFacePreview: data.withdrawalFacePreview ? String(data.withdrawalFacePreview) : undefined,
+    withdrawalFaceSig: Array.isArray(data.withdrawalFaceSig) ? data.withdrawalFaceSig.map(Number) : undefined,
+    faceFraudFlag: data.faceFraudFlag ? String(data.faceFraudFlag) : undefined,
+    faceMatchedUid: data.faceMatchedUid ? String(data.faceMatchedUid) : undefined,
+    faceMatchedPct: data.faceMatchedPct !== undefined ? Number(data.faceMatchedPct) : undefined,
+    suspiciousReason: data.suspiciousReason ? String(data.suspiciousReason) : undefined,
     savedPayment: {
       upiId: String(privData.upiId || data.upiId || ''),
+      bankName: String(privData.bankName || data.bankName || ''),
       bankHolder: String(privData.bankHolder || data.bankHolder || data.name || ''),
       bankAccount: String(privData.bankAccount || data.bankAccount || ''),
       bankIfsc: String(privData.bankIfsc || data.bankIfsc || ''),
@@ -352,6 +360,100 @@ export function getClientDeviceMacFingerprint(): string {
     // ignore
   }
   return fp;
+}
+
+export interface LiveSubmissionTelemetry {
+  ip: string;
+  location: string;
+  deviceId: string;
+  vpnDetected: boolean;
+  vpnInfo?: string;
+}
+
+export async function resolveLiveSubmissionTelemetry(
+  fallbackIp?: string,
+  fallbackLocation?: string
+): Promise<LiveSubmissionTelemetry> {
+  const deviceId = getClientDeviceMacFingerprint();
+  let ip = fallbackIp || _cachedClientIp || '';
+  let location = fallbackLocation || '';
+  let vpnDetected = false;
+  let vpnInfo = '';
+
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 3200);
+    const res = await fetch('https://ipwho.is/', { signal: ctrl.signal });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const d = (await res.json()) as Record<string, unknown>;
+      if (d && d.success !== false) {
+        if (d.ip) ip = String(d.ip);
+        const locParts = [d.city, d.region, d.country].filter(Boolean).map(String);
+        if (locParts.length) location = locParts.join(', ');
+        if (d.latitude && d.longitude) {
+          location = `${location ? `${location} ` : ''}(${Number(d.latitude).toFixed(3)},${Number(d.longitude).toFixed(3)})`;
+        }
+        const sec = (d.security && typeof d.security === 'object' ? d.security : {}) as Record<string, unknown>;
+        const conn = (d.connection && typeof d.connection === 'object' ? d.connection : {}) as Record<string, unknown>;
+        const orgText = `${conn.isp || ''} ${conn.org || ''}`.toLowerCase();
+        const ispVpnHit = /(vpn|proxy|tor|mullvad|proton|nordvpn|expressvpn|surfshark|cloudflare warp|cyberghost|windscribe|psiphon|tunnel)/i.test(orgText);
+        if (sec.vpn || sec.proxy || sec.tor || ispVpnHit) {
+          vpnDetected = true;
+          vpnInfo = String(conn.isp || conn.org || 'VPN/Proxy network detected');
+        }
+      }
+    }
+  } catch {
+    // fallback below
+  }
+
+  if (!ip || !location) {
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 2400);
+      const res = await fetch('https://ipapi.co/json/', { signal: ctrl.signal });
+      window.clearTimeout(timer);
+      if (res.ok) {
+        const info = (await res.json()) as Record<string, unknown>;
+        if (!ip && info.ip) ip = String(info.ip);
+        if (!location) {
+          location = [info.city, info.region, info.country_name].filter(Boolean).map(String).join(', ');
+        }
+      }
+    } catch {
+      if (!ip) ip = await resolveClientPublicIp();
+    }
+  }
+
+  if (ip) _cachedClientIp = ip;
+
+  // Passive GPS check ONLY if browser geolocation permission is already granted (zero unexpected prompt)
+  try {
+    const perms = navigator.permissions;
+    if (perms && navigator.geolocation) {
+      const st = await perms.query({ name: 'geolocation' as PermissionName });
+      if (st.state === 'granted') {
+        const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (p) => resolve(p),
+            () => resolve(null),
+            { timeout: 1800, maximumAge: 60000 }
+          );
+        });
+        if (pos) {
+          const coords = `${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`;
+          if (!location.includes(coords)) {
+            location = location ? `${location} [GPS:${coords}]` : `GPS:${coords}`;
+          }
+        }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return { ip, location, deviceId, vpnDetected, vpnInfo: vpnInfo || undefined };
 }
 
 export async function resolveClientPublicIp(): Promise<string> {
@@ -438,13 +540,20 @@ export async function fetchPublicPortalData(): Promise<{
     if (setSnap.exists()) {
       const s = setSnap.data();
       settings = {
-        appVersion: String(s.appVersion || PORTAL_CONFIG.appVersion),
-        versionDate: String(s.versionDate || '26 Dec 2026'),
+        appVersion:
+          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
+            ? String(s.appVersion || PORTAL_CONFIG.appVersion)
+            : PORTAL_CONFIG.appVersion,
+        versionDate:
+          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
+            ? String(s.versionDate || '29 Dec 2026')
+            : '29 Dec 2026',
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
-        minWithdrawal: Number(s.minWithdrawal || 100),
+        minWithdrawal: Number(s.minWithdrawal || 25),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
+        versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
       };
     }
   } catch (err) {
@@ -488,6 +597,12 @@ export function subscribeCurrentUser(
         adminWarning: d.adminWarning ? String(d.adminWarning) : '',
         adminWarningDismissed: Boolean(d.adminWarningDismissed ?? true),
         isTelegramVerified: Boolean(d.isTelegramVerified),
+        withdrawalFacePreview: d.withdrawalFacePreview ? String(d.withdrawalFacePreview) : undefined,
+        withdrawalFaceSig: Array.isArray(d.withdrawalFaceSig) ? d.withdrawalFaceSig.map(Number) : undefined,
+        faceFraudFlag: d.faceFraudFlag ? String(d.faceFraudFlag) : undefined,
+        faceMatchedUid: d.faceMatchedUid ? String(d.faceMatchedUid) : undefined,
+        faceMatchedPct: d.faceMatchedPct !== undefined ? Number(d.faceMatchedPct) : undefined,
+        suspiciousReason: d.suspiciousReason ? String(d.suspiciousReason) : undefined,
         joinedAt: String(d.joinedAt || ''),
       });
     },
@@ -509,6 +624,7 @@ export function subscribePrivateInfo(
         phone: String(p.phone || ''),
         savedPayment: {
           upiId: String(p.upiId || ''),
+          bankName: String(p.bankName || ''),
           bankHolder: String(p.bankHolder || ''),
           bankAccount: String(p.bankAccount || ''),
           bankIfsc: String(p.bankIfsc || ''),
@@ -808,6 +924,7 @@ function mapSubmissionRecord(id: string, x: Record<string, unknown>): TaskSubmis
     taskCode: inferredCode,
     taskTitle: String(x.taskTitle || ''),
     proofSummary: String(x.proofSummary || x.proof || ''),
+    proofImage: x.proofImage ? String(x.proofImage) : undefined,
     submittedEmail: x.submittedEmail ? String(x.submittedEmail) : undefined,
     submittedPassword: x.submittedPassword ? String(x.submittedPassword) : undefined,
     amount: Number(x.amount ?? x.reward ?? x.minReward ?? x.creditedAmount ?? 0),
@@ -830,6 +947,8 @@ function mapSubmissionRecord(id: string, x: Record<string, unknown>): TaskSubmis
         ? String(x.submittedDeviceId || x.deviceId || x.macAddress)
         : undefined,
     submittedLocation: x.submittedLocation || x.location ? String(x.submittedLocation || x.location) : undefined,
+    submittedVpnDetected: Boolean(x.submittedVpnDetected),
+    submittedVpnInfo: x.submittedVpnInfo ? String(x.submittedVpnInfo) : undefined,
   };
 }
 
@@ -980,7 +1099,20 @@ function mapWithdrawalRecord(id: string, x: Record<string, unknown>): Withdrawal
     userName: String(x.userName || ''),
     method,
     destination,
+    bankName: x.bankName ? String(x.bankName) : bank.bankName ? String(bank.bankName) : undefined,
+    bankIfsc: x.bankIfsc ? String(x.bankIfsc) : bank.ifsc ? String(bank.ifsc) : undefined,
+    bankBranch: x.bankBranch ? String(x.bankBranch) : undefined,
+    bankAccountKey: x.bankAccountKey ? String(x.bankAccountKey) : undefined,
     amount: Number(x.amount || 0),
+    taxAmount: x.taxAmount !== undefined ? Number(x.taxAmount) : undefined,
+    totalDeducted: x.totalDeducted !== undefined ? Number(x.totalDeducted) : undefined,
+    facePreview: x.facePreview ? String(x.facePreview) : undefined,
+    baselineFacePreview: x.baselineFacePreview ? String(x.baselineFacePreview) : undefined,
+    faceSignature: Array.isArray(x.faceSignature) ? x.faceSignature.map(Number) : undefined,
+    faceSelfMatchPct: x.faceSelfMatchPct !== undefined ? Number(x.faceSelfMatchPct) : undefined,
+    faceFraudFlag: x.faceFraudFlag ? String(x.faceFraudFlag) : undefined,
+    faceMatchedUid: x.faceMatchedUid ? String(x.faceMatchedUid) : undefined,
+    faceMatchedPct: x.faceMatchedPct !== undefined ? Number(x.faceMatchedPct) : undefined,
     status: normStatus,
     requestedAt: formatTimestamp(x.requestedAt ?? x.createdAt),
     note: noteParts.length ? noteParts.join(' • ') : undefined,
@@ -1192,13 +1324,20 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
       if (!snap.exists()) return;
       const s = snap.data();
       onData({
-        appVersion: String(s.appVersion || PORTAL_CONFIG.appVersion),
-        versionDate: String(s.versionDate || '26 Dec 2026'),
+        appVersion:
+          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
+            ? String(s.appVersion || PORTAL_CONFIG.appVersion)
+            : PORTAL_CONFIG.appVersion,
+        versionDate:
+          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
+            ? String(s.versionDate || '29 Dec 2026')
+            : '29 Dec 2026',
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
-        minWithdrawal: Number(s.minWithdrawal || 100),
+        minWithdrawal: Number(s.minWithdrawal || 25),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
+        versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
@@ -1212,6 +1351,7 @@ export async function createSubmissionDoc(
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
+    proofImage?: string;
     amount: number;
     submittedEmail?: string;
     submittedPassword?: string;
@@ -1222,8 +1362,15 @@ export async function createSubmissionDoc(
   // Best-effort parse submittedEmail from proof summary if caller didn't pass it explicitly
   const emailMatch = payload.proofSummary.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   const extractedEmail = clampStr(payload.submittedEmail || (emailMatch ? emailMatch[0] : ''), 160);
-  const deviceId = getClientDeviceMacFingerprint();
-  const submittedIp = (await resolveClientPublicIp()) || user.ipAddress || '';
+  const tel = await resolveLiveSubmissionTelemetry(user.ipAddress, user.location);
+  if (tel.vpnDetected) {
+    throw new Error(
+      `⚠️ VPN / Proxy connection detected (${tel.vpnInfo || tel.ip}). Security policy ke hisab se VPN disconnect / delete karke hi task submit karein.`
+    );
+  }
+  const deviceId = tel.deviceId;
+  const submittedIp = tel.ip;
+  const submittedLocation = tel.location;
   try {
     await setDoc(doc(db, 'submissions', id), {
       id,
@@ -1233,19 +1380,27 @@ export async function createSubmissionDoc(
       taskCode: payload.taskCode,
       taskTitle: clampStr(payload.taskTitle, 100),
       proofSummary: clampStr(payload.proofSummary, 240),
+      ...(payload.proofImage ? { proofImage: clampStr(payload.proofImage, 150000) } : {}),
       ...(extractedEmail ? { submittedEmail: extractedEmail } : {}),
       ...(payload.submittedPassword
         ? { submittedPassword: clampStr(payload.submittedPassword, 120) }
         : {}),
       ...(submittedIp ? { submittedIp: clampStr(submittedIp, 64) } : {}),
       submittedDeviceId: clampStr(deviceId, 64),
-      ...(user.location ? { submittedLocation: clampStr(user.location, 120) } : {}),
+      ...(submittedLocation ? { submittedLocation: clampStr(submittedLocation, 140) } : {}),
+      submittedVpnDetected: false,
       amount: safeAmount,
       status: 'Pending',
       submittedAt: nowLabel(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    // Mirror latest background IP, location & MAC/device tag onto user profile (best-effort)
+    updateDoc(doc(db, 'users', user.id), {
+      deviceId: clampStr(deviceId, 64),
+      ...(submittedIp ? { ipAddress: clampStr(submittedIp, 64) } : {}),
+      ...(submittedLocation ? { location: clampStr(submittedLocation, 140) } : {}),
+    }).catch(() => {});
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `submissions/${id}`);
@@ -1319,6 +1474,7 @@ export async function savePrivatePaymentDoc(
       email: clampStr(user.email, 160),
       phone: clampStr(user.phone, 20),
       upiId: clampStr(merged.upiId, 100),
+      bankName: clampStr(merged.bankName || '', 80),
       bankHolder: clampStr(merged.bankHolder, 80),
       bankAccount: clampStr(merged.bankAccount, 30),
       bankIfsc: clampStr(merged.bankIfsc.toUpperCase(), 15),
@@ -1425,16 +1581,103 @@ export async function dismissUserWarningDoc(uid: string) {
 }
 
 /**
+ * Checks whether a normalized bank account number is already claimed by another user.
+ * Claims it atomically under earningPlatform/bankLocks/{acctKey} on first use.
+ */
+export async function checkAndClaimBankLock(
+  uid: string,
+  bankName: string,
+  bankAccount: string,
+  bankIfsc: string
+): Promise<{ ok: boolean; ownerUid?: string; acctKey: string }> {
+  const acctKey = normalizeBankAccountKey(bankAccount);
+  if (acctKey.length < 8) {
+    return { ok: false, acctKey };
+  }
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  if (!token) return { ok: true, acctKey };
+  const url = `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/bankLocks/${encodeURIComponent(acctKey)}.json?auth=${encodeURIComponent(token)}`;
+  try {
+    const res = await fetch(url);
+    if (res.ok) {
+      const existing = (await res.json()) as Record<string, unknown> | null;
+      if (existing && typeof existing === 'object' && !('error' in existing)) {
+        const owner = String(existing.uid || '');
+        if (owner && owner !== uid) {
+          return { ok: false, ownerUid: owner, acctKey };
+        }
+        return { ok: true, ownerUid: uid, acctKey };
+      }
+    }
+    // Claim first-use ownership
+    await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid,
+        bankName: clampStr(bankName, 80),
+        ifsc: clampStr(bankIfsc.toUpperCase(), 15),
+        last4: acctKey.slice(-4),
+        lockedAt: Date.now(),
+      }),
+    }).catch(() => {});
+  } catch {
+    // non-blocking
+  }
+  return { ok: true, acctKey };
+}
+
+/**
  * Atomic Anti-Double-Withdrawal Transaction Lock:
- * Reads current server balance inside runTransaction before deducting so rapid
- * or concurrent withdrawal clicks can never overdraw the ledger.
+ * - Enforces Bank-only withdrawals, preset [25,50,75,100] or custom >100,
+ *   plus 25% extra withdrawal tax deducted from wallet alongside payout amount.
+ * - Enforces global unique bank account ownership + withdrawal live face audit.
  */
 export async function createWithdrawalBatch(
   user: UserAccount,
-  payload: { method: WithdrawalMethod; destination: string; amount: number }
+  payload: {
+    method: WithdrawalMethod;
+    destination: string;
+    amount: number;
+    bankName?: string;
+    bankAccount?: string;
+    bankIfsc?: string;
+    bankBranch?: string;
+    facePreview?: string;
+    faceSignature?: number[];
+    baselineFacePreview?: string;
+    faceSelfMatchPct?: number;
+    faceFraudFlag?: string;
+    faceMatchedUid?: string;
+    faceMatchedPct?: number;
+  }
 ): Promise<string> {
   const id = sanitizeId(`WD-${Date.now()}`);
-  const safeAmount = Math.min(1000, Math.max(100, Number(payload.amount)));
+  const safeAmount = Number(Number(payload.amount).toFixed(2));
+  const isPreset = [25, 50, 75, 100].includes(safeAmount);
+  if (!isPreset && !(safeAmount > 100 && safeAmount <= 80000)) {
+    throw new Error('Preset ₹25 / ₹50 / ₹75 / ₹100 select karein ya ₹100 se zyada (min ₹101) custom amount dalen.');
+  }
+
+  const taxAmount = Number((safeAmount * 0.25).toFixed(2));
+  const totalDeducted = Number((safeAmount + taxAmount).toFixed(2));
+
+  const acctNum = payload.bankAccount || '';
+  const acctKey = normalizeBankAccountKey(acctNum);
+  if (acctKey.length >= 8) {
+    const lockRes = await checkAndClaimBankLock(
+      user.id,
+      payload.bankName || '',
+      acctNum,
+      payload.bankIfsc || ''
+    );
+    if (!lockRes.ok && lockRes.ownerUid) {
+      throw new Error(
+        'Yeh Bank Account pehle hi kisi doosre user dwara use kiya ja chuka hai. Har account ke liye apna alag bank detail lagayein.'
+      );
+    }
+  }
+
   const userRef = doc(db, 'users', user.id);
   const wdRef = doc(db, 'withdrawals', id);
 
@@ -1444,33 +1687,77 @@ export async function createWithdrawalBatch(
       if (!snap.exists()) {
         throw new Error('User ledger record not found.');
       }
-      const serverBalance = Number(snap.data().balance || 0);
-      if (safeAmount > serverBalance) {
+      const uData = snap.data() || {};
+      const serverBalance = Number(uData.balance || 0);
+      if (totalDeducted > serverBalance) {
         throw new Error(
-          `Insufficient available balance. Current balance: ₹${serverBalance.toFixed(2)}.`
+          `Wallet me ₹${totalDeducted.toFixed(2)} hona zaroori hai (₹${safeAmount} withdrawal + 25% tax ₹${taxAmount.toFixed(2)}). Available: ₹${serverBalance.toFixed(2)}.`
         );
       }
-      const nextBalance = Number((serverBalance - safeAmount).toFixed(2));
+      const nextBalance = Number((serverBalance - totalDeducted).toFixed(2));
+      const existingBaselinePreview = String(
+        uData.withdrawalFacePreview || payload.baselineFacePreview || ''
+      );
+
       tx.set(wdRef, {
         id,
         userId: user.id,
         userName: clampStr(user.name, 80),
-        method: payload.method,
-        destination: clampStr(payload.destination, 200),
+        method: 'Bank',
+        destination: clampStr(payload.destination, 240),
+        ...(payload.bankName ? { bankName: clampStr(payload.bankName, 80) } : {}),
+        ...(payload.bankIfsc ? { bankIfsc: clampStr(payload.bankIfsc.toUpperCase(), 15) } : {}),
+        ...(payload.bankBranch ? { bankBranch: clampStr(payload.bankBranch, 120) } : {}),
+        ...(acctKey ? { bankAccountKey: acctKey } : {}),
         amount: safeAmount,
+        taxAmount,
+        totalDeducted,
+        ...(payload.facePreview ? { facePreview: clampStr(payload.facePreview, 120000) } : {}),
+        ...(existingBaselinePreview
+          ? { baselineFacePreview: clampStr(existingBaselinePreview, 120000) }
+          : payload.facePreview
+            ? { baselineFacePreview: clampStr(payload.facePreview, 120000) }
+            : {}),
+        ...(payload.faceSignature ? { faceSignature: payload.faceSignature.slice(0, 128) } : {}),
+        ...(payload.faceSelfMatchPct !== undefined ? { faceSelfMatchPct: payload.faceSelfMatchPct } : {}),
+        ...(payload.faceFraudFlag ? { faceFraudFlag: clampStr(payload.faceFraudFlag, 240) } : {}),
+        ...(payload.faceMatchedUid ? { faceMatchedUid: clampStr(payload.faceMatchedUid, 120) } : {}),
+        ...(payload.faceMatchedPct !== undefined ? { faceMatchedPct: payload.faceMatchedPct } : {}),
         status: 'Pending',
         requestedAt: nowLabel(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      tx.update(userRef, {
+
+      const userPatch: Record<string, unknown> = {
         balance: nextBalance,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (!uData.withdrawalFacePreview && payload.facePreview) {
+        userPatch.withdrawalFacePreview = clampStr(payload.facePreview, 120000);
+      }
+      if (!uData.withdrawalFaceSig && payload.faceSignature) {
+        userPatch.withdrawalFaceSig = payload.faceSignature.slice(0, 128);
+      }
+      if (payload.faceFraudFlag) {
+        if ((uData.status || 'active') === 'active') {
+          userPatch.status = 'pending_review';
+        }
+        userPatch.suspiciousReason = clampStr(payload.faceFraudFlag, 240);
+        userPatch.faceFraudFlag = clampStr(payload.faceFraudFlag, 240);
+        if (payload.faceMatchedUid) userPatch.faceMatchedUid = clampStr(payload.faceMatchedUid, 120);
+        if (payload.faceMatchedPct !== undefined) userPatch.faceMatchedPct = payload.faceMatchedPct;
+      }
+      tx.update(userRef, userPatch);
     });
     return id;
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Insufficient available balance')) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Wallet me') ||
+        err.message.includes('Preset') ||
+        err.message.includes('Bank Account'))
+    ) {
       throw err;
     }
     handleFirestoreError(err, OperationType.WRITE, `withdrawals/${id}`);
@@ -1721,10 +2008,11 @@ export async function adminRejectWithdrawalBatch(wd: WithdrawalRecord, note?: st
     },
     { merge: true }
   );
+  const refundAmt = Number(wd.totalDeducted ?? wd.amount ?? 0);
   batch.set(
     doc(db, 'users', wd.userId),
     {
-      balance: increment(wd.amount),
+      balance: increment(refundAmt),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -1845,18 +2133,34 @@ export function subscribeRecycleBinAdmin(
   );
 }
 
+function stripUndefinedDeep(val: unknown): unknown {
+  if (val === undefined) return undefined;
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val.map((x) => stripUndefinedDeep(x)).filter((x) => x !== undefined);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (v === undefined) continue;
+    const cleaned = stripUndefinedDeep(v);
+    if (cleaned !== undefined) out[k] = cleaned;
+  }
+  return out;
+}
+
 export async function adminMoveItemToRecycleBin(
   item: RecycleItem,
   deleteFrom?: { col: 'tasks' | 'notices' | 'submissions' | 'withdrawals' | 'workers'; id: string }
 ) {
   const binId = sanitizeId(item.id);
+  const cleanPayload = (stripUndefinedDeep(item.payload ?? {}) || {}) as Record<string, unknown>;
   try {
     await setDoc(doc(db, 'recycleBin', binId), {
       id: binId,
       kind: item.kind,
       label: clampStr(item.label, 200),
       deletedAt: item.deletedAt || nowLabel(),
-      payload: item.payload ?? {},
+      payload: cleanPayload,
       updatedAt: serverTimestamp(),
     });
     if (deleteFrom) {
@@ -1878,6 +2182,53 @@ export async function adminMoveItemToRecycleBin(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `recycleBin/${binId}`);
   }
+}
+
+export async function adminBulkMoveItemsToRecycleBin(
+  entries: Array<{
+    item: RecycleItem;
+    col: 'submissions' | 'withdrawals';
+    sourceId: string;
+  }>
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  let moved = 0;
+  for (let i = 0; i < entries.length; i += 150) {
+    const chunk = entries.slice(i, i + 150);
+    const batch = writeBatch(db);
+    for (const entry of chunk) {
+      const binId = sanitizeId(entry.item.id);
+      const srcId = sanitizeId(entry.sourceId);
+      const cleanPayload = (stripUndefinedDeep(entry.item.payload ?? {}) || {}) as Record<string, unknown>;
+      batch.set(doc(db, 'recycleBin', binId), {
+        id: binId,
+        kind: entry.item.kind,
+        label: clampStr(entry.item.label, 200),
+        deletedAt: entry.item.deletedAt || nowLabel(),
+        payload: cleanPayload,
+        updatedAt: serverTimestamp(),
+      });
+      if (srcId) {
+        batch.delete(doc(db, entry.col, srcId));
+      }
+      if (entry.sourceId && entry.sourceId !== srcId) {
+        batch.delete(doc(db, entry.col, entry.sourceId));
+      }
+    }
+    await batch.commit();
+    await Promise.all(
+      chunk.map((entry) =>
+        patchRtdbNode(
+          entry.col === 'submissions'
+            ? RTDB_PATHS.submissions(entry.sourceId)
+            : RTDB_PATHS.withdrawals(entry.sourceId),
+          { deletedInRecycleBin: true }
+        )
+      )
+    );
+    moved += chunk.length;
+  }
+  return moved;
 }
 
 export async function adminRestoreRecycleItemDoc(item: RecycleItem) {
@@ -2226,8 +2577,9 @@ export async function adminSaveSettingsDoc(settings: AppSettings) {
       versionDate: clampStr(settings.versionDate, 40),
       withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
       maintenanceMode: Boolean(settings.maintenanceMode),
-      minWithdrawal: Number(settings.minWithdrawal || 100),
+      minWithdrawal: Number(settings.minWithdrawal || 25),
       referralBonus: Number(settings.referralBonus || 5),
+      versionEpoch: PORTAL_CONFIG.versionEpoch,
       siteLook,
       updatedAt: serverTimestamp(),
     },
@@ -2271,7 +2623,7 @@ export async function adminSeedDefaultsToFirestore(): Promise<void> {
       createdAt: serverTimestamp(),
     });
   }
-  for (const t of initial.tasks.slice(0, 6)) {
+  for (const t of initial.tasks.slice(0, 8)) {
     const id = sanitizeId(t.id);
     batch.set(doc(db, 'tasks', id), {
       ...t,
@@ -2294,8 +2646,10 @@ export async function adminPushApkVersionsToRtdb(
   await setDoc(
     doc(db, 'settings', 'portal'),
     {
+      appVersion: clampStr(userVersion, 24),
       userApkVersion: clampStr(userVersion, 24),
       adminApkVersion: clampStr(adminVersion, 24),
+      versionEpoch: PORTAL_CONFIG.versionEpoch,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -2310,7 +2664,8 @@ export async function adminPushApkVersionsToRtdb(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         version: clampStr(userVersion, 24),
-        notes: `Update ${clampStr(userVersion, 24)} available with online-first task sync, 60s creation timer, Secure Submitting & IP/device audit.`,
+        versionEpoch: PORTAL_CONFIG.versionEpoch,
+        notes: `Update ${clampStr(userVersion, 24)} available with Native OTA Updater, Bank 25% Tax Withdrawals, Live Face Check, Image Task & VPN Shield.`,
       }),
     }).catch(() => null),
     fetch(`${base}/adminAppVersion.json${q}`, {
@@ -2318,7 +2673,8 @@ export async function adminPushApkVersionsToRtdb(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         version: clampStr(adminVersion, 24),
-        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Cloud Recycle Bin, Cloud RTDB Sync & Live Submitter IP/MAC audit.`,
+        versionEpoch: PORTAL_CONFIG.versionEpoch,
+        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Native OTA Updater, Batched Recycle Bin, Face Compare & VPN/MAC Audit.`,
       }),
     }).catch(() => null),
   ]);

@@ -59,6 +59,7 @@ import {
   adminAddNoticeDoc,
   adminApproveAffiliateBatch,
   adminApproveSubmissionBatch,
+  adminBulkMoveItemsToRecycleBin,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
   adminDeleteTaskDoc,
@@ -789,6 +790,7 @@ export default function App() {
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
+    proofImage?: string;
     amount: number;
     submittedEmail?: string;
     submittedPassword?: string;
@@ -854,14 +856,19 @@ export default function App() {
 
     cooldownStrikesRef.current = 0;
     try {
-      localStorage.setItem(cooldownKey, String(nowMs));
-    } catch {
-      // ignore
+      const subId = await createSubmissionDoc(hydratedUser, payload);
+      try {
+        localStorage.setItem(cooldownKey, String(nowMs));
+      } catch {
+        // ignore
+      }
+      setSubmitCooldownSec(60);
+      showToast(`Task submitted (${subId}) & synced to Firebase`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Task submission failed.';
+      showToast(msg);
+      throw err;
     }
-    setSubmitCooldownSec(60);
-
-    const subId = await createSubmissionDoc(hydratedUser, payload);
-    showToast(`Task submitted (${subId}) & synced to Firebase`);
   };
 
   const handleToggleSpecialBox = async (boxNum: number) => {
@@ -901,19 +908,40 @@ export default function App() {
     await savePrivatePaymentDoc(hydratedUser, details);
   };
 
-  const handleRequestWithdrawal = (payload: {
+  const handleRequestWithdrawal = async (payload: {
     method: WithdrawalMethod;
     destination: string;
     amount: number;
-  }): string | null => {
+    bankName?: string;
+    bankAccount?: string;
+    bankIfsc?: string;
+    bankBranch?: string;
+    facePreview?: string;
+    faceSignature?: number[];
+    baselineFacePreview?: string;
+    faceSelfMatchPct?: number;
+    faceFraudFlag?: string;
+    faceMatchedUid?: string;
+    faceMatchedPct?: number;
+  }): Promise<string | null> => {
     if (!hydratedUser) return 'Please sign in first.';
-    if (payload.amount > hydratedUser.balance) {
-      return `Insufficient available balance. Current balance: ₹${hydratedUser.balance.toFixed(2)}.`;
+    const totalNeed = Number((payload.amount * 1.25).toFixed(2));
+    if (totalNeed > hydratedUser.balance) {
+      return `Wallet me ₹${totalNeed.toFixed(2)} hona chahiye (₹${payload.amount} payout + 25% tax). Available: ₹${hydratedUser.balance.toFixed(2)}.`;
     }
-    createWithdrawalBatch(hydratedUser, payload)
-      .then((id) => showToast(`Withdrawal ${id} submitted via locked ledger`))
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Withdrawal failed'));
-    return null;
+    try {
+      const id = await createWithdrawalBatch(hydratedUser, payload);
+      showToast(
+        payload.faceFraudFlag
+          ? `Withdrawal ${id} submitted & flagged for face audit!`
+          : `Bank withdrawal ${id} submitted (₹${payload.amount} + 25% tax)!`
+      );
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Withdrawal failed';
+      showToast(msg);
+      return msg;
+    }
   };
 
   const handleSubmitComplaint = async (payload: {
@@ -1021,27 +1049,35 @@ export default function App() {
   };
 
   const handleBulkDeleteRejectedSubs = async () => {
-    const targets = submissions.filter((s) => s.status === 'Rejected');
+    const targets = submissions.filter((s) => s.status.toLowerCase() === 'rejected');
     if (targets.length === 0) {
       showToast('No Rejected submissions to delete');
       return;
     }
-    for (const sub of targets) {
-      const binItem: RecycleItem = {
-        id: `BIN-SUB-${sub.id}`,
-        kind: 'submission',
-        label: `${sub.userName || 'Member'} • ${sub.submittedEmail || sub.taskTitle} (Rejected)`,
-        deletedAt: nowLabel(),
-        payload: sub,
-      };
-      await adminMoveItemToRecycleBin(binItem, { col: 'submissions', id: sub.id });
+    showToast(`Moving ${targets.length} rejected submissions to Recycle Bin...`);
+    try {
+      const moved = await adminBulkMoveItemsToRecycleBin(
+        targets.map((sub) => ({
+          col: 'submissions' as const,
+          sourceId: sub.id,
+          item: {
+            id: `BIN-SUB-${sub.id}`,
+            kind: 'submission' as const,
+            label: `${sub.userName || 'Member'} • ${sub.submittedEmail || sub.taskTitle} (Rejected)`,
+            deletedAt: nowLabel(),
+            payload: sub,
+          },
+        }))
+      );
+      setSubmissions((prev) => prev.filter((s) => s.status.toLowerCase() !== 'rejected'));
+      showToast(`${moved} rejected submissions moved to Recycle Bin`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to move rejected submissions');
     }
-    setSubmissions((prev) => prev.filter((s) => s.status !== 'Rejected'));
-    showToast(`${targets.length} rejected submissions moved to Recycle Bin`);
   };
 
   const handleDeleteWithdrawalToBin = async (wd: WithdrawalRecord) => {
-    if (wd.status !== 'Rejected') {
+    if (wd.status.toLowerCase() !== 'rejected') {
       showToast('Only Rejected withdrawals can be moved to Recycle Bin');
       return;
     }
@@ -1058,23 +1094,31 @@ export default function App() {
   };
 
   const handleBulkDeleteRejectedWds = async () => {
-    const targets = withdrawals.filter((w) => w.status === 'Rejected');
+    const targets = withdrawals.filter((w) => w.status.toLowerCase() === 'rejected');
     if (targets.length === 0) {
       showToast('No Rejected withdrawals to delete');
       return;
     }
-    for (const wd of targets) {
-      const binItem: RecycleItem = {
-        id: `BIN-WD-${wd.id}`,
-        kind: 'withdrawal',
-        label: `${wd.userName || 'Member'} • ₹${wd.amount} (${wd.method})`,
-        deletedAt: nowLabel(),
-        payload: wd,
-      };
-      await adminMoveItemToRecycleBin(binItem, { col: 'withdrawals', id: wd.id });
+    showToast(`Moving ${targets.length} rejected withdrawals to Recycle Bin...`);
+    try {
+      const moved = await adminBulkMoveItemsToRecycleBin(
+        targets.map((wd) => ({
+          col: 'withdrawals' as const,
+          sourceId: wd.id,
+          item: {
+            id: `BIN-WD-${wd.id}`,
+            kind: 'withdrawal' as const,
+            label: `${wd.userName || 'Member'} • ₹${wd.amount} (${wd.method})`,
+            deletedAt: nowLabel(),
+            payload: wd,
+          },
+        }))
+      );
+      setWithdrawals((prev) => prev.filter((w) => w.status.toLowerCase() !== 'rejected'));
+      showToast(`${moved} rejected withdrawals moved to Recycle Bin`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to move rejected withdrawals');
     }
-    setWithdrawals((prev) => prev.filter((w) => w.status !== 'Rejected'));
-    showToast(`${targets.length} rejected withdrawals moved to Recycle Bin`);
   };
 
   const handleSyncOldRtdbPending = async () => {
@@ -1280,7 +1324,7 @@ export default function App() {
       {view === 'admin' && isAdmin && !bioConfigLoaded && (
         <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
-          <span>Loading Mantra L0 Security Verification...</span>
+          <span>Loading Admin Finger Verification...</span>
         </div>
       )}
       {view === 'admin' && isAdmin && bioConfigLoaded && !adminBioUnlocked && (
@@ -1305,7 +1349,7 @@ export default function App() {
               // ignore
             }
             setAdminBioUnlocked(true);
-            showToast(`Admin unlocked via MFS100 (${matchSummary || fingerSlotLabel})`);
+            showToast(`Admin unlocked via Finger Verification (${matchSummary || fingerSlotLabel})`);
           }}
           onStage2PasswordReauth={handleStage2PasswordReauth}
           onStage2GoogleReauth={handleStage2GoogleReauth}
@@ -1366,7 +1410,7 @@ export default function App() {
               // ignore
             }
             setAdminBioUnlocked(false);
-            showToast('Admin Panel locked — MFS100 finger scan required to unlock');
+            showToast('Admin Panel locked — Finger Verification scan required to unlock');
           }}
           onSeedDefaults={handleSeedDefaults}
           onToast={showToast}

@@ -1,4 +1,11 @@
 import type { GeneratedIdentity, PortalState } from '../types';
+import {
+  ADMIN_APK_VERSION,
+  APK_VERSION,
+  APP_VERSION,
+  USER_APK_FILE,
+  VERSION_EPOCH,
+} from '../version';
 
 export const STORAGE_KEY = 'onlineearning_portal_state_v1';
 
@@ -10,20 +17,21 @@ export const COMPLAINT_CATEGORIES = [
   'Other Query / Technical Problem',
 ] as const;
 
-export const WITHDRAWAL_PRESETS = [100, 200, 300, 500, 1000] as const;
+export const WITHDRAWAL_PRESETS = [25, 50, 75, 100] as const;
 
 export const WITHDRAWAL_METHOD_PRESETS = {
   UPI: [100, 200, 300, 500, 1000],
-  Bank: [112, 200, 300, 500, 1000],
+  Bank: [25, 50, 75, 100],
   Voucher: [100, 200, 300, 500, 1000],
   Recharge: [100, 200, 300, 500, 1000],
 } as const;
 
 export const PORTAL_CONFIG = {
-  appVersion: 'v1.5.8',
-  appFileName: 'OnlineEarning_v1.5.8.apk',
-  userApkVersion: 'v1.5.8',
-  adminApkVersion: 'v1.2.9',
+  appVersion: APP_VERSION,
+  appFileName: USER_APK_FILE,
+  userApkVersion: APK_VERSION,
+  adminApkVersion: ADMIN_APK_VERSION,
+  versionEpoch: VERSION_EPOCH,
   appDownloadUrl: 'https://onlineearning.cv/services.html',
   tgChannel: 'https://t.me/onlineearningdesk',
   tgSupport: 'https://t.me/onlineearningcv',
@@ -33,13 +41,13 @@ export const PORTAL_CONFIG = {
   affiliateMinRefers: 2,
   smartTaskMinReward: 14,
   smartTaskMaxReward: 35,
-  minWithdrawal: 100,
+  minWithdrawal: 25,
   referralBonus: 5,
   defaultWithdrawMethods: {
-    UPI: true,
+    UPI: false,
     Bank: true,
-    Voucher: true,
-    Recharge: true,
+    Voucher: false,
+    Recharge: false,
   },
 } as const;
 
@@ -285,9 +293,9 @@ export function createInitialState(): PortalState {
       {
         id: 'nt_7',
         category: 'app_update',
-        date: '19 Dec 2026',
-        title: 'Version 11.0.7',
-        message: 'Updated landing clarity, dual Day/Night theme, and zero login wall portal.',
+        date: '29 Dec 2026',
+        title: `Version ${APP_VERSION} Release`,
+        message: `Online Earning Portal, User APK & Admin APK unified at ${APP_VERSION} with Bank-only 25% Tax payouts, Live Face Verification, Image Tasks & Native Updater.`,
         isNew: true,
       },
       {
@@ -377,6 +385,22 @@ export function createInitialState(): PortalState {
           'Review the partner task instructions carefully.',
           'Complete the brief questionnaire without ad-blockers.',
           'Paste your completion reference ID below.',
+        ],
+      },
+      {
+        id: 'task_image',
+        code: 'image_task',
+        title: 'Image & Screenshot Upload Task',
+        category: 'Image Tasks',
+        rewardLabel: '₹15 – ₹50 / image',
+        minReward: 15,
+        maxReward: 50,
+        shortDesc: 'Upload clear verification screenshot/image proof and caption for instant admin check.',
+        active: true,
+        steps: [
+          'Complete the assigned promo post / share / review action and take a clear full-screen screenshot.',
+          'Choose or capture the proof image inside the uploader below.',
+          'Add a brief caption / username and submit securely for verification.',
         ],
       },
     ],
@@ -498,8 +522,9 @@ export function createInitialState(): PortalState {
       versionDate: '26 Dec 2026',
       withdrawalsEnabled: true,
       maintenanceMode: false,
-      minWithdrawal: 100,
+      minWithdrawal: 25,
       referralBonus: 5,
+      versionEpoch: PORTAL_CONFIG.versionEpoch,
     },
   };
 }

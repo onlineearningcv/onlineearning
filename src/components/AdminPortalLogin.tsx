@@ -231,17 +231,17 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
       const mfs = await discoverMfs100Service();
       if (!mfs) {
         setMfsDevice(null);
-        setErrorMsg(
-          isHi
-            ? 'Mantra MFS100 Client Service (8003/8004) nahi mili. MFS100 USB lagakar service chalu karein.'
-            : 'Mantra MFS100 Client Service (8003/8004) not found. Connect MFS100 and start service.'
-        );
+            setErrorMsg(
+              isHi
+                ? 'Finger Verification Client Service (8003/8004) नहीं मिली। फिंगर स्कैनर कनेक्ट करके सर्विस चालू करें।'
+                : 'Finger Verification Client Service (8003/8004) not found. Connect finger scanner and start service.'
+            );
         return;
       }
       if (!mfs.ready) {
         setMfsDevice(mfs);
         setErrorMsg(
-          `MFS100 mila (${mfs.baseUrl}), lekin scanner READY nahi hai (${mfs.errorCode}: ${mfs.errorDescription}).`
+          `Finger scanner mila (${mfs.baseUrl}), lekin scanner READY nahi hai (${mfs.errorCode}: ${mfs.errorDescription}).`
         );
         return;
       }
@@ -251,8 +251,8 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
       setMfsModalOpen(true);
       setInfoMsg(
         isHi
-          ? `MFS100 तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें (BG Remove + Auto-Align)।`
-          : `MFS100 ready (${mfs.serialNo || 'USB'}). Please capture finger.`
+          ? `फिंगर स्कैनर तैयार है (${mfs.serialNo || 'USB'})। कृपया फिंगर कैप्चर करें (BG Remove + Auto-Align)।`
+          : `Finger scanner ready (${mfs.serialNo || 'USB'}). Please capture finger.`
       );
     } finally {
       setMfsProbing(false);
@@ -270,7 +270,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     try {
       const cap = await captureMfs100Finger(mfsDevice.baseUrl, 15);
       if (!cap.success) {
-        setErrorMsg(`MFS100 Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
+        setErrorMsg(`Finger Capture Failed (${cap.errorCode}): ${cap.errorDescription}`);
         return;
       }
       setCapturedBio(cap);
@@ -290,15 +290,15 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
     if (!capturedBio || !capturedBio.success) {
       setErrorMsg(
         isHi
-          ? 'Pehle Verify MFS100 Scanner aur Capture Finger poora karein.'
-          : 'Please verify MFS100 scanner and capture finger first.'
+          ? 'Pehle Verify Finger Scanner aur Capture Finger poora karein.'
+          : 'Please verify Finger scanner and capture finger first.'
       );
       return;
     }
 
     const mfsFingers = bioConfig?.mfs100Fingers || [];
     if (!mfsFingers.length) {
-      setErrorMsg('Database me koi saved MFS100 finger nahi hai.');
+      setErrorMsg('Database me koi saved Finger Verification profile nahi hai.');
       return;
     }
 
@@ -381,8 +381,8 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                   ? 'चरण 1: पहले सही Admin Gmail और Password से लॉगिन करें'
                   : 'Step 1: Sign in with Admin Gmail & Password first'
                 : isHi
-                  ? 'चरण 2: MFS100 (3-Shot BG-Remove Image Match) या Password से अनलॉक करें'
-                  : 'Step 2: Unlock via MFS100 3-Shot Verification or Password'}
+                  ? 'चरण 2: Finger Verification (3-Shot Match) या Password से अनलॉक करें'
+                  : 'Step 2: Unlock via Finger Verification or Password'}
             </p>
           </div>
           <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-slate-900/80 border border-emerald-400/40 text-xs font-extrabold tracking-[0.18em] uppercase text-emerald-300 shadow-lg">
@@ -440,17 +440,17 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                     ? 'Admin Gmail लॉगिन'
                     : 'Admin Sign In'
                   : isHi
-                    ? 'MFS100 बायोमेट्रिक लॉक'
-                    : 'MFS100 Verification'}
+                    ? 'फिंगर बायोमेट्रिक वेरिफिकेशन'
+                    : 'Finger Verification'}
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {stage === 'step1_credentials'
                   ? isHi
-                    ? 'सही Gmail और Password डालें, उसके बाद MFS100 विंडो खुलेगी'
+                    ? 'सही Gmail और Password डालें, उसके बाद फिंगर वेरिफिकेशन विंडो खुलेगी'
                     : 'Enter Admin Gmail & Password first'
                   : isHi
-                    ? 'MFS100 फिंगर (3 me 2 match rule) या Password/CAPTCHA चुनें'
-                    : 'Verify via MFS100 (2-of-3 Image+ISO Match) or Password'}
+                    ? 'फिंगर वेरिफिकेशन (3 me 2 match rule) या Password/CAPTCHA चुनें'
+                    : 'Verify via Finger Verification (2-of-3 Image+ISO Match) or Password'}
               </p>
             </div>
           </div>
@@ -482,7 +482,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                 ✅ Gmail Verified: <strong className="text-white">{verifiedAdminEmail}</strong>
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[10px] font-bold shrink-0">
-                MFS100
+                Finger Auth
               </span>
             </div>
           )}
@@ -616,7 +616,7 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                       : 'text-slate-300 hover:text-white font-bold'
                   }`}
                 >
-                  {isHi ? 'MFS100 बायोमेट्रिक' : 'MFS100 Biometric'}
+                  {isHi ? 'फिंगर वेरिफिकेशन' : 'Finger Verification'}
                 </button>
                 <button
                   type="button"
@@ -659,19 +659,19 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
                       {mfsProbing ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          {isHi ? 'MFS100 सर्विस खोज रहे हैं...' : 'Checking MFS100 Service...'}
+                          {isHi ? 'फिंगर सर्विस खोज रहे हैं...' : 'Checking Finger Service...'}
                         </>
                       ) : (
                         <>
                           <Fingerprint className="w-4 h-4" />
-                          {isHi ? 'MFS100 स्कैनर जाँचें' : 'Verify MFS100 Scanner'}
+                          {isHi ? 'फिंगर स्कैनर जाँचें' : 'Verify Finger Scanner'}
                         </>
                       )}
                     </button>
                   ) : (
                     <div className="space-y-2.5">
                       <div className="rounded-xl border border-sky-400/40 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-200">
-                        {infoMsg || 'MFS100 ready. Capture live finger (Auto BG-Removed + Aligned).'}
+                        {infoMsg || 'Finger scanner ready. Capture live finger (Auto BG-Removed + Aligned).'}
                       </div>
 
                       {capturedBio?.bitmapDataUrl && (
@@ -908,12 +908,12 @@ export const AdminPortalLogin: React.FC<AdminPortalLoginProps> = ({
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <h3 className="text-lg font-extrabold text-white">
-              {isHi ? 'MFS100 Service मिल गई' : 'MFS100 Scanner Found'}
+              {isHi ? 'Finger Verification मिल गया' : 'Finger Scanner Found'}
             </h3>
             <p className="text-xs text-slate-300">
               {isHi
-                ? `MFS100 डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
-                : `MFS100 biometric device is ready (${mfsDevice.make} ${mfsDevice.model}).`}
+                ? `फिंगर वेरिफिकेशन डिवाइस (${mfsDevice.serialNo || 'USB'}) तैयार है।`
+                : `Finger verification biometric device is ready (${mfsDevice.make} ${mfsDevice.model}).`}
             </p>
             <button
               type="button"

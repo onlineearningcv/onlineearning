@@ -28,6 +28,7 @@ interface TaskWorkspaceProps {
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
+    proofImage?: string;
     amount: number;
     submittedEmail?: string;
     submittedPassword?: string;
@@ -286,7 +287,31 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     onName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      onPreview(typeof reader.result === 'string' ? reader.result : null);
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) {
+        onPreview(null);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 720;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL('image/jpeg', 0.65);
+          onPreview(compressed.slice(0, 145000));
+        } else {
+          onPreview(rawUrl.slice(0, 145000));
+        }
+      };
+      img.onerror = () => onPreview(rawUrl.slice(0, 145000));
+      img.src = rawUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -314,6 +339,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
             taskCode: 'whatsapp_share',
             taskTitle: 'WhatsApp & Social Share',
             proofSummary: `${user.whatsappShares} Shares Milestone${waScreenshotName ? ` · ${waScreenshotName}` : ''}`,
+            ...(waScreenshotPreview ? { proofImage: waScreenshotPreview } : {}),
             amount: reward,
           })
         ),
@@ -329,8 +355,17 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   const handleGenericSubmit = (task: TaskDefinition) => async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSecureSubmitting) return;
+    const needsImage = task.code === 'image_task' || task.code === 'instagram_video';
+    if (needsImage && !genericScreenshot) {
+      onToast('Please upload your verification screenshot / image first.');
+      return;
+    }
     if (!genericProof.trim()) {
-      onToast('Please enter your proof handle or confirmation code.');
+      onToast(
+        needsImage
+          ? 'Please enter a brief caption / handle for your uploaded image.'
+          : 'Please enter your proof handle or confirmation code.'
+      );
       return;
     }
     setIsSecureSubmitting(true);
@@ -341,6 +376,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
             taskCode: task.code,
             taskTitle: task.title,
             proofSummary: genericProof.trim(),
+            ...(genericScreenshot ? { proofImage: genericScreenshot } : {}),
             amount: task.minReward,
           })
         ),
@@ -787,7 +823,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
               </div>
             )}
 
-            {(activeTask === 'telegram_join' || activeTask === 'survey_link') && (
+            {(activeTask === 'telegram_join' ||
+              activeTask === 'survey_link' ||
+              activeTask === 'image_task' ||
+              activeTask === 'instagram_video') && (
               <form onSubmit={handleGenericSubmit(selectedDef)} className="space-y-5">
                 <div className="border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
                   <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
@@ -829,21 +868,35 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </ol>
                 <label className="block space-y-1.5">
                   <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
-                    {activeTask === 'telegram_join' ? 'Your Telegram Username' : 'Registered Number / Completion Code'}
+                    {activeTask === 'telegram_join'
+                      ? 'Your Telegram Username'
+                      : activeTask === 'image_task' || activeTask === 'instagram_video'
+                        ? 'Image Caption / Handle / Reference'
+                        : 'Registered Number / Completion Code'}
                   </span>
                   <input
                     required
                     type="text"
                     value={genericProof}
                     onChange={(e) => setGenericProof(e.target.value)}
-                    placeholder={activeTask === 'telegram_join' ? '@yourusername' : 'e.g. 9876543210 / CONF-94821'}
+                    placeholder={
+                      activeTask === 'telegram_join'
+                        ? '@yourusername'
+                        : activeTask === 'image_task' || activeTask === 'instagram_video'
+                          ? 'Describe screenshot or enter @handle / campaign code'
+                          : 'e.g. 9876543210 / CONF-94821'
+                    }
                     className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                   />
                 </label>
 
                 <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-200 dark:text-slate-200 cursor-pointer hover:bg-[#030a17] dark:hover:bg-[#092646]">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Optional Screenshot Preview</span>
+                  <span>
+                    {activeTask === 'image_task' || activeTask === 'instagram_video'
+                      ? 'Upload Required Task Image / Screenshot *'
+                      : 'Optional Screenshot Preview'}
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
@@ -857,7 +910,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   <img
                     src={genericScreenshot}
                     alt="Task screenshot preview"
-                    className="max-h-36 rounded-md border border-sky-400/25 dark:border-sky-400/25 object-contain"
+                    className="max-h-44 rounded-md border border-sky-400/25 dark:border-sky-400/25 object-contain"
                   />
                 )}
 
@@ -867,7 +920,11 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                     disabled={submitCooldownSec > 0}
                     className="px-5 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    {submitCooldownSec > 0 ? `Security Cooldown (${submitCooldownSec}s)` : 'Submit Proof for Review'}
+                    {submitCooldownSec > 0
+                      ? `Security Cooldown (${submitCooldownSec}s)`
+                      : activeTask === 'image_task'
+                        ? 'Secure Submit Image Proof'
+                        : 'Submit Proof for Review'}
                   </button>
                 </div>
               </form>

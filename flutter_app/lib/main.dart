@@ -7,15 +7,18 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+import 'indian_banks.dart';
 import 'security_guard.dart';
+import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.5.8';
+const String kAppVersion = 'v1.0.2';
+const int kVersionEpoch = 2;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -41,6 +44,30 @@ Future<void> main() async {
 }
 
 String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
+
+List<Map<String, dynamic>> ensureImageTaskPresent(List<Map<String, dynamic>> list) {
+  if (list.any((t) => (t['code'] ?? '').toString() == 'image_task')) return list;
+  return [
+    ...list,
+    {
+      'id': 'task_image',
+      'code': 'image_task',
+      'title': 'Image & Screenshot Upload Task',
+      'category': 'Image Upload',
+      'rewardLabel': '₹15–₹50',
+      'minReward': 15,
+      'maxReward': 50,
+      'shortDesc': 'Upload task screenshot or image proof for Admin verification.',
+      'instructions': 'Valid screenshot ya photo proof gallery se choose karke short note ke sath submit karein.',
+      'active': true,
+      'steps': [
+        'Gallery se screenshot ya clear photo choose karein',
+        'Short note / proof summary likhein',
+        'Admin verification ke liye submit karein',
+      ],
+    },
+  ];
+}
 
 // Semantic Version & Multi-Source (GitHub Releases + Firestore + RTDB) Update Checker
 List<int> parseUserSemVer(String raw) {
@@ -113,23 +140,25 @@ Future<Map<String, String>?> fetchLatestUserApkRelease() async {
     }
   } catch (_) {}
 
-  // 2. Firestore settings/portal
+  // 2. Firestore settings/portal (ignore pre-reset epoch < 2 legacy version numbers)
   try {
     final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get().timeout(const Duration(seconds: 6));
     if (fsSnap.exists) {
-      final fsVer = (fsSnap.data()?['userApkVersion'] ?? '').toString().trim();
-      if (fsVer.isNotEmpty) {
+      final fsData = fsSnap.data();
+      final fsEpoch = (fsData?['versionEpoch'] as num?)?.toInt() ?? 0;
+      final fsVer = (fsData?['userApkVersion'] ?? '').toString().trim();
+      if (fsVer.isNotEmpty && fsEpoch >= kVersionEpoch) {
         final norm = fsVer.startsWith('v') ? fsVer : 'v$fsVer';
         consider(
           norm,
           url: 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$norm.apk',
-          notes: 'Update $norm is ready with synced pending history & smoother performance.',
+          notes: 'Update $norm is ready with Native OTA Updater, Bank 25% Tax Withdrawals & Face Shield.',
         );
       }
     }
   } catch (_) {}
 
-  // 3. Firebase RTDB appVersion (authenticated when signed in)
+  // 3. Firebase RTDB appVersion (authenticated when signed in, requires versionEpoch >= 2)
   try {
     final token = await FirebaseAuth.instance.currentUser?.getIdToken();
     final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
@@ -138,16 +167,17 @@ Future<Map<String, String>?> fetchLatestUserApkRelease() async {
         .timeout(const Duration(seconds: 7));
     if (res.statusCode == 200) {
       final raw = jsonDecode(res.body);
-      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-      if (rtVer.isNotEmpty && rtVer != 'null') {
+      final rtEpoch = raw is Map ? ((raw['versionEpoch'] as num?)?.toInt() ?? 0) : 0;
+      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : '';
+      if (rtEpoch >= kVersionEpoch && rtVer.isNotEmpty && rtVer != 'null') {
         final norm = rtVer.startsWith('v') ? rtVer : 'v$rtVer';
-        final candidate = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
+        final candidate = (raw as Map)['apkUrl']?.toString().trim() ?? '';
         consider(
           norm,
           url: candidate.isNotEmpty
               ? candidate
               : 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$norm.apk',
-          notes: raw is Map ? (raw['notes'] ?? '').toString() : null,
+          notes: raw['notes']?.toString(),
         );
       }
     }
@@ -529,39 +559,35 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
       _otaError = null;
       _dlStatus = 'Downloading $_remoteVer...';
     });
-    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
-      (e) {
+    NativeOtaUpdater.startUpdate(
+      url: _remoteUrl,
+      fileName: destFile,
+      onEvent: (status, prog, msg) {
         if (!mounted) return;
-        if (e.status == OtaStatus.DOWNLOADING) {
-          final p = double.tryParse(e.value ?? '0') ?? 0;
+        if (status == 'DOWNLOADING') {
           setState(() {
-            _progress = p;
-            _dlStatus = 'Downloading $_remoteVer: ${p.toStringAsFixed(0)}%';
+            _progress = prog.toDouble();
+            _dlStatus = msg.isNotEmpty ? msg : 'Downloading $_remoteVer: $prog%';
           });
-        } else if (e.status == OtaStatus.INSTALLING) {
+        } else if (status == 'INSTALLING') {
           setState(() {
             _progress = 100;
             _downloading = false;
             _dlStatus = 'Installer opened — tap Install / Update.';
           });
-        } else if (e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+        } else if (status == 'PERMISSION_NEEDED') {
           setState(() {
             _downloading = false;
-            _otaError = 'Please allow "Install unknown apps" permission for Online Earning in Settings, then tap Retry Update.';
+            _otaError = msg.isNotEmpty
+                ? msg
+                : 'Please allow "Install unknown apps" permission in Settings, then tap Retry Update.';
           });
-        } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
+        } else {
           setState(() {
             _downloading = false;
-            _otaError = 'In-app update interrupted (${e.status.name}). Tap Retry or open Browser Download.';
+            _otaError = msg.isNotEmpty ? msg : 'In-app update interrupted ($status). Tap Retry or open Browser Download.';
           });
         }
-      },
-      onError: (err) {
-        if (!mounted) return;
-        setState(() {
-          _downloading = false;
-          _otaError = 'Update error: $err';
-        });
       },
     );
   }
@@ -999,6 +1025,8 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
   bool _downloading = false;
   double _downloadProgress = 0;
   String _downloadStatus = '';
+  bool _vpnDialogShowing = false;
+  StreamSubscription? _otaSub;
 
   @override
   void initState() {
@@ -1008,6 +1036,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
     _bindOnlineTasksStream();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkStrictUpdate();
+      _checkVpnOnOpen();
       _refreshServerDataInBackground();
     });
   }
@@ -1016,6 +1045,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _tasksSub?.cancel();
+    _otaSub?.cancel();
     super.dispose();
   }
 
@@ -1023,7 +1053,92 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkStrictUpdate();
+      _checkVpnOnOpen();
       _refreshServerDataInBackground();
+    }
+  }
+
+  Future<void> _checkVpnOnOpen() async {
+    if (_vpnDialogShowing || _updateBlocked) return;
+    final tel = await SecurityGuard.getDeviceTelemetry();
+    if (!mounted) return;
+    if (!tel.vpnActive && tel.installedVpnApps.isEmpty) return;
+    _vpnDialogShowing = true;
+    try {
+      final listText = tel.installedVpnApps.isNotEmpty
+          ? tel.installedVpnApps.map((a) => '• ${a.name}\n  (${a.packageName})').join('\n')
+          : 'Active VPN tunnel detected (${tel.vpnInterfaces.join(", ")})';
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.vpn_lock, color: Color(0xFFDC2626)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text('VPN App Detected!', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFFDC2626))),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Aapke phone me VPN app / VPN connection mila hai. Security niyam ke anusar task submit karne ke liye yeh VPN app DELETE / UNINSTALL karein:',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFCA5A5)),
+                  ),
+                  child: Text(listText, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF991B1B))),
+                ),
+                if (tel.installedVpnApps.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  ...tel.installedVpnApps.take(3).map(
+                        (app) => Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFDC2626),
+                              side: const BorderSide(color: Color(0xFFFCA5A5)),
+                            ),
+                            onPressed: () => SecurityGuard.openAppSettings(app.packageName),
+                            icon: const Icon(Icons.delete_forever, size: 17),
+                            label: Text('Uninstall / Settings: ${app.name}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+              onPressed: () {
+                Navigator.pop(ctx);
+                Future.delayed(const Duration(milliseconds: 300), _checkVpnOnOpen);
+              },
+              child: const Text('Recheck'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _vpnDialogShowing = false;
     }
   }
 
@@ -1167,50 +1282,36 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
       _downloadProgress = 0;
       _downloadStatus = 'Starting download $_remoteVersion...';
     });
-    try {
-      OtaUpdate().execute(_remoteApkUrl, destinationFilename: destFile).listen(
-        (OtaEvent event) {
-          if (!mounted) return;
-          if (event.status == OtaStatus.DOWNLOADING) {
-            final p = double.tryParse(event.value ?? '0') ?? 0;
-            setState(() {
-              _downloadProgress = p;
-              _downloadStatus = 'Downloading $_remoteVersion: ${p.toStringAsFixed(0)}%';
-            });
-          } else if (event.status == OtaStatus.INSTALLING) {
-            setState(() {
-              _downloadProgress = 100;
-              _downloading = false;
-              _downloadStatus = 'Installer opened — tap Install / Update.';
-            });
-          } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
-            setState(() {
-              _downloading = false;
-              _downloadStatus = 'Allow "Install unknown apps" permission in Settings, then tap Update Now again.';
-            });
-          } else if (event.status == OtaStatus.DOWNLOAD_ERROR ||
-              event.status == OtaStatus.INTERNAL_ERROR ||
-              event.status == OtaStatus.CHECKSUM_ERROR) {
-            setState(() {
-              _downloading = false;
-              _downloadStatus = 'In-app download interrupted (${event.status.name}). Tap Retry or Download Manually.';
-            });
-          }
-        },
-        onError: (_) {
-          if (!mounted) return;
+    _otaSub?.cancel();
+    _otaSub = NativeOtaUpdater.startUpdate(
+      url: _remoteApkUrl,
+      fileName: destFile,
+      onEvent: (status, prog, msg) {
+        if (!mounted) return;
+        if (status == 'DOWNLOADING') {
+          setState(() {
+            _downloadProgress = prog.toDouble();
+            _downloadStatus = msg.isNotEmpty ? msg : 'Downloading $_remoteVersion: $prog%';
+          });
+        } else if (status == 'INSTALLING') {
+          setState(() {
+            _downloadProgress = 100;
+            _downloading = false;
+            _downloadStatus = 'Installer opened — tap Install / Update.';
+          });
+        } else if (status == 'PERMISSION_NEEDED') {
           setState(() {
             _downloading = false;
-            _downloadStatus = 'In-app update failed. Tap Retry or Download Manually.';
+            _downloadStatus = msg.isNotEmpty ? msg : 'Allow "Install unknown apps" permission in Settings, then tap Update Now again.';
           });
-        },
-      );
-    } catch (_) {
-      setState(() {
-        _downloading = false;
-        _downloadStatus = 'Could not start in-app update. Tap Retry or Download Manually.';
-      });
-    }
+        } else {
+          setState(() {
+            _downloading = false;
+            _downloadStatus = msg.isNotEmpty ? msg : 'In-app download interrupted ($status). Tap Retry or Download Manually.';
+          });
+        }
+      },
+    );
   }
 
   void _snack(String msg) {
@@ -1346,6 +1447,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             rtdbSubmissions: _rtdbSubmissions,
             onRefresh: _refreshServerDataInBackground,
             adminWarning: warningDismissed ? '' : adminWarning,
+            faceFraudFlag: (u?['faceFraudFlag'] ?? '').toString(),
             onDismissWarning: () {
               FirebaseFirestore.instance.collection('users').doc(widget.user.uid).update({'adminWarningDismissed': true}).catchError((_) {});
             },
@@ -1371,6 +1473,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             uid: widget.user.uid,
             balance: balance,
             totalEarned: totalEarned,
+            userData: u,
             onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
           ),
           _InviteTab(uid: widget.user.uid, refCode: refCode),
@@ -1443,10 +1546,17 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
 
   void _openWithdrawSheet(num balance, String name, Map<String, dynamic> u) {
     final saved = (u['savedPayment'] is Map) ? Map<String, dynamic>.from(u['savedPayment']) : <String, dynamic>{};
-    String method = 'UPI';
-    final destCtrl = TextEditingController(text: (saved['upiId'] ?? '').toString());
-    final amtCtrl = TextEditingController(text: '100');
+    String selectedBank = (saved['bankName'] ?? kIndianBanks.first.name).toString();
+    final holderCtrl = TextEditingController(text: (saved['bankHolder'] ?? name).toString());
+    final acctCtrl = TextEditingController(text: (saved['bankAccount'] ?? '').toString());
+    final ifscCtrl = TextEditingController(text: (saved['bankIfsc'] ?? '').toString());
+    final customAmtCtrl = TextEditingController(text: '150');
+    int selectedPreset = 25;
+    bool useCustomAmt = false;
     bool busy = false;
+    bool ifscLoading = false;
+    String? ifscBranchInfo;
+    String bankSearch = '';
 
     showModalBottomSheet(
       context: context,
@@ -1454,117 +1564,388 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Withdraw / Recharge (${fmtINR(balance)})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: ['UPI', 'Bank', 'Voucher', 'Recharge'].map((m) {
-                  return ChoiceChip(
-                    label: Text(m),
-                    selected: method == m,
-                    selectedColor: const Color(0xFFDCFCE7),
-                    onSelected: (_) {
-                      setS(() {
-                        method = m;
-                        if (m == 'UPI') destCtrl.text = (saved['upiId'] ?? '').toString();
-                        if (m == 'Bank') {
-                          final acc = (saved['bankAccount'] ?? '').toString();
-                          final ifsc = (saved['bankIfsc'] ?? '').toString();
-                          destCtrl.text = acc.isNotEmpty ? '$acc / $ifsc' : '';
-                        }
-                        if (m == 'Voucher') destCtrl.text = (saved['voucherEmail'] ?? widget.user.email ?? '').toString();
-                        if (m == 'Recharge') destCtrl.text = (u['phone'] ?? '').toString();
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                children: [100, 200, 300, 500, 1000].map((v) => ActionChip(label: Text('₹$v'), onPressed: () => setS(() => amtCtrl.text = '$v'))).toList(),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: destCtrl,
-                decoration: InputDecoration(
-                  labelText: method == 'UPI'
-                      ? 'UPI ID (name@upi)'
-                      : method == 'Bank'
-                          ? 'Account No & IFSC'
-                          : method == 'Recharge'
-                              ? 'Mobile Number & Operator (e.g. Jio)'
-                              : 'Voucher Email',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        builder: (ctx, setS) {
+          final rawAmt = useCustomAmt ? (int.tryParse(customAmtCtrl.text.trim()) ?? 0) : selectedPreset;
+          final breakdown = calcWithdrawalTaxBreakdown(rawAmt);
+          final customError = useCustomAmt && rawAmt <= 100 ? 'Enter Amount > ₹100 (Min ₹101)' : null;
+          final enoughBal = breakdown.totalWalletDebit <= balance.toDouble() && breakdown.netPayout >= 25;
+
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Bank Withdraw (${fmtINR(balance)})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900)),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(10)),
+                      child: const Text('Bank Only • +25% Tax', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: kGreenDark)),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: amtCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'Amount (₹100 - ₹1000)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final amt = num.tryParse(amtCtrl.text.trim()) ?? 0;
-                          if (amt < 100 || amt > 1000) {
-                            _snack('Amount must be ₹100–₹1000.');
-                            return;
-                          }
-                          if (destCtrl.text.trim().length < 3) {
-                            _snack('Enter valid payout details.');
-                            return;
-                          }
-                          setS(() => busy = true);
-                          try {
-                            final id = 'WD-${DateTime.now().millisecondsSinceEpoch}';
-                            final uRef = FirebaseFirestore.instance.collection('users').doc(widget.user.uid);
-                            final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(id);
-                            await FirebaseFirestore.instance.runTransaction((tx) async {
-                              final s = await tx.get(uRef);
-                              final cur = (s.data()?['balance'] ?? 0) as num;
-                              if (amt > cur) throw Exception('Insufficient balance (${fmtINR(cur)}).');
-                              tx.set(wRef, {
-                                'id': id,
-                                'userId': widget.user.uid,
-                                'userName': name,
-                                'method': method,
-                                'destination': destCtrl.text.trim(),
-                                'amount': amt,
-                                'status': 'Pending',
-                                'requestedAt': nowFormatted(),
-                                'createdAt': FieldValue.serverTimestamp(),
-                                'updatedAt': FieldValue.serverTimestamp(),
-                              });
-                              tx.update(uRef, {'balance': (cur - amt).toDouble(), 'updatedAt': FieldValue.serverTimestamp()});
-                            });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            setState(() => _tab = 2);
-                            _snack('$method request submitted! Check Wallet → Withdrawal History.');
-                          } catch (e) {
-                            _snack(e.toString().replaceAll('Exception: ', ''));
-                          } finally {
-                            setS(() => busy = false);
-                          }
+                const SizedBox(height: 12),
+
+                // Select Amount: ₹25, ₹50, ₹75, ₹100, Enter Amount (>100)
+                const Text('Select Withdrawal Payout', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kTextDark)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ...kWithdrawalPresets.map((v) => ChoiceChip(
+                          label: Text('₹$v', style: const TextStyle(fontWeight: FontWeight.w800)),
+                          selected: !useCustomAmt && selectedPreset == v,
+                          selectedColor: const Color(0xFFDCFCE7),
+                          onSelected: (_) => setS(() {
+                            useCustomAmt = false;
+                            selectedPreset = v;
+                          }),
+                        )),
+                    ChoiceChip(
+                      label: const Text('Enter Amount (>₹100)', style: TextStyle(fontWeight: FontWeight.w800)),
+                      selected: useCustomAmt,
+                      selectedColor: const Color(0xFFDCFCE7),
+                      onSelected: (_) => setS(() => useCustomAmt = true),
+                    ),
+                  ],
+                ),
+                if (useCustomAmt) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: customAmtCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setS(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Enter Amount (Strictly > ₹100, e.g. 150)',
+                      errorText: customError,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+
+                // Tax Breakdown Strip
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: enoughBal ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: enoughBal ? const Color(0xFF86EFAC) : const Color(0xFFFCA5A5)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        const Text('Bank Payout:', style: TextStyle(fontSize: 12, color: kTextMuted)),
+                        Text('₹${breakdown.netPayout}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                      ]),
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        const Text('+25% Tax Deduction:', style: TextStyle(fontSize: 12, color: Color(0xFFD97706))),
+                        Text('₹${breakdown.taxAmount.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFFD97706))),
+                      ]),
+                      const Divider(height: 10),
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        const Text('Total Required in Wallet:', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+                        Text('₹${breakdown.totalWalletDebit.toStringAsFixed(2)}',
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: enoughBal ? kGreenDark : const Color(0xFFDC2626))),
+                      ]),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Searchable Bank Picker Button (50+ Indian Banks & All Payments Banks)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () async {
+                    final picked = await showModalBottomSheet<IndianBankEntry>(
+                      context: ctx,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.white,
+                      builder: (bCtx) => StatefulBuilder(
+                        builder: (bCtx, setB) {
+                          final q = bankSearch.trim().toLowerCase();
+                          final filtered = kIndianBanks.where((b) => q.isEmpty || b.name.toLowerCase().contains(q) || b.category.toLowerCase().contains(q) || b.ifscPrefix.toLowerCase().contains(q)).toList();
+                          return SizedBox(
+                            height: MediaQuery.of(bCtx).size.height * 0.72,
+                            child: Column(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: TextField(
+                                    decoration: InputDecoration(
+                                      prefixIcon: const Icon(Icons.search),
+                                      hintText: 'Search SBI, HDFC, Airtel, IPPB, Paytm, Fino, Jio...',
+                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    onChanged: (v) => setB(() => bankSearch = v),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: ListView.builder(
+                                    itemCount: filtered.length,
+                                    itemBuilder: (_, i) {
+                                      final b = filtered[i];
+                                      return ListTile(
+                                        title: Text(b.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                                        subtitle: Text('${b.category}${b.ifscPrefix.isNotEmpty ? " • IFSC: ${b.ifscPrefix}..." : ""}', style: const TextStyle(fontSize: 11.5)),
+                                        trailing: selectedBank == b.name ? const Icon(Icons.check_circle, color: kGreenPrimary) : null,
+                                        onTap: () => Navigator.pop(bCtx, b),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
                         },
-                  child: Text(busy ? 'Processing...' : 'Submit $method Request', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    );
+                    if (picked != null) {
+                      setS(() => selectedBank = picked.name);
+                    }
+                  },
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(child: Text('Bank: $selectedBank', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, color: kTextDark))),
+                      const Icon(Icons.arrow_drop_down, color: kGreenDark),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
+                const SizedBox(height: 8),
+
+                TextField(
+                  controller: holderCtrl,
+                  decoration: InputDecoration(labelText: 'Account Holder Name', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: acctCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Bank Account Number (1 Account = 1 User Lock)',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: ifscCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        maxLength: 11,
+                        decoration: InputDecoration(
+                          counterText: '',
+                          labelText: 'IFSC Code (11 chars)',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14)),
+                      onPressed: ifscLoading
+                          ? null
+                          : () async {
+                              final code = ifscCtrl.text.trim().toUpperCase();
+                              if (!isValidIfscFormat(code)) {
+                                _snack('Valid 11-char IFSC daalein (e.g. SBIN0001234).');
+                                return;
+                              }
+                              setS(() => ifscLoading = true);
+                              final info = await lookupIfscPublic(code);
+                              setS(() {
+                                ifscLoading = false;
+                                ifscBranchInfo = info != null ? '${info.bank} • ${info.branch}, ${info.city}' : 'Format valid (branch offline)';
+                              });
+                            },
+                      child: Text(ifscLoading ? '...' : 'Verify IFSC', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+                if (ifscBranchInfo != null) ...[
+                  const SizedBox(height: 4),
+                  Text('🏦 $ifscBranchInfo', style: const TextStyle(fontSize: 11.5, color: kGreenDark, fontWeight: FontWeight.w700)),
+                ],
+                const SizedBox(height: 12),
+
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: enoughBal && !busy ? kGreenPrimary : Colors.grey,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.face_retouching_natural, size: 20),
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final payoutAmt = useCustomAmt ? (int.tryParse(customAmtCtrl.text.trim()) ?? 0) : selectedPreset;
+                            if (useCustomAmt && payoutAmt <= 100) {
+                              _snack('Enter Amount ₹100 se zyada (min ₹101) hona chahiye.');
+                              return;
+                            }
+                            if (!enoughBal) {
+                              _snack('Wallet me ₹${breakdown.totalWalletDebit.toStringAsFixed(2)} (Payout + 25% Tax) chahiye.');
+                              return;
+                            }
+                            final holder = holderCtrl.text.trim();
+                            final acct = acctCtrl.text.trim();
+                            final ifsc = ifscCtrl.text.trim().toUpperCase();
+                            if (holder.length < 2) {
+                              _snack('Valid Account Holder Name daalein.');
+                              return;
+                            }
+                            if (normalizeBankAccountKey(acct).length < 6) {
+                              _snack('Valid Bank Account Number daalein.');
+                              return;
+                            }
+                            if (!isValidIfscFormat(ifsc)) {
+                              _snack('Valid 11-char IFSC code daalein (e.g. AIRP0000001).');
+                              return;
+                            }
+
+                            setS(() => busy = true);
+                            try {
+                              // 1. Global 1-Account Bank Lock check & claim
+                              final lock = await checkAndClaimBankLock(
+                                uid: widget.user.uid,
+                                bankName: selectedBank,
+                                bankAccount: acct,
+                                bankIfsc: ifsc,
+                                bankHolder: holder,
+                              );
+                              if (!lock.allowed) {
+                                _snack(lock.conflictMessage ?? 'Bank account locked to another user.');
+                                setS(() => busy = false);
+                                return;
+                              }
+
+                              // 2. Mandatory Live Face Verification BEFORE withdrawal
+                              if (!ctx.mounted) return;
+                              final faceCap = await Navigator.push<UserFaceCaptureResult>(
+                                ctx,
+                                MaterialPageRoute(
+                                  builder: (_) => UserWithdrawalFaceScreen(
+                                    payoutAmount: payoutAmt,
+                                    totalWalletDebit: breakdown.totalWalletDebit,
+                                  ),
+                                ),
+                              );
+                              if (faceCap == null) {
+                                _snack('Withdrawal cancelled — Live Face Verification zaroori hai.');
+                                setS(() => busy = false);
+                                return;
+                              }
+
+                              final existingBaseline = u['withdrawalFaceSig'] is List
+                                  ? (u['withdrawalFaceSig'] as List).map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
+                                  : null;
+                              final existingBaselinePreview = (u['withdrawalFacePreview'] ?? '').toString();
+
+                              final faceAudit = await verifyAndIndexUserWithdrawalFace(
+                                uid: widget.user.uid,
+                                userName: name,
+                                capture: faceCap,
+                                existingBaselineSig: existingBaseline,
+                              );
+
+                              final id = 'WD-${DateTime.now().millisecondsSinceEpoch}';
+                              final destSummary = '$selectedBank • $acct / $ifsc ($holder)';
+                              final uRef = FirebaseFirestore.instance.collection('users').doc(widget.user.uid);
+                              final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(id);
+
+                              await FirebaseFirestore.instance.runTransaction((tx) async {
+                                final s = await tx.get(uRef);
+                                final cur = (s.data()?['balance'] ?? 0) as num;
+                                if (breakdown.totalWalletDebit > cur.toDouble()) {
+                                  throw Exception('Insufficient balance for ₹$payoutAmt + 25% Tax = ${fmtINR(breakdown.totalWalletDebit)}.');
+                                }
+
+                                tx.set(wRef, {
+                                  'id': id,
+                                  'userId': widget.user.uid,
+                                  'userName': name,
+                                  'method': 'Bank',
+                                  'destination': destSummary,
+                                  'bankName': selectedBank,
+                                  'bankIfsc': ifsc,
+                                  if (ifscBranchInfo != null) 'bankBranch': ifscBranchInfo,
+                                  'bankAccountKey': lock.accountKey,
+                                  'amount': payoutAmt,
+                                  'taxAmount': breakdown.taxAmount,
+                                  'totalDeducted': breakdown.totalWalletDebit,
+                                  'facePreview': faceCap.facePreview,
+                                  if (existingBaselinePreview.isNotEmpty) 'baselineFacePreview': existingBaselinePreview,
+                                  'faceSignature': faceCap.faceSignature,
+                                  if (faceAudit.selfMatchPct != null) 'faceSelfMatchPct': faceAudit.selfMatchPct,
+                                  'faceSelfMismatch': faceAudit.selfMismatch,
+                                  if (faceAudit.duplicateFlag != null) 'faceDuplicateFlag': faceAudit.duplicateFlag,
+                                  if (faceAudit.matchedUid != null) 'faceMatchedUid': faceAudit.matchedUid,
+                                  if (faceAudit.matchedPct != null) 'faceMatchedPct': faceAudit.matchedPct,
+                                  'faceLivenessScore': faceCap.livenessMotionScore,
+                                  'status': 'Pending',
+                                  'requestedAt': nowFormatted(),
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                });
+
+                                final userUpdate = <String, dynamic>{
+                                  'balance': double.parse((cur.toDouble() - breakdown.totalWalletDebit).toStringAsFixed(2)),
+                                  'savedPayment': {
+                                    ...saved,
+                                    'bankName': selectedBank,
+                                    'bankHolder': holder,
+                                    'bankAccount': acct,
+                                    'bankIfsc': ifsc,
+                                  },
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                };
+                                if (existingBaseline == null) {
+                                  userUpdate['withdrawalFacePreview'] = faceCap.facePreview;
+                                  userUpdate['withdrawalFaceSig'] = faceCap.faceSignature;
+                                }
+                                if (faceAudit.duplicateFlag != null) {
+                                  userUpdate['status'] = 'pending_review';
+                                  userUpdate['faceFraudFlag'] = faceAudit.duplicateFlag;
+                                  if (faceAudit.matchedUid != null) userUpdate['faceMatchedUid'] = faceAudit.matchedUid;
+                                  if (faceAudit.matchedPct != null) userUpdate['faceMatchedPct'] = faceAudit.matchedPct;
+                                  userUpdate['suspiciousReason'] = faceAudit.duplicateFlag;
+                                }
+                                tx.update(uRef, userUpdate);
+                              });
+
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              setState(() => _tab = 2);
+                              _snack(
+                                faceAudit.duplicateFlag != null
+                                    ? '⚠️ Withdrawal submitted — Security Flag: Duplicate Face (${faceAudit.matchedPct?.toStringAsFixed(1)}%). Admin review pending.'
+                                    : '✅ Bank Withdraw ₹$payoutAmt (+25% Tax = ${fmtINR(breakdown.totalWalletDebit)}) submitted with Face Verify!',
+                              );
+                            } catch (e) {
+                              _snack(e.toString().replaceAll('Exception: ', ''));
+                            } finally {
+                              if (ctx.mounted) setS(() => busy = false);
+                            }
+                          },
+                    label: Text(
+                      busy ? 'Verifying Face & Bank...' : 'Verify Face & Withdraw ₹${breakdown.netPayout}',
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1584,6 +1965,7 @@ class _HomeTab extends StatelessWidget {
   final List<Map<String, dynamic>> rtdbSubmissions;
   final Future<void> Function() onRefresh;
   final String adminWarning;
+  final String faceFraudFlag;
   final VoidCallback onDismissWarning;
   final ValueChanged<int> onNavigate;
   final VoidCallback onWithdraw;
@@ -1602,6 +1984,7 @@ class _HomeTab extends StatelessWidget {
     required this.rtdbSubmissions,
     required this.onRefresh,
     required this.adminWarning,
+    this.faceFraudFlag = '',
     required this.onDismissWarning,
     required this.onNavigate,
     required this.onWithdraw,
@@ -1610,7 +1993,7 @@ class _HomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeTasks = tasks.where((t) => t['active'] != false && t['deleted'] != true).toList()
+    final activeTasks = ensureImageTaskPresent(tasks).where((t) => t['active'] != false && t['deleted'] != true).toList()
       ..sort((a, b) => ((b['maxReward'] ?? 0) as num).compareTo((a['maxReward'] ?? 0) as num));
     final best = activeTasks.isNotEmpty ? activeTasks.first : null;
 
@@ -1620,6 +2003,29 @@ class _HomeTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
       children: [
+        if (faceFraudFlag.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFEF4444)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.gpp_bad, color: Color(0xFFDC2626)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Security Fraud Flag: $faceFraudFlag — Admin account review pending.',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (isOffline)
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -1872,7 +2278,9 @@ class _TasksTabState extends State<_TasksTab> {
                 {'k': 'all', 'l': 'All'},
                 {'k': 'recommended', 'l': '⭐ Recommended'},
                 {'k': 'smart_gmail', 'l': 'Gmail'},
+                {'k': 'image_task', 'l': '🖼️ Images'},
                 {'k': 'whatsapp_share', 'l': 'WhatsApp'},
+                {'k': 'instagram_video', 'l': 'Video'},
                 {'k': 'special_login', 'l': 'Special 100'},
                 {'k': 'telegram_join', 'l': 'Telegram'},
                 {'k': 'survey_link', 'l': 'Survey'},
@@ -1908,10 +2316,11 @@ class _TasksTabState extends State<_TasksTab> {
         final mySubs = mergeSubmissionDocs(fsSubs, widget.rtdbSubmissions.isNotEmpty ? widget.rtdbSubmissions : _rtdbSubs);
         final submittedCodes = mySubs.where((s) => (s['status'] ?? '').toString().toLowerCase() == 'pending').map((s) => (s['taskCode'] ?? '').toString()).toSet();
 
-        final all = widget.tasks
+        final allRaw = widget.tasks
             .map((d) => Map<String, dynamic>.from(d))
             .where((d) => d['active'] != false && d['deleted'] != true)
             .toList();
+        final all = ensureImageTaskPresent(allRaw);
 
         // Auto-recommendation scoring: prefer Gmail + high reward + not currently pending
         int score(Map<String, dynamic> t) {
@@ -1980,11 +2389,13 @@ class _TasksTabState extends State<_TasksTab> {
                     child: Icon(
                       code == 'smart_gmail'
                           ? Icons.mail_outline
-                          : code == 'whatsapp_share'
-                              ? Icons.share
-                              : code == 'special_login'
-                                  ? Icons.grid_view
-                                  : Icons.task_alt,
+                          : code == 'image_task'
+                              ? Icons.image_outlined
+                              : code == 'whatsapp_share'
+                                  ? Icons.share
+                                  : code == 'special_login'
+                                      ? Icons.grid_view
+                                      : Icons.task_alt,
                       color: kGreenDark,
                     ),
                   ),
@@ -2039,7 +2450,7 @@ class _TasksTabState extends State<_TasksTab> {
             '2-Step Verification aur personal recovery phone off rakhein.',
             'Sahi @gmail.com address confirm karke Submit karein (₹14–₹35 reward).',
             'WhatsApp Share me +1 ya +5 batch (6s cooldown) se 25/50/100 milestone claim karein.',
-            'Wallet balance ₹100+ hone par UPI, Bank, Voucher ya Recharge request daalein.',
+            'Wallet balance ₹31.25+ hone par (₹25+25% tax) Bank Transfer + Face Verify ke sath withdrawal lagayein.',
           ]
         : [
             'Open Fresh Gmail Task to get auto-generated Name, DOB (2000), Gmail, and Password.',
@@ -2048,7 +2459,7 @@ class _TasksTabState extends State<_TasksTab> {
             'Keep 2-Step Verification and personal recovery phone turned off.',
             'Confirm the exact @gmail.com address and submit for review (₹14–₹35).',
             'Use WhatsApp Share (+1 or +5 batch with 6s cooldown) to claim 25/50/100 milestones.',
-            'Withdraw ₹100+ anytime via UPI, Bank Transfer, Voucher, or Mobile Recharge.',
+            'Withdraw via Bank Transfer anytime (₹25/50/75/100 or >₹100) + 25% wallet tax & Live Face Verification.',
           ];
 
     return ListView(
@@ -2196,6 +2607,39 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Timer? _submitTimer;
   Timer? _firstCopyTimer;
   Set<String> _existingEmails = {};
+  String? _proofImageDataUrl;
+  String _proofImageName = '';
+
+  Future<void> _pickProofImage() async {
+    try {
+      final picker = ImagePicker();
+      final xfile = await picker.pickImage(source: ImageSource.gallery, maxWidth: 850, maxHeight: 850, imageQuality: 55);
+      if (xfile == null) return;
+      var bytes = await xfile.readAsBytes();
+      if (bytes.lengthInBytes > 145000) {
+        final smaller = await picker.pickImage(source: ImageSource.gallery, maxWidth: 560, maxHeight: 560, imageQuality: 40);
+        if (smaller != null) {
+          bytes = await smaller.readAsBytes();
+        }
+      }
+      if (bytes.lengthInBytes > 180000) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Image size badi hai (max ~180KB compressed). Chhoti screenshot chunein.')));
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _proofImageDataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+          _proofImageName = xfile.name;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Image select failed: $e')));
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -2252,28 +2696,105 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     await prefs.setInt('oe_first_copy_ts_${_gen.email}', now.millisecondsSinceEpoch);
   }
 
-  Future<Map<String, String>> _captureSubmissionAudit() async {
+  Future<Map<String, dynamic>?> _captureSubmissionAuditAndCheckVpn() async {
+    final tel = await SecurityGuard.getDeviceTelemetry();
     final prefs = await SharedPreferences.getInstance();
-    var devId = prefs.getString('oe_device_fingerprint_v1') ?? '';
+    var devId = tel.macAddress.trim();
     if (devId.isEmpty) {
-      final rnd = Random();
-      String hex2() => rnd.nextInt(256).toRadixString(16).padLeft(2, '0').toUpperCase();
-      devId = 'DEV-${hex2()}:${hex2()}:${hex2()}:${hex2()}';
-      await prefs.setString('oe_device_fingerprint_v1', devId);
+      devId = prefs.getString('oe_device_fingerprint_v1') ?? '';
+      if (devId.isEmpty) {
+        final rnd = Random();
+        String hex2() => rnd.nextInt(256).toRadixString(16).padLeft(2, '0').toUpperCase();
+        devId = 'DEV-${hex2()}:${hex2()}:${hex2()}:${hex2()}';
+        await prefs.setString('oe_device_fingerprint_v1', devId);
+      }
+    } else {
+      devId = 'MAC-$devId';
     }
+
     var ip = prefs.getString('oe_public_ip_cache') ?? '';
+    var locText = tel.gpsCoords.isNotEmpty ? 'GPS:${tel.gpsCoords}' : '';
+    bool networkVpn = false;
+    String networkVpnInfo = '';
+
     try {
-      final res = await http.get(Uri.parse('https://api.ipify.org?format=json')).timeout(const Duration(seconds: 2));
+      final res = await http.get(Uri.parse('https://ipwho.is/')).timeout(const Duration(seconds: 3));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
-        final fetched = (d is Map ? d['ip'] : '').toString().trim();
-        if (fetched.isNotEmpty) {
-          ip = fetched;
-          await prefs.setString('oe_public_ip_cache', ip);
+        if (d is Map && d['success'] != false) {
+          final fetched = (d['ip'] ?? '').toString().trim();
+          if (fetched.isNotEmpty) {
+            ip = fetched;
+            await prefs.setString('oe_public_ip_cache', ip);
+          }
+          final locParts = [d['city'], d['region'], d['country']]
+              .where((e) => e != null && e.toString().trim().isNotEmpty)
+              .map((e) => e.toString().trim())
+              .toList();
+          if (locParts.isNotEmpty) {
+            final cityStr = locParts.join(', ');
+            locText = locText.isNotEmpty ? '$cityStr [$locText]' : cityStr;
+          }
+          final sec = d['security'] is Map ? d['security'] as Map : const {};
+          final conn = d['connection'] is Map ? d['connection'] as Map : const {};
+          final org = '${conn['isp'] ?? ''} ${conn['org'] ?? ''}'.toLowerCase();
+          if (sec['vpn'] == true || sec['proxy'] == true || sec['tor'] == true ||
+              RegExp(r'(vpn|proxy|tor|mullvad|proton|nordvpn|expressvpn|surfshark|cloudflare warp|tunnel)').hasMatch(org)) {
+            networkVpn = true;
+            networkVpnInfo = (conn['isp'] ?? conn['org'] ?? 'VPN/Proxy').toString();
+          }
         }
       }
     } catch (_) {}
-    return {'submittedDeviceId': devId, if (ip.isNotEmpty) 'submittedIp': ip};
+
+    if (ip.isEmpty) {
+      try {
+        final res = await http.get(Uri.parse('https://api.ipify.org?format=json')).timeout(const Duration(seconds: 2));
+        if (res.statusCode == 200) {
+          final d = jsonDecode(res.body);
+          final fetched = (d is Map ? d['ip'] : '').toString().trim();
+          if (fetched.isNotEmpty) {
+            ip = fetched;
+            await prefs.setString('oe_public_ip_cache', ip);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (tel.vpnActive || tel.installedVpnApps.isNotEmpty || networkVpn) {
+      if (mounted) {
+        final appNames = tel.installedVpnApps.map((a) => '• ${a.name} (${a.packageName})').join('\n');
+        final msg = tel.installedVpnApps.isNotEmpty
+            ? '⚠️ VPN App Detected!\nDelete/Uninstall these VPN apps before submitting:\n\n$appNames'
+            : '⚠️ Active VPN / Proxy connection detected${networkVpnInfo.isNotEmpty ? " ($networkVpnInfo)" : ""}. VPN band karke submit karein!';
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('VPN Blocked — Uninstall Required', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFFDC2626))),
+            content: Text(msg, style: const TextStyle(fontSize: 13)),
+            actions: [
+              if (tel.installedVpnApps.isNotEmpty)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    SecurityGuard.openAppSettings(tel.installedVpnApps.first.packageName);
+                  },
+                  child: Text('Delete ${tel.installedVpnApps.first.name}'),
+                ),
+              ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+            ],
+          ),
+        );
+      }
+      return null;
+    }
+
+    return {
+      'submittedDeviceId': devId,
+      if (ip.isNotEmpty) 'submittedIp': ip,
+      if (locText.isNotEmpty) 'submittedLocation': locText,
+      'submittedVpnDetected': false,
+    };
   }
 
   void _openSecureSubmittingDialog() {
@@ -2558,6 +3079,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final isWa = code == 'whatsapp_share';
     final isSpecial = code == 'special_login';
     final isTg = code == 'telegram_join';
+    final isImageTask = code == 'image_task';
+    final isVideoTask = code == 'instagram_video';
 
     final allCopied = _copied.length >= 4;
     final candidateGmail = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
@@ -2707,7 +3230,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
                                   return;
                                 }
-                                final audit = await _captureSubmissionAudit();
+                                final audit = await _captureSubmissionAuditAndCheckVpn();
+                                if (audit == null) {
+                                  if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                  return;
+                                }
                                 await Future.delayed(const Duration(milliseconds: 900));
                                 final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                                 await FirebaseFirestore.instance.collection('submissions').doc(id).set({
@@ -2833,7 +3360,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
                                     return;
                                   }
-                                  final audit = await _captureSubmissionAudit();
+                                  final audit = await _captureSubmissionAuditAndCheckVpn();
+                                  if (audit == null) {
+                                    if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                    return;
+                                  }
                                   await Future.delayed(const Duration(milliseconds: 900));
                                   final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
                                   await FirebaseFirestore.instance.collection('submissions').doc(id).set({
@@ -2844,6 +3375,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     'taskCode': 'whatsapp_share',
                                     'taskTitle': title,
                                     'proofSummary': '$shares Shares Milestone',
+                                    if (_proofImageDataUrl != null) 'proofImage': _proofImageDataUrl,
                                     ...audit,
                                     'amount': claimAmt,
                                     'status': 'Pending',
@@ -2924,7 +3456,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             ),
           ],
 
-          // === 4. TELEGRAM / SURVEY / GENERIC TASKS ===
+          // === 4. IMAGE / VIDEO / TELEGRAM / SURVEY / GENERIC TASKS ===
           if (!isGmail && !isWa && !isSpecial) ...[
             if (isTg) ...[
               const SizedBox(height: 12),
@@ -2954,11 +3486,72 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF86EFAC)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              isImageTask ? 'Upload Task Image / Screenshot *' : 'Screenshot Proof (${isVideoTask ? "Recommended" : "Optional"})',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kGreenDark),
+                            ),
+                            if (_proofImageDataUrl != null)
+                              TextButton(
+                                onPressed: () => setState(() {
+                                  _proofImageDataUrl = null;
+                                  _proofImageName = '';
+                                }),
+                                child: const Text('Remove', style: TextStyle(fontSize: 11.5, color: Color(0xFFDC2626))),
+                              ),
+                          ],
+                        ),
+                        if (_proofImageDataUrl != null) ...[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.memory(
+                              base64Decode(_proofImageDataUrl!.split(',').last),
+                              height: 150,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(_proofImageName, style: const TextStyle(fontSize: 10.5, color: kTextMuted), overflow: TextOverflow.ellipsis),
+                        ],
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: kGreenDark,
+                            side: const BorderSide(color: kGreenPrimary),
+                            backgroundColor: Colors.white,
+                          ),
+                          onPressed: _pickProofImage,
+                          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                          label: Text(_proofImageDataUrl == null ? 'Select Image / Screenshot from Gallery' : 'Change Selected Image'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _proofCtrl,
                     maxLines: 2,
                     decoration: InputDecoration(
-                      labelText: isTg ? 'Your Telegram Username (@name)' : 'Completion Proof / Code',
+                      labelText: isTg
+                          ? 'Your Telegram Username (@name)'
+                          : isImageTask
+                              ? 'Image Description / Note (Optional)'
+                              : isVideoTask
+                                  ? 'Reels / Video Post URL or Handle'
+                                  : 'Completion Proof / Code',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
@@ -2968,7 +3561,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     onPressed: _busy
                         ? null
                         : () async {
-                            if (_proofCtrl.text.trim().isEmpty) return;
+                            if (isImageTask && _proofImageDataUrl == null) {
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Image task ke liye gallery se screenshot/photo upload karna zaroori hai!')));
+                              return;
+                            }
+                            if (!isImageTask && _proofCtrl.text.trim().isEmpty && _proofImageDataUrl == null) {
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter proof text or attach an image.')));
+                              return;
+                            }
                             setState(() => _busy = true);
                             _openSecureSubmittingDialog();
                             var dialogClosed = false;
@@ -2978,9 +3578,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
                                 return;
                               }
-                              final audit = await _captureSubmissionAudit();
+                              final audit = await _captureSubmissionAuditAndCheckVpn();
+                              if (audit == null) {
+                                if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
+                                return;
+                              }
                               await Future.delayed(const Duration(milliseconds: 900));
                               final id = 'SUB-${DateTime.now().millisecondsSinceEpoch}';
+                              final summary = _proofCtrl.text.trim().isNotEmpty
+                                  ? _proofCtrl.text.trim()
+                                  : 'Uploaded image proof ($_proofImageName)';
                               await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                 'id': id,
                                 'userId': widget.uid,
@@ -2988,7 +3595,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 'userEmail': widget.userEmail,
                                 'taskCode': code,
                                 'taskTitle': title,
-                                'proofSummary': _proofCtrl.text.trim(),
+                                'proofSummary': summary,
+                                if (_proofImageDataUrl != null) 'proofImage': _proofImageDataUrl,
                                 ...audit,
                                 'amount': minReward.clamp(1, 500),
                                 'status': 'Pending',
@@ -3000,14 +3608,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 Navigator.pop(context);
                                 dialogClosed = true;
                                 Navigator.pop(context);
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof submitted securely!')));
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Task proof & background audit submitted securely!')));
                               }
                             } finally {
                               if (!dialogClosed && context.mounted) Navigator.pop(context);
                               if (mounted) setState(() => _busy = false);
                             }
                           },
-                    child: Text(_busy ? 'Submitting...' : _submitCooldown > 0 ? 'Cooldown: Wait ${_submitCooldown}s' : 'Submit Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    child: Text(_busy ? 'Secure Submitting...' : _submitCooldown > 0 ? 'Cooldown: Wait ${_submitCooldown}s' : 'Secure Submit Proof', style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),
@@ -3258,12 +3866,14 @@ class _WalletTab extends StatefulWidget {
   final String uid;
   final num balance;
   final num totalEarned;
+  final Map<String, dynamic>? userData;
   final VoidCallback onWithdraw;
 
   const _WalletTab({
     required this.uid,
     required this.balance,
     required this.totalEarned,
+    this.userData,
     required this.onWithdraw,
   });
 
@@ -3344,6 +3954,30 @@ class _WalletTabState extends State<_WalletTab> {
               ),
             ),
             const SizedBox(height: 14),
+            if ((widget.userData?['faceFraudFlag'] ?? '').toString().isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.gpp_bad_outlined, color: Color(0xFFDC2626), size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Security Flag Alert: ${widget.userData!['faceFraudFlag']}. Admin review pending.',
+                        style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 const Icon(Icons.receipt_long, size: 18, color: kGreenDark),
@@ -3379,7 +4013,7 @@ class _WalletTabState extends State<_WalletTab> {
                   children: [
                     const Icon(Icons.account_balance_wallet_outlined, size: 36, color: kTextMuted),
                     const SizedBox(height: 8),
-                    Text(_filter == 'All' ? 'No withdrawal requests yet.\nTap Withdraw above once your balance is ₹100+.' : 'No $_filter withdrawals.', textAlign: TextAlign.center, style: const TextStyle(color: kTextMuted, fontSize: 12.5)),
+                    Text(_filter == 'All' ? 'No withdrawal requests yet.\nTap Withdraw above (Min ₹25 + 25% Tax = ₹31.25 wallet).' : 'No $_filter withdrawals.', textAlign: TextAlign.center, style: const TextStyle(color: kTextMuted, fontSize: 12.5)),
                   ],
                 ),
               )
@@ -3387,6 +4021,12 @@ class _WalletTabState extends State<_WalletTab> {
               ...visible.map((w) {
                 final st = normWithdrawStatus(w['status']);
                 final amt = (w['amount'] ?? 0) as num;
+                final taxAmt = (w['taxAmount'] ?? 0) as num;
+                final totalDebited = (w['totalDeducted'] ?? amt) as num;
+                final bankName = (w['bankName'] ?? '').toString();
+                final bankIfsc = (w['bankIfsc'] ?? '').toString();
+                final faceFlag = (w['faceDuplicateFlag'] ?? '').toString();
+                final selfPct = w['faceSelfMatchPct'];
                 final method = wdMethod(w);
                 final dest = wdDest(w);
                 final reqAt = fmtDateValue(w['requestedAt'] ?? w['createdAt']);
@@ -3418,6 +4058,26 @@ class _WalletTabState extends State<_WalletTab> {
                           Text(fmtINR(amt), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5, color: kTextDark)),
                         ],
                       ),
+                      if (bankName.isNotEmpty || taxAmt > 0) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          '${bankName.isNotEmpty ? "$bankName ($bankIfsc) • " : ""}${taxAmt > 0 ? "Tax 25%: ${fmtINR(taxAmt)} • Debit: ${fmtINR(totalDebited)}" : ""}',
+                          style: const TextStyle(fontSize: 11, color: kTextMuted, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                      if (selfPct != null || faceFlag.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          faceFlag.isNotEmpty
+                              ? '🚨 $faceFlag'
+                              : '🛡️ Live Face Verified (${(selfPct as num).toStringAsFixed(1)}% match)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: faceFlag.isNotEmpty ? const Color(0xFFDC2626) : kGreenPrimary,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Row(
                         children: [
@@ -3550,7 +4210,7 @@ class _MyTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _tile(Icons.account_balance_wallet, 'Withdraw / Recharge (${fmtINR(balance)})', onWithdraw),
+        _tile(Icons.account_balance_wallet, 'Bank Withdraw (${fmtINR(balance)})', onWithdraw),
         _tile(Icons.receipt_long, 'Full Withdrawal History', onOpenWallet),
         _tile(Icons.campaign_outlined, 'Announcements & News', onOpenNews),
         _tile(Icons.support_agent, 'Complaints & Replies', onComplaints),

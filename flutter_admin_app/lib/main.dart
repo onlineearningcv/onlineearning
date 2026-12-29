@@ -1,17 +1,80 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 import 'face_verify.dart';
 import 'security_guard.dart';
+
+const int kAdminVersionEpoch = 2;
+
+Uint8List? decodeDataUrlBytes(dynamic raw) {
+  final str = (raw ?? '').toString().trim();
+  if (str.isEmpty) return null;
+  try {
+    final b64 = str.contains(',') ? str.split(',').last : str;
+    if (b64.length < 16) return null;
+    return base64Decode(b64);
+  } catch (_) {
+    return null;
+  }
+}
+
+dynamic _sanitizeFirestoreVal(dynamic v) {
+  if (v == null || v is bool || v is num || v is String) return v;
+  if (v is Timestamp) return v.millisecondsSinceEpoch;
+  if (v is DateTime) return v.millisecondsSinceEpoch;
+  if (v is List) return v.map(_sanitizeFirestoreVal).where((e) => e != null).toList();
+  if (v is Map) {
+    final out = <String, dynamic>{};
+    v.forEach((k, val) {
+      final clean = _sanitizeFirestoreVal(val);
+      if (clean != null) out[k.toString()] = clean;
+    });
+    return out;
+  }
+  return v.toString();
+}
+
+Map<String, dynamic> sanitizeForFirestore(Map<String, dynamic> src) {
+  final out = <String, dynamic>{};
+  src.forEach((k, v) {
+    final clean = _sanitizeFirestoreVal(v);
+    if (clean != null) out[k] = clean;
+  });
+  return out;
+}
+
+double _cosineAdmin(List<double> a, List<double> b) {
+  if (a.isEmpty || a.length != b.length) return 0;
+  double dot = 0, na = 0, nb = 0;
+  for (int i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  if (na < 1e-9 || nb < 1e-9) return 0;
+  return (dot / (math.sqrt(na) * math.sqrt(nb))).clamp(-1.0, 1.0);
+}
+
+double compareAdminUserFaceVectors(List<double>? a, List<double>? b) {
+  if (a == null || b == null || a.isEmpty || a.length != b.length) return 0;
+  if (a.length == 96) {
+    final gSim = math.max(0.0, _cosineAdmin(a.sublist(0, 16), b.sublist(0, 16)));
+    final tSim = math.max(0.0, _cosineAdmin(a.sublist(16, 80), b.sublist(16, 80)));
+    final pSim = math.max(0.0, _cosineAdmin(a.sublist(80, 96), b.sublist(80, 96)));
+    return (0.35 * gSim + 0.40 * tSim + 0.25 * pSim) * 100.0;
+  }
+  return math.max(0.0, _cosineAdmin(a, b)) * 100.0;
+}
 
 // Executive Dark Navy + Emerald + Sky Command Center Palette matching AdminDesk.tsx
 const Color kBgDark = Color(0xFF030A17);
@@ -188,23 +251,25 @@ Future<Map<String, String>?> fetchLatestAdminApkRelease({User? adminUser}) async
     }
   } catch (_) {}
 
-  // 2. Firestore settings/portal
+  // 2. Firestore settings/portal (require versionEpoch >= kAdminVersionEpoch)
   try {
     final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get().timeout(const Duration(seconds: 6));
     if (fsSnap.exists) {
-      final fsVer = (fsSnap.data()?['adminApkVersion'] ?? '').toString().trim();
-      if (fsVer.isNotEmpty) {
+      final fsData = fsSnap.data();
+      final fsEpoch = (fsData?['versionEpoch'] as num?)?.toInt() ?? 0;
+      final fsVer = (fsData?['adminApkVersion'] ?? '').toString().trim();
+      if (fsVer.isNotEmpty && fsEpoch >= kAdminVersionEpoch) {
         final norm = fsVer.startsWith('v') ? fsVer : 'v$fsVer';
         consider(
           norm,
           url: 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$norm.apk',
-          notes: 'Admin Update $norm is ready with Cloud+RTDB Sync, Recycle Bin & Face Verify.',
+          notes: 'Admin Update $norm is ready with Native OTA Updater, Recycle Bin & Face Verify.',
         );
       }
     }
   } catch (_) {}
 
-  // 3. Firebase RTDB adminAppVersion (authenticated if signed in)
+  // 3. Firebase RTDB adminAppVersion (require versionEpoch >= kAdminVersionEpoch)
   try {
     final token = await (adminUser ?? FirebaseAuth.instance.currentUser)?.getIdToken();
     final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
@@ -213,16 +278,17 @@ Future<Map<String, String>?> fetchLatestAdminApkRelease({User? adminUser}) async
         .timeout(const Duration(seconds: 7));
     if (res.statusCode == 200) {
       final raw = jsonDecode(res.body);
-      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-      if (rtVer.isNotEmpty && rtVer != 'null') {
+      final rtEpoch = raw is Map ? ((raw['versionEpoch'] as num?)?.toInt() ?? 0) : 0;
+      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : '';
+      if (rtEpoch >= kAdminVersionEpoch && rtVer.isNotEmpty && rtVer != 'null') {
         final norm = rtVer.startsWith('v') ? rtVer : 'v$rtVer';
-        final candidate = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
+        final candidate = (raw as Map)['apkUrl']?.toString().trim() ?? '';
         consider(
           norm,
           url: candidate.isNotEmpty
               ? candidate
               : 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$norm.apk',
-          notes: raw is Map ? (raw['notes'] ?? '').toString() : null,
+          notes: raw['notes']?.toString(),
         );
       }
     }
@@ -259,7 +325,9 @@ String inferTaskCode(Map<String, dynamic> s) {
   if (code.isNotEmpty) return code;
   final title = (s['taskTitle'] ?? '').toString().toLowerCase();
   if (title.contains('gmail')) return 'smart_gmail';
+  if (title.contains('image') || title.contains('screenshot')) return 'image_task';
   if (title.contains('whatsapp')) return 'whatsapp_share';
+  if (title.contains('instagram') || title.contains('video') || title.contains('reel')) return 'instagram_video';
   if (title.contains('special') || title.contains('login')) return 'special_login';
   if (title.contains('telegram')) return 'telegram_join';
   return 'custom';
@@ -406,39 +474,33 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
       _otaError = null;
       _dlStatus = 'Downloading $_remoteVer...';
     });
-    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
-      (e) {
+    NativeOtaUpdater.startUpdate(
+      url: _remoteUrl,
+      fileName: destFile,
+      onEvent: (status, prog, msg) {
         if (!mounted) return;
-        if (e.status == OtaStatus.DOWNLOADING) {
-          final p = double.tryParse(e.value ?? '0') ?? 0;
+        if (status == 'DOWNLOADING') {
           setState(() {
-            _progress = p;
-            _dlStatus = 'Downloading $_remoteVer: ${p.toStringAsFixed(0)}%';
+            _progress = prog.toDouble();
+            _dlStatus = msg.isNotEmpty ? msg : 'Downloading $_remoteVer: $prog%';
           });
-        } else if (e.status == OtaStatus.INSTALLING) {
+        } else if (status == 'INSTALLING') {
           setState(() {
             _progress = 100;
             _downloading = false;
             _dlStatus = 'Installer opened — tap Install / Update.';
           });
-        } else if (e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+        } else if (status == 'PERMISSION_NEEDED') {
           setState(() {
             _downloading = false;
-            _otaError = 'Allow "Install unknown apps" permission for OE Admin in Android Settings, then tap Retry Update.';
+            _otaError = msg.isNotEmpty ? msg : 'Allow "Install unknown apps" for OE Admin, then tap Retry Update.';
           });
-        } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
+        } else {
           setState(() {
             _downloading = false;
-            _otaError = 'In-app update failed (${e.status.name}). Tap Retry or open Browser Download.';
+            _otaError = msg.isNotEmpty ? msg : 'In-app update failed ($status). Tap Retry or open Browser Download.';
           });
         }
-      },
-      onError: (err) {
-        if (!mounted) return;
-        setState(() {
-          _downloading = false;
-          _otaError = 'Update error: $err';
-        });
       },
     );
   }
@@ -1339,35 +1401,31 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
       _progress = 0;
       _dlStatus = 'Starting download...';
     });
-    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
-      (e) {
+    NativeOtaUpdater.startUpdate(
+      url: _remoteUrl,
+      fileName: destFile,
+      onEvent: (status, prog, msg) {
         if (!mounted) return;
-        if (e.status == OtaStatus.DOWNLOADING) {
-          final p = double.tryParse(e.value ?? '0') ?? 0;
+        if (status == 'DOWNLOADING') {
           setState(() {
-            _progress = p;
-            _dlStatus = 'Downloading ${p.toStringAsFixed(0)}%...';
+            _progress = prog.toDouble();
+            _dlStatus = msg.isNotEmpty ? msg : 'Downloading $prog%...';
           });
-        } else if (e.status == OtaStatus.INSTALLING) {
+        } else if (status == 'INSTALLING') {
           setState(() {
             _progress = 100;
             _downloading = false;
             _dlStatus = 'Installer opened — tap Install / Update.';
           });
-        } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
+        } else if (status == 'PERMISSION_NEEDED') {
           setState(() {
             _downloading = false;
-            _dlStatus = e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR
-                ? 'Allow "Install unknown apps" for OE Admin, then tap Retry.'
-                : 'Update interrupted (${e.status.name}). Tap Retry or Browser Fallback.';
+            _dlStatus = msg.isNotEmpty ? msg : 'Allow "Install unknown apps" for OE Admin, then tap Retry.';
           });
-        }
-      },
-      onError: (_) {
-        if (mounted) {
+        } else {
           setState(() {
             _downloading = false;
-            _dlStatus = 'Could not download in-app. Tap Retry or Browser Fallback.';
+            _dlStatus = msg.isNotEmpty ? msg : 'Update interrupted ($status). Tap Retry or Browser Fallback.';
           });
         }
       },
@@ -1987,11 +2045,49 @@ class _VerificationsTabState extends State<_VerificationsTab> {
                 style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
                 onPressed: () async {
                   final rejected = widget.submissions.where((s) => normSubStatus(s['status']) == 'Rejected').toList();
-                  for (final s in rejected) {
-                    await _moveSubToBin(context, s);
-                  }
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected submissions to Recycle Bin!')));
+                  if (rejected.isEmpty) return;
+                  try {
+                    final db = FirebaseFirestore.instance;
+                    for (int idx = 0; idx < rejected.length; idx += 140) {
+                      final end = math.min(idx + 140, rejected.length);
+                      final chunk = rejected.sublist(idx, end);
+                      final batch = db.batch();
+                      for (final s in chunk) {
+                        final id = (s['id'] ?? '').toString();
+                        final binId = 'BIN-SUB-${id.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "")}';
+                        final label = '${s['userName'] ?? 'Member'} • ${s['submittedEmail'] ?? s['taskTitle'] ?? id} (Rejected)';
+                        batch.set(db.collection('recycleBin').doc(binId), {
+                          'id': binId,
+                          'kind': 'submission',
+                          'label': label,
+                          'deletedAt': nowFormatted(),
+                          'payload': sanitizeForFirestore(s),
+                          'updatedAt': FieldValue.serverTimestamp(),
+                        });
+                        batch.delete(db.collection('submissions').doc(id));
+                      }
+                      await batch.commit();
+                    }
+                    try {
+                      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+                      await Future.wait(
+                        rejected.map((s) {
+                          final id = (s['id'] ?? '').toString();
+                          widget.onRtdbDeleted?.call(id);
+                          return http.patch(
+                            Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions/$id.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+                            body: jsonEncode({'deletedInRecycleBin': true}),
+                          ).catchError((_) => http.Response('', 500));
+                        }),
+                      );
+                    } catch (_) {}
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected submissions to Recycle Bin!')));
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bulk Recycle error: $e')));
+                    }
                   }
                 },
                 icon: const Icon(Icons.delete_sweep, size: 17),
@@ -2044,7 +2140,9 @@ class _VerificationsTabState extends State<_VerificationsTab> {
             children: const [
               ('all', 'All Categories'),
               ('smart_gmail', 'Gmail'),
+              ('image_task', '🖼️ Images'),
               ('whatsapp_share', 'WhatsApp'),
+              ('instagram_video', 'Video'),
               ('special_login', 'Special'),
               ('telegram_join', 'Telegram'),
             ].map((pair) {
@@ -2102,6 +2200,10 @@ class _VerificationsTabState extends State<_VerificationsTab> {
                               runSpacing: 4,
                               children: [
                                 _miniBadge(st, color),
+                                if ((s['proofImage'] ?? '').toString().isNotEmpty)
+                                  _miniBadge('🖼️ Image Proof', kEmerald),
+                                if (s['submittedVpnDetected'] == true)
+                                  _miniBadge('⚠️ VPN', kRose),
                                 if (phoneTag.isNotEmpty)
                                   _miniBadge(phoneFail ? '❌ $phoneTag' : '📱 $phoneTag', phoneFail ? kRose : kSky)
                                 else if (st == 'Approved')
@@ -2137,7 +2239,7 @@ class _VerificationsTabState extends State<_VerificationsTab> {
       'kind': 'submission',
       'label': label,
       'deletedAt': nowFormatted(),
-      'payload': s,
+      'payload': sanitizeForFirestore(s),
       'updatedAt': FieldValue.serverTimestamp(),
     });
     await FirebaseFirestore.instance.collection('submissions').doc(id).delete().catchError((_) {});
@@ -2307,6 +2409,29 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
               Clipboard.setData(ClipboardData(text: proof));
               setState(() => _copiedProof = true);
             }),
+          if (decodeDataUrlBytes(s['proofImage']) != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: kBgDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: kEmerald.withValues(alpha: 0.45))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('🖼️ Uploaded Image / Screenshot Proof', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kEmerald)),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      decodeDataUrlBytes(s['proofImage'])!,
+                      height: 200,
+                      width: double.infinity,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           const SizedBox(height: 10),
           Container(
@@ -2320,6 +2445,10 @@ class _SubmissionVerifyModalState extends State<_SubmissionVerifyModal> {
                   Text('Live IP at Submit: ${s['submittedIp'] ?? s['ip']}', style: const TextStyle(fontSize: 11.5, color: kAmber, fontFamily: 'monospace')),
                 if ((s['submittedDeviceId'] ?? s['deviceId'] ?? '').toString().isNotEmpty)
                   Text('Device / MAC ID: ${s['submittedDeviceId'] ?? s['deviceId']}', style: const TextStyle(fontSize: 11.5, color: kSky, fontFamily: 'monospace')),
+                if ((s['submittedLocation'] ?? s['location'] ?? '').toString().isNotEmpty)
+                  Text('Location: ${s['submittedLocation'] ?? s['location']}', style: const TextStyle(fontSize: 11.5, color: kEmerald)),
+                if (s['submittedVpnDetected'] == true)
+                  Text('⚠️ VPN/Proxy: ${s['submittedVpnInfo'] ?? 'Detected'}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kRose)),
                 if (reviewedAt.isNotEmpty) Text('Reviewed: $reviewedAt (${s['reviewedBy'] ?? 'Admin'})', style: const TextStyle(fontSize: 11.5, color: kSky)),
                 if (phoneTag.isNotEmpty)
                   Text('${phoneFail ? "❌ Phone Failed" : "✅ Phone Verified"}: $phoneTag${phoneAt.isNotEmpty ? " @ $phoneAt" : ""}',
@@ -2678,11 +2807,49 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                 style: ElevatedButton.styleFrom(backgroundColor: kRose, foregroundColor: Colors.white),
                 onPressed: () async {
                   final rejected = widget.withdrawals.where((w) => normWdStatus(w['status']) == 'Rejected').toList();
-                  for (final w in rejected) {
-                    await _moveWdToBin(w);
-                  }
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected withdrawals to Recycle Bin!')));
+                  if (rejected.isEmpty) return;
+                  try {
+                    final db = FirebaseFirestore.instance;
+                    for (int idx = 0; idx < rejected.length; idx += 140) {
+                      final end = math.min(idx + 140, rejected.length);
+                      final chunk = rejected.sublist(idx, end);
+                      final batch = db.batch();
+                      for (final w in chunk) {
+                        final id = (w['id'] ?? '').toString();
+                        final binId = 'BIN-WD-${id.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "")}';
+                        final label = '${w['userName'] ?? 'Member'} • ${fmtINR((w['amount'] ?? 0) as num)} (${wdMethod(w)})';
+                        batch.set(db.collection('recycleBin').doc(binId), {
+                          'id': binId,
+                          'kind': 'withdrawal',
+                          'label': label,
+                          'deletedAt': nowFormatted(),
+                          'payload': sanitizeForFirestore(w),
+                          'updatedAt': FieldValue.serverTimestamp(),
+                        });
+                        batch.delete(db.collection('withdrawals').doc(id));
+                      }
+                      await batch.commit();
+                    }
+                    try {
+                      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+                      await Future.wait(
+                        rejected.map((w) {
+                          final id = (w['id'] ?? '').toString();
+                          widget.onRtdbDeleted?.call(id);
+                          return http.patch(
+                            Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/withdrawals/$id.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'),
+                            body: jsonEncode({'deletedInRecycleBin': true}),
+                          ).catchError((_) => http.Response('', 500));
+                        }),
+                      );
+                    } catch (_) {}
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Moved ${rejected.length} rejected withdrawals to Recycle Bin!')));
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bulk Recycle error: $e')));
+                    }
                   }
                 },
                 icon: const Icon(Icons.delete_sweep, size: 17),
@@ -2700,12 +2867,24 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                     final w = filtered[i];
                     final st = normWdStatus(w['status']);
                     final amt = (w['amount'] ?? 0) as num;
+                    final taxAmt = (w['taxAmount'] ?? 0) as num;
+                    final totalDebited = (w['totalDeducted'] ?? amt) as num;
+                    final bankName = (w['bankName'] ?? '').toString();
+                    final bankIfsc = (w['bankIfsc'] ?? '').toString();
+                    final matchedUserObj = widget.users.firstWhere(
+                      (e) => e['id'] == (w['userId'] ?? '').toString(),
+                      orElse: () => <String, dynamic>{},
+                    );
+                    final liveFaceBytes = decodeDataUrlBytes(w['facePreview']);
+                    final baseFaceBytes = decodeDataUrlBytes(w['baselineFacePreview'] ?? matchedUserObj['withdrawalFacePreview']);
+                    final selfMatchPct = w['faceSelfMatchPct'];
+                    final dupFlag = (w['faceDuplicateFlag'] ?? '').toString();
                     final dest = wdDest(w);
                     final color = st == 'Paid' ? kEmerald : st == 'Rejected' ? kRose : kAmber;
 
                     return Card(
                       color: kCardDark,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: color.withValues(alpha: 0.45))),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: dupFlag.isNotEmpty ? kRose : color.withValues(alpha: 0.45))),
                       margin: const EdgeInsets.only(bottom: 10),
                       child: Padding(
                         padding: const EdgeInsets.all(14),
@@ -2714,14 +2893,22 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                           children: [
                             Row(
                               children: [
-                                Expanded(child: Text('${w['userName'] ?? 'User'} • ${wdMethod(w)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+                                Expanded(child: Text('${w['userName'] ?? 'User'} • ${wdMethod(w)}${bankName.isNotEmpty ? " ($bankName)" : ""}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
                                 Text(fmtINR(amt), style: TextStyle(fontWeight: FontWeight.w900, color: color, fontSize: 16)),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            if (taxAmt > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Text(
+                                  'Payout ${fmtINR(amt)} + 25% Tax ${fmtINR(taxAmt)} = Wallet Debit ${fmtINR(totalDebited)}',
+                                  style: const TextStyle(fontSize: 11, color: kAmber, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            const SizedBox(height: 4),
                             Row(
                               children: [
-                                Expanded(child: Text(dest, style: const TextStyle(color: kSky, fontWeight: FontWeight.w700, fontSize: 13))),
+                                Expanded(child: Text('${bankIfsc.isNotEmpty ? "IFSC: $bankIfsc • " : ""}$dest', style: const TextStyle(color: kSky, fontWeight: FontWeight.w700, fontSize: 12.5))),
                                 IconButton(
                                   icon: const Icon(Icons.copy, size: 17, color: kSky),
                                   onPressed: () {
@@ -2731,6 +2918,57 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
                                 ),
                               ],
                             ),
+                            if (liveFaceBytes != null || baseFaceBytes != null || dupFlag.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: kBgDark,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: dupFlag.isNotEmpty ? kRose : kEmerald.withValues(alpha: 0.4)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        if (baseFaceBytes != null) ...[
+                                          Column(children: [
+                                            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(baseFaceBytes, width: 46, height: 46, fit: BoxFit.cover)),
+                                            const SizedBox(height: 2),
+                                            const Text('Registered', style: TextStyle(fontSize: 9.5, color: Colors.white60)),
+                                          ]),
+                                          const SizedBox(width: 10),
+                                        ],
+                                        if (liveFaceBytes != null) ...[
+                                          Column(children: [
+                                            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(liveFaceBytes, width: 46, height: 46, fit: BoxFit.cover)),
+                                            const SizedBox(height: 2),
+                                            const Text('Live Scan', style: TextStyle(fontSize: 9.5, color: kSky)),
+                                          ]),
+                                          const SizedBox(width: 10),
+                                        ],
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                selfMatchPct != null
+                                                    ? 'Self Match: ${(selfMatchPct as num).toStringAsFixed(1)}%'
+                                                    : 'First Withdrawal Face Registered',
+                                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: w['faceSelfMismatch'] == true ? kRose : kEmerald),
+                                              ),
+                                              if (dupFlag.isNotEmpty)
+                                                Text('🚨 $dupFlag', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: kRose)),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             Text('Status: $st • ${fmtDateValue(w['requestedAt'] ?? w['paidAt'] ?? w['createdAt'])}', style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700)),
                             if (wdNote(w).isNotEmpty)
                               Text('Note: ${wdNote(w)}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
@@ -2821,7 +3059,7 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
       'kind': 'withdrawal',
       'label': label,
       'deletedAt': nowFormatted(),
-      'payload': w,
+      'payload': sanitizeForFirestore(w),
       'updatedAt': FieldValue.serverTimestamp(),
     });
     await FirebaseFirestore.instance.collection('withdrawals').doc(id).delete().catchError((_) {});
@@ -2840,6 +3078,7 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
     final wRef = FirebaseFirestore.instance.collection('withdrawals').doc(idStr);
     final uRef = FirebaseFirestore.instance.collection('users').doc(w['userId'].toString());
     final amt = (w['amount'] ?? 0) as num;
+    final refundAmt = (w['totalDeducted'] ?? w['amount'] ?? 0) as num;
     await FirebaseFirestore.instance.runTransaction((tx) async {
       final cur = await tx.get(wRef);
       if (cur.exists && normWdStatus(cur.data()?['status']) != 'Pending') return;
@@ -2856,7 +3095,7 @@ class _WithdrawalsAdminTabState extends State<_WithdrawalsAdminTab> {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (target == 'Rejected') {
-        tx.set(uRef, {'balance': FieldValue.increment(amt), 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+        tx.set(uRef, {'balance': FieldValue.increment(refundAmt), 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
       }
     });
     try {
@@ -3150,8 +3389,34 @@ class _FullInspectUserScreenState extends State<FullInspectUserScreen> {
                     if ((saved['upiId'] ?? '').toString().isNotEmpty || (saved['bankAccount'] ?? '').toString().isNotEmpty) ...[
                       const Divider(color: kBorderBlue, height: 18),
                       const Text('Saved Payout Details:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kSky)),
-                      Text('UPI: ${saved['upiId'] ?? '—'} • Bank: ${saved['bankAccount'] ?? '—'} (${saved['bankIfsc'] ?? '—'})',
-                          style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                      Text(
+                        '${(saved['bankName'] ?? '').toString().isNotEmpty ? "${saved['bankName']} • " : ""}Bank: ${saved['bankAccount'] ?? '—'} (${saved['bankIfsc'] ?? '—'})${(saved['upiId'] ?? '').toString().isNotEmpty ? " • Legacy UPI: ${saved['upiId']}" : ""}',
+                        style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                      ),
+                    ],
+                    if (decodeDataUrlBytes(u['withdrawalFacePreview']) != null || (u['faceFraudFlag'] ?? '').toString().isNotEmpty) ...[
+                      const Divider(color: kBorderBlue, height: 18),
+                      Row(
+                        children: [
+                          if (decodeDataUrlBytes(u['withdrawalFacePreview']) != null) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.memory(decodeDataUrlBytes(u['withdrawalFacePreview'])!, width: 52, height: 52, fit: BoxFit.cover),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Registered Withdrawal Face', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kEmerald)),
+                                if ((u['faceFraudFlag'] ?? '').toString().isNotEmpty)
+                                  Text('🚨 ${u['faceFraudFlag']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kRose)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ],
                 ),
@@ -3330,12 +3595,14 @@ class _TaskManagerTab extends StatelessWidget {
               Text(existing == null ? 'Create New Task' : 'Edit Task', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                value: const ['smart_gmail', 'whatsapp_share', 'special_login', 'telegram_join', 'app_review'].contains(code) ? code : 'smart_gmail',
+                value: const ['smart_gmail', 'image_task', 'whatsapp_share', 'instagram_video', 'special_login', 'telegram_join', 'app_review'].contains(code) ? code : 'smart_gmail',
                 dropdownColor: kCardDark,
                 decoration: const InputDecoration(labelText: 'Task System Engine'),
                 items: const [
                   DropdownMenuItem(value: 'smart_gmail', child: Text('Smart Gmail Creation')),
+                  DropdownMenuItem(value: 'image_task', child: Text('Image / Screenshot Upload Task')),
                   DropdownMenuItem(value: 'whatsapp_share', child: Text('WhatsApp Share Engine')),
+                  DropdownMenuItem(value: 'instagram_video', child: Text('Instagram / Video Task')),
                   DropdownMenuItem(value: 'special_login', child: Text('Special 100-Box Login')),
                   DropdownMenuItem(value: 'telegram_join', child: Text('Telegram / Social Task')),
                   DropdownMenuItem(value: 'app_review', child: Text('Custom Review / Survey')),
@@ -3415,11 +3682,111 @@ class _FlagsTreeTab extends StatelessWidget {
     final dupMacs = byMac.entries.where((e) => e.value.length > 1).toList();
     final dupIps = byIp.entries.where((e) => e.value.length > 1).toList();
     final dupGmails = byGmail.entries.where((e) => e.value.length > 1).toList();
-    final flaggedAccounts = users.where((u) => normUserStatus(u['status']) != 'active').toList();
+
+    // Shared Bank Accounts across different User IDs
+    final byBank = <String, Map<String, Map<String, dynamic>>>{};
+    for (final u in users) {
+      final sp = u['savedPayment'] is Map ? u['savedPayment'] as Map : const {};
+      final acct = (sp['bankAccount'] ?? '').toString().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+      if (acct.length >= 6) {
+        byBank.putIfAbsent(acct, () => {})[(u['id'] ?? '').toString()] = u;
+      }
+    }
+    for (final w in withdrawals) {
+      final key = (w['bankAccountKey'] ?? '').toString().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+      final uid = (w['userId'] ?? '').toString();
+      if (key.length >= 6 && uid.isNotEmpty) {
+        final uObj = users.firstWhere((u) => u['id'] == uid, orElse: () => {'id': uid, 'name': w['userName'] ?? 'Member', 'email': ''});
+        byBank.putIfAbsent(key, () => {})[uid] = uObj;
+      }
+    }
+    final dupBanks = byBank.entries.where((e) => e.value.length > 1).toList();
+
+    // Duplicate Faces across different User IDs
+    final faceUsers = users.where((u) => u['withdrawalFaceSig'] is List && (u['withdrawalFaceSig'] as List).isNotEmpty).toList();
+    final dupFaceClusters = <Map<String, dynamic>>[];
+    final pairedKeys = <String>{};
+    for (int i = 0; i < faceUsers.length; i++) {
+      final u1 = faceUsers[i];
+      final s1 = (u1['withdrawalFaceSig'] as List).map((e) => (e as num?)?.toDouble() ?? 0.0).toList();
+      for (int j = i + 1; j < faceUsers.length; j++) {
+        final u2 = faceUsers[j];
+        final s2 = (u2['withdrawalFaceSig'] as List).map((e) => (e as num?)?.toDouble() ?? 0.0).toList();
+        final pct = compareAdminUserFaceVectors(s1, s2);
+        if (pct >= 84.0) {
+          final pairKey = '${u1['id']}_${u2['id']}';
+          pairedKeys.add(pairKey);
+          dupFaceClusters.add({'pct': pct, 'u1': u1, 'u2': u2});
+        }
+      }
+    }
+    for (final u in users) {
+      final flag = (u['faceFraudFlag'] ?? '').toString();
+      final mUid = (u['faceMatchedUid'] ?? '').toString();
+      if (flag.isNotEmpty && mUid.isNotEmpty && !pairedKeys.contains('${u['id']}_$mUid') && !pairedKeys.contains('${mUid}_${u['id']}')) {
+        final u2 = users.firstWhere((e) => e['id'] == mUid, orElse: () => {'id': mUid, 'name': mUid, 'email': ''});
+        dupFaceClusters.add({'pct': (u['faceMatchedPct'] ?? 90) as num, 'u1': u, 'u2': u2});
+      }
+    }
+
+    final flaggedAccounts = users.where((u) => normUserStatus(u['status']) != 'active' || (u['faceFraudFlag'] ?? '').toString().isNotEmpty).toList();
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        _treeHeader('Duplicate Face Identity Clusters (${dupFaceClusters.length})', kRose),
+        if (dupFaceClusters.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('No duplicate faces detected across accounts.', style: TextStyle(fontSize: 11.5, color: Colors.white54)),
+          )
+        else
+          ...dupFaceClusters.map((c) {
+            final u1 = c['u1'] as Map<String, dynamic>;
+            final u2 = c['u2'] as Map<String, dynamic>;
+            final b1 = decodeDataUrlBytes(u1['withdrawalFacePreview']);
+            final b2 = decodeDataUrlBytes(u2['withdrawalFacePreview']);
+            final pct = (c['pct'] as num).toStringAsFixed(1);
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: kRose)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('🚨 Duplicate Face Match: $pct% Similarity', style: const TextStyle(fontWeight: FontWeight.w900, color: kRose, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (b1 != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(b1, width: 46, height: 46, fit: BoxFit.cover)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${u1['name'] ?? 'User'} (${u1['email'] ?? ''})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
+                      TextButton(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: u1, allSubmissions: submissions, allWithdrawals: withdrawals))),
+                        child: const Text('Inspect', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (b2 != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(b2, width: 46, height: 46, fit: BoxFit.cover)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${u2['name'] ?? 'User'} (${u2['email'] ?? ''})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
+                      TextButton(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FullInspectUserScreen(user: u2, allSubmissions: submissions, allWithdrawals: withdrawals))),
+                        child: const Text('Inspect', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+        const SizedBox(height: 12),
+        _treeHeader('Shared Bank Accounts Across Users (${dupBanks.length})', kAmber),
+        ...dupBanks.map((e) => _clusterCard(context, 'Bank A/C: ${e.key}', e.value.values.toList(), isUser: true)),
+        const SizedBox(height: 12),
         if (dupMacs.any((e) => e.value.length >= 3 && e.value.any((u) => normUserStatus(u['status']) == 'active')))
           Container(
             margin: const EdgeInsets.only(bottom: 12),
@@ -3848,7 +4215,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.8');
+  final _userApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
   EnrolledAdminFace? _enrolledFace;
@@ -4103,8 +4470,10 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
       final userVer = _userApkVerCtrl.text.trim();
       final adminVer = _adminApkVerCtrl.text.trim();
       await FirebaseFirestore.instance.collection('settings').doc('portal').set({
+        'appVersion': userVer,
         'userApkVersion': userVer,
         'adminApkVersion': adminVer,
+        'versionEpoch': kAdminVersionEpoch,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
@@ -4112,8 +4481,8 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
       final q = token != null && token.isNotEmpty ? '?auth=$token' : '';
       final uUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json$q');
       final aUrl = Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json$q');
-      final uRes = await http.put(uUrl, body: jsonEncode({'version': userVer, 'notes': 'Update $userVer available with online-first tasks & latest fixes.'}));
-      final aRes = await http.put(aUrl, body: jsonEncode({'version': adminVer, 'notes': 'Update $adminVer available with Executive Command Center UI.'}));
+      final uRes = await http.put(uUrl, body: jsonEncode({'version': userVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $userVer available with Native OTA Updater, Bank 25% Tax Withdrawals, Face Check & VPN Shield.'}));
+      final aRes = await http.put(aUrl, body: jsonEncode({'version': adminVer, 'versionEpoch': kAdminVersionEpoch, 'notes': 'Update $adminVer available with Native OTA Updater, Batched Recycle Bin & Face Audit.'}));
       if (mounted) {
         final msg = (uRes.statusCode == 200 && aRes.statusCode == 200)
             ? 'Synced to BOTH Firestore & RTDB ($userVer / $adminVer)!'

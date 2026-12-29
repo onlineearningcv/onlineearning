@@ -43,6 +43,8 @@ import {
 } from 'lucide-react';
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
 import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
+import { normalizeBankAccountKey } from '../data/indianBanks';
+import { compareFaceVectors } from '../services/userFaceService';
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
@@ -130,7 +132,7 @@ type AccordionKey =
   | 'workers'
   | null;
 
-type SubCategoryFilter = 'all' | 'smart_gmail' | 'whatsapp_share' | 'survey_link' | 'instagram_video' | 'special_login';
+type SubCategoryFilter = 'all' | 'smart_gmail' | 'whatsapp_share' | 'survey_link' | 'instagram_video' | 'image_task' | 'special_login';
 
 const EMPTY_TASK: TaskDefinition = {
   id: '',
@@ -213,12 +215,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     return 'overview';
   });
 
-  // Auto-sync BOTH User & Admin live APK release versions (v1.5.8 / v1.2.9+) to Firestore & RTDB once GitHub Releases finish publishing
+  // Auto-sync BOTH User & Admin live APK release versions & portal appVersion (v1.0.2+) to Firestore & RTDB
   useEffect(() => {
     let active = true;
     const targetUserVer = PORTAL_CONFIG.userApkVersion;
     const targetAdminVer = PORTAL_CONFIG.adminApkVersion;
-    const syncKey = `${targetUserVer}__${targetAdminVer}`;
+    const syncKey = `${targetUserVer}__${targetAdminVer}__ep${PORTAL_CONFIG.versionEpoch}`;
+    if ((state.settings.versionEpoch ?? 0) < PORTAL_CONFIG.versionEpoch || state.settings.appVersion !== PORTAL_CONFIG.appVersion) {
+      onUpdateSettings({
+        appVersion: PORTAL_CONFIG.appVersion,
+        versionDate: '29 Dec 2026',
+        versionEpoch: PORTAL_CONFIG.versionEpoch,
+      });
+    }
     try {
       if (localStorage.getItem('oe_auto_pushed_apk_pair') === syncKey) {
         return () => {
@@ -513,9 +522,92 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     const suspendedUsers = state.users.filter(
       (u) => u.status === 'pending_review' || u.status === 'suspended'
     );
-    const totalFlags = dupDevices.length + dupIps.length + dupEmails.length + suspendedUsers.length;
-    return { dupDevices, dupIps, dupEmails, warnedUsers, suspendedUsers, totalFlags };
-  }, [state.users, dupEmailUserSets]);
+
+    // Duplicate Bank Account Detector (>= 2 distinct userId sharing same normalized bank account)
+    const bankUsersMap: Record<string, { rawAcct: string; bankName: string; users: Map<string, UserAccount> }> = {};
+    for (const w of state.withdrawals) {
+      if (w.method !== 'Bank') continue;
+      const acctKey = normalizeBankAccountKey(w.bankAccountKey || w.destination.match(/A\/C\s*([A-Z0-9]+)/i)?.[1] || '');
+      if (acctKey.length < 8) continue;
+      if (!bankUsersMap[acctKey]) {
+        bankUsersMap[acctKey] = { rawAcct: acctKey, bankName: w.bankName || 'Bank', users: new Map() };
+      }
+      const uObj = state.users.find((u) => u.id === w.userId);
+      if (uObj) bankUsersMap[acctKey].users.set(uObj.id, uObj);
+    }
+    const dupBanks = Object.values(bankUsersMap)
+      .filter((b) => b.users.size >= 2)
+      .map((b) => ({ acctKey: b.rawAcct, bankName: b.bankName, users: Array.from(b.users.values()) }));
+
+    // Duplicate / Multi-Account Face Detector (explicit flags + cross-user cosine face vector check)
+    const facePairs: Array<{
+      id: string;
+      uA: UserAccount;
+      uB?: UserAccount;
+      pct: number;
+      reason: string;
+      previewA?: string;
+      previewB?: string;
+    }> = [];
+    const seenPairs = new Set<string>();
+    const usersWithFace = state.users.filter((u) => Array.isArray(u.withdrawalFaceSig) && u.withdrawalFaceSig.length >= 16);
+    for (let i = 0; i < usersWithFace.length; i++) {
+      for (let j = i + 1; j < usersWithFace.length; j++) {
+        const a = usersWithFace[i];
+        const b = usersWithFace[j];
+        const pct = compareFaceVectors(a.withdrawalFaceSig, b.withdrawalFaceSig);
+        if (pct >= 84) {
+          const pk = [a.id, b.id].sort().join('__');
+          seenPairs.add(pk);
+          facePairs.push({
+            id: pk,
+            uA: a,
+            uB: b,
+            pct,
+            reason: `Live faces match ${pct.toFixed(1)}% across separate accounts`,
+            previewA: a.withdrawalFacePreview,
+            previewB: b.withdrawalFacePreview,
+          });
+        }
+      }
+    }
+    for (const w of state.withdrawals) {
+      if (!w.faceFraudFlag && !w.faceMatchedUid) continue;
+      const pk = w.faceMatchedUid ? [w.userId, w.faceMatchedUid].sort().join('__') : `WD_${w.id}`;
+      if (seenPairs.has(pk)) continue;
+      const uA = state.users.find((u) => u.id === w.userId);
+      if (!uA) continue;
+      const uB = w.faceMatchedUid ? state.users.find((u) => u.id === w.faceMatchedUid) : undefined;
+      seenPairs.add(pk);
+      facePairs.push({
+        id: pk,
+        uA,
+        uB,
+        pct: w.faceMatchedPct ?? w.faceSelfMatchPct ?? 0,
+        reason: w.faceFraudFlag || 'Suspicious withdrawal face audit flag',
+        previewA: w.facePreview || uA.withdrawalFacePreview,
+        previewB: uB?.withdrawalFacePreview || w.baselineFacePreview,
+      });
+    }
+
+    const totalFlags =
+      dupDevices.length +
+      dupIps.length +
+      dupEmails.length +
+      dupBanks.length +
+      facePairs.length +
+      suspendedUsers.length;
+    return {
+      dupDevices,
+      dupIps,
+      dupEmails,
+      dupBanks,
+      dupFaces: facePairs,
+      warnedUsers,
+      suspendedUsers,
+      totalFlags,
+    };
+  }, [state.users, state.withdrawals, dupEmailUserSets]);
 
   const filteredSubs = useMemo(() => {
     return state.submissions.filter((s) => {
@@ -866,6 +958,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 ['whatsapp_share', 'WhatsApp'],
                 ['survey_link', 'Earn More'],
                 ['instagram_video', 'Instagram/Video'],
+                ['image_task', 'Image Tasks'],
                 ['special_login', 'Special Login'],
               ] as const
             ).map(([catKey, label]) => (
@@ -1630,6 +1723,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       <option value="whatsapp_share">WhatsApp (whatsapp_share)</option>
                       <option value="telegram_join">Telegram Join (telegram_join)</option>
                       <option value="survey_link">Earn More / Link (survey_link)</option>
+                      <option value="image_task">Image / Screenshot Task (image_task)</option>
                       <option value="instagram_video">Instagram / Video (instagram_video)</option>
                     </select>
                   </label>
@@ -1852,9 +1946,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     </label>
                   ))}
                 </div>
-                {subStatusFilter === 'Rejected' &&
-                  onBulkDeleteRejectedSubs &&
-                  state.submissions.some((s) => s.status === 'Rejected') && (
+                {state.submissions.some((s) => s.status.toLowerCase() === 'rejected') &&
+                  subStatusFilter === 'Rejected' &&
+                  onBulkDeleteRejectedSubs && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2010,13 +2104,19 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 font-mono">
                           {sub.submittedEmail ? maskEmail(sub.submittedEmail) : sub.proofSummary}
                         </div>
+                        {sub.proofImage && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-400/35 text-teal-300 text-[10px] font-bold">
+                            🖼️ Image Attached
+                          </div>
+                        )}
                         {sub.submittedPassword && (
                           <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
                             Pass: ••••••••
                           </div>
                         )}
-                        {(sub.submittedIp || sub.submittedDeviceId) && (
+                        {(sub.submittedIp || sub.submittedDeviceId || sub.submittedVpnDetected) && (
                           <div className="text-[10px] text-amber-300/90 font-mono truncate mt-0.5">
+                            {sub.submittedVpnDetected ? '⚠️ VPN • ' : ''}
                             {sub.submittedIp ? `IP: ${sub.submittedIp}` : ''}
                             {sub.submittedIp && sub.submittedDeviceId ? ' • ' : ''}
                             {sub.submittedDeviceId || ''}
@@ -2105,9 +2205,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     </label>
                   ))}
                 </div>
-                {wdFilter === 'Rejected' &&
-                  onBulkDeleteRejectedWds &&
-                  state.withdrawals.some((w) => w.status === 'Rejected') && (
+                {state.withdrawals.some((w) => w.status.toLowerCase() === 'rejected') &&
+                  wdFilter === 'Rejected' &&
+                  onBulkDeleteRejectedWds && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2128,25 +2228,89 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <tr>
                       <th className="p-3">ID / Date</th>
                       <th className="p-3">Member</th>
-                      <th className="p-3">Method &amp; Details</th>
-                      <th className="p-3">Amount</th>
+                      <th className="p-3">Bank &amp; IFSC Details</th>
+                      <th className="p-3">Payout &amp; 25% Tax</th>
+                      <th className="p-3">Face Compare (Audit)</th>
                       <th className="p-3">Status</th>
                       <th className="p-3">Action / UTR</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filteredWds.map((w) => (
+                    {filteredWds.map((w) => {
+                      const member = state.users.find((u) => u.id === w.userId);
+                      const baselineImg = w.baselineFacePreview || member?.withdrawalFacePreview || '';
+                      const liveImg = w.facePreview || '';
+                      const hasMismatch =
+                        (w.faceSelfMatchPct !== undefined && w.faceSelfMatchPct < 78) || Boolean(w.faceFraudFlag);
+                      return (
                       <tr key={w.id}>
                         <td className="p-3 tabular-nums">
                           <div className="font-bold">{w.id}</div>
                           <div className="text-[10px] text-slate-500">{w.requestedAt}</div>
                         </td>
-                        <td className="p-3 font-semibold">{w.userName}</td>
-                        <td className="p-3">
-                          <div className="font-bold">{w.method}</div>
-                          <div className="text-[11px] font-mono break-all text-slate-500">{maskSensitiveText(w.destination, 'XXXXXXXXXXXX')}</div>
+                        <td className="p-3 font-semibold">
+                          <div>{w.userName}</div>
+                          {w.faceMatchedUid && (
+                            <button
+                              type="button"
+                              onClick={() => setInspectUid(w.faceMatchedUid!)}
+                              className="mt-0.5 text-[10px] text-rose-400 underline cursor-pointer"
+                            >
+                              Matched User →
+                            </button>
+                          )}
                         </td>
-                        <td className="p-3 font-bold tabular-nums">{maskMoney(w.amount)}</td>
+                        <td className="p-3">
+                          <div className="font-bold text-emerald-300">
+                            {w.bankName || w.method}
+                            {w.bankIfsc ? ` • ${w.bankIfsc}` : ''}
+                          </div>
+                          <div className="text-[11px] font-mono break-all text-slate-400">{maskSensitiveText(w.destination, 'XXXXXXXXXXXX')}</div>
+                        </td>
+                        <td className="p-3 font-bold tabular-nums">
+                          <div>{maskMoney(w.amount)}</div>
+                          {w.taxAmount !== undefined && (
+                            <div className="text-[10px] text-amber-300 font-normal">
+                              + {maskMoney(w.taxAmount)} (25% tax) = {maskMoney(w.totalDeducted ?? w.amount)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {(liveImg || baselineImg) ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                {baselineImg && (
+                                  <img
+                                    src={baselineImg}
+                                    alt="Baseline Face"
+                                    title="Registered User Face"
+                                    className="w-9 h-9 rounded-full object-cover border border-sky-400"
+                                  />
+                                )}
+                                {liveImg && (
+                                  <img
+                                    src={liveImg}
+                                    alt="Live Withdrawal Face"
+                                    title="This Withdrawal Live Face"
+                                    className={`w-9 h-9 rounded-full object-cover border-2 ${hasMismatch ? 'border-rose-500' : 'border-emerald-400'}`}
+                                  />
+                                )}
+                              </div>
+                              {w.faceSelfMatchPct !== undefined && (
+                                <div className={`text-[10px] font-bold ${w.faceSelfMatchPct < 78 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                                  Same User: {w.faceSelfMatchPct.toFixed(1)}%
+                                </div>
+                              )}
+                              {w.faceFraudFlag && (
+                                <div className="text-[10px] font-bold text-rose-300 bg-rose-500/20 px-1.5 py-0.5 rounded max-w-[180px]">
+                                  ⚠️ {w.faceFraudFlag}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">Legacy / No Face</span>
+                          )}
+                        </td>
                         <td className="p-3 font-bold">{w.status}</td>
                         <td className="p-3">
                           {w.status === 'Pending' ? (
@@ -2188,7 +2352,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -2939,7 +3103,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                           setApkPushStatus(`Firestore & RTDB updated (${userApkVerPush} / ${adminApkVerPush}). Both old & new APKs will prompt update.`);
                           onToast(`Pushed ${userApkVerPush} & ${adminApkVerPush} to Firestore & RTDB!`);
                         } else {
-                          setApkPushStatus(`Firestore updated (${userApkVerPush} / ${adminApkVerPush}) — v1.5.6+ APKs will update! Note: RTDB returned HTTP ${res.rtdbStatus} (for older v1.5.4 APKs, allow appVersion/adminAppVersion in Firebase Console RTDB Rules).`);
+                          setApkPushStatus(`Firestore updated (${userApkVerPush} / ${adminApkVerPush}) — ${PORTAL_CONFIG.appVersion}+ APKs will update cleanly! Note: RTDB returned HTTP ${res.rtdbStatus}.`);
                           onToast(`Firestore updated (${userApkVerPush}); RTDB returned ${res.rtdbStatus}`);
                         }
                       } catch (err) {
@@ -3096,6 +3260,122 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <div className="p-3.5 rounded border border-purple-500/30 bg-[#060d1b]">
                   <div className="text-[10px] uppercase tracking-wider text-slate-400">Suspended / Pending Review</div>
                   <div className="text-2xl font-extrabold text-purple-300 tabular-nums mt-1">{flagSummary.suspendedUsers.length}</div>
+                </div>
+              </div>
+
+              {/* Duplicate / Multi-Account Faces & Bank Accounts */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="rounded border border-rose-500/40 bg-[#060d1b] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-rose-300">
+                      Duplicate / Multi-Account Faces ({flagSummary.dupFaces.length})
+                    </h2>
+                    <span className="text-[10px] text-rose-200/80">Auto Face Verification Tree</span>
+                  </div>
+                  {flagSummary.dupFaces.length === 0 ? (
+                    <p className="text-slate-400">No duplicate withdrawal faces detected.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {flagSummary.dupFaces.map((fp) => (
+                        <div key={fp.id} className="p-3 rounded border border-rose-500/35 bg-[#030a17] space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-rose-300">{fp.reason}</span>
+                            {fp.pct > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                                {fp.pct.toFixed(1)}% Match
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3">
+                            {fp.previewA && (
+                              <img src={fp.previewA} alt="Face A" className="w-12 h-12 rounded-full object-cover border-2 border-rose-400" />
+                            )}
+                            {fp.previewB && (
+                              <img src={fp.previewB} alt="Face B" className="w-12 h-12 rounded-full object-cover border-2 border-amber-400" />
+                            )}
+                            <div className="text-xs space-y-0.5">
+                              <div className="font-bold text-white">
+                                User A: {fp.uA.name} ({fp.uA.email || fp.uA.id})
+                              </div>
+                              {fp.uB && (
+                                <div className="font-bold text-amber-300">
+                                  User B: {fp.uB.name} ({fp.uB.email || fp.uB.id})
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setInspectUid(fp.uA.id)}
+                              className="px-2.5 py-1 rounded bg-[#0284C7] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Inspect User A
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateUserStatus(fp.uA.id, 'suspended')}
+                              className="px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Suspend User A
+                            </button>
+                            {fp.uB && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectUid(fp.uB!.id)}
+                                  className="px-2.5 py-1 rounded bg-sky-700 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Inspect User B
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateUserStatus(fp.uB!.id, 'suspended')}
+                                  className="px-2.5 py-1 rounded bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Suspend User B
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded border border-amber-500/40 bg-[#060d1b] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-amber-300">
+                      Shared Bank Accounts ({flagSummary.dupBanks.length})
+                    </h2>
+                    <span className="text-[10px] text-amber-200/80">1 Bank Per Account Guard</span>
+                  </div>
+                  {flagSummary.dupBanks.length === 0 ? (
+                    <p className="text-slate-400">No shared bank accounts detected.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {flagSummary.dupBanks.map((b) => (
+                        <div key={b.acctKey} className="p-3 rounded border border-amber-500/35 bg-[#030a17] space-y-2">
+                          <div className="font-mono text-xs font-bold text-amber-300">
+                            {b.bankName} • A/C {b.acctKey} ({b.users.length} Users)
+                          </div>
+                          {b.users.map((u) => (
+                            <div key={u.id} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-white truncate">{u.name} ({u.email || u.id})</span>
+                              <button
+                                type="button"
+                                onClick={() => setInspectUid(u.id)}
+                                className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Inspect
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3703,7 +3983,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
                 <div className="rounded-xl bg-[#071528] border border-amber-500/30 p-4">
                   <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Current Version</div>
-                  <div className="text-lg font-extrabold text-amber-300 mt-1">{state.settings.appVersion || 'v11.1.1'}</div>
+                  <div className="text-lg font-extrabold text-amber-300 mt-1">{state.settings.appVersion || PORTAL_CONFIG.appVersion}</div>
                   <div className="text-xs text-slate-300 mt-0.5">In-App Update Sync: Active</div>
                 </div>
                 <div className="rounded-xl bg-[#071528] border border-purple-500/30 p-4">
@@ -4049,9 +4329,27 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <span className="text-slate-400 block">Proof Summary:</span>
                 <div className="font-mono mt-0.5 break-all">{activeSub.proofSummary}</div>
               </div>
-              {(activeSub.submittedIp || activeSub.submittedDeviceId || activeSub.submittedLocation) && (
+              {activeSub.proofImage && (
+                <div className="rounded bg-[#030a17] border border-teal-400/30 p-2 space-y-1.5">
+                  <div className="text-[11px] font-bold text-teal-300">Uploaded Image / Screenshot Proof:</div>
+                  <a href={activeSub.proofImage} target="_blank" rel="noopener noreferrer">
+                    <img
+                      src={activeSub.proofImage}
+                      alt="Submitted Task Proof"
+                      className="max-h-56 w-full object-contain rounded border border-slate-700"
+                    />
+                  </a>
+                </div>
+              )}
+              {(activeSub.submittedIp || activeSub.submittedDeviceId || activeSub.submittedLocation || activeSub.submittedVpnDetected) && (
                 <div className="rounded bg-[#030a17] border border-amber-400/25 px-2.5 py-2 space-y-1 text-[11px]">
                   <div className="text-amber-300 font-bold">Submitter Security Audit (At Submission):</div>
+                  {activeSub.submittedVpnDetected && (
+                    <div className="flex justify-between gap-2 text-rose-300 font-bold">
+                      <span>VPN / Proxy Check:</span>
+                      <span>⚠️ {activeSub.submittedVpnInfo || 'Detected'}</span>
+                    </div>
+                  )}
                   {activeSub.submittedIp && (
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-400">Live IP Address:</span>
@@ -4637,18 +4935,45 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              {/* Saved Payment Details */}
-              {(inspectedUser.savedPayment.upiId || inspectedUser.savedPayment.bankAccount) && (
-                <div className="p-3 rounded border border-sky-400/20 bg-[#030a17] flex flex-wrap gap-4 text-[11px]">
-                  {inspectedUser.savedPayment.upiId && (
-                    <div><span className="text-slate-400">UPI:</span> <span className="font-mono text-sky-300">{inspectedUser.savedPayment.upiId}</span></div>
-                  )}
-                  {inspectedUser.savedPayment.bankAccount && (
-                    <div>
-                      <span className="text-slate-400">Bank:</span>{' '}
-                      <span className="font-mono text-emerald-300">
-                        {inspectedUser.savedPayment.bankHolder} • {inspectedUser.savedPayment.bankAccount} ({inspectedUser.savedPayment.bankIfsc})
-                      </span>
+              {/* Saved Payment Details + Face Audit */}
+              {(inspectedUser.savedPayment.upiId || inspectedUser.savedPayment.bankAccount || inspectedUser.withdrawalFacePreview || inspectedUser.faceFraudFlag) && (
+                <div className="p-3 rounded border border-sky-400/20 bg-[#030a17] space-y-2.5 text-[11px]">
+                  <div className="flex flex-wrap gap-4">
+                    {inspectedUser.savedPayment.upiId && (
+                      <div><span className="text-slate-400">Legacy UPI:</span> <span className="font-mono text-sky-300">{inspectedUser.savedPayment.upiId}</span></div>
+                    )}
+                    {inspectedUser.savedPayment.bankAccount && (
+                      <div>
+                        <span className="text-slate-400">Bank:</span>{' '}
+                        <span className="font-mono text-emerald-300">
+                          {inspectedUser.savedPayment.bankName ? `${inspectedUser.savedPayment.bankName} • ` : ''}
+                          {inspectedUser.savedPayment.bankHolder} • {inspectedUser.savedPayment.bankAccount} ({inspectedUser.savedPayment.bankIfsc})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {(inspectedUser.withdrawalFacePreview || inspectedUser.faceFraudFlag) && (
+                    <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800">
+                      {inspectedUser.withdrawalFacePreview && (
+                        <img
+                          src={inspectedUser.withdrawalFacePreview}
+                          alt="Baseline Withdrawal Face"
+                          className="w-12 h-12 rounded-lg object-cover border border-emerald-400/50 bg-slate-900 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-bold text-white">
+                          Registered Withdrawal Face
+                        </div>
+                        {inspectedUser.faceFraudFlag ? (
+                          <div className="text-rose-300 font-semibold">
+                            ⚠️ {inspectedUser.faceFraudFlag}
+                            {inspectedUser.faceMatchedUid ? ` (Match UID: ${inspectedUser.faceMatchedUid} • ${inspectedUser.faceMatchedPct ?? 0}%)` : ''}
+                          </div>
+                        ) : (
+                          <div className="text-emerald-300">No duplicate face conflict detected</div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

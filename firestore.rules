@@ -18,7 +18,7 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Helper: user may ONLY decrement their own balance for a legitimate ₹100–₹1000 withdrawal
+    // Helper: user may ONLY decrement their own balance for a legitimate ₹25+ payout + 25% withdrawal tax
     function validBalanceChange() {
       let oldBal = resource.data.get('balance', 0);
       let newBal = request.resource.data.get('balance', 0);
@@ -26,8 +26,8 @@ service cloud.firestore {
         newBal is number &&
         oldBal is number &&
         newBal >= 0 &&
-        (oldBal - newBal) >= 100 &&
-        (oldBal - newBal) <= 1000
+        (oldBal - newBal) >= 25 &&
+        (oldBal - newBal) <= 100000
       );
     }
 
@@ -118,17 +118,17 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Withdrawals — blocked users cannot create withdrawals
+    // Withdrawals — Bank-only, blocked users cannot create withdrawals, 25% extra tax enforced in transaction
     match /withdrawals/{wdId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() &&
         userIsActive() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'Pending' &&
-        request.resource.data.method in ['UPI', 'Bank', 'Voucher', 'Recharge'] &&
+        request.resource.data.method == 'Bank' &&
         request.resource.data.amount is number &&
-        request.resource.data.amount >= 100 &&
-        request.resource.data.amount <= 1000 &&
+        request.resource.data.amount >= 25 &&
+        request.resource.data.amount <= 80000 &&
         request.resource.data.destination is string &&
         request.resource.data.destination.size() >= 3;
       allow update, delete: if isAdmin();

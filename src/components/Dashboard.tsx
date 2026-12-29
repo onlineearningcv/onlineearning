@@ -22,7 +22,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { formatINR } from '../store/portalStore';
+import { createInitialState, formatINR } from '../store/portalStore';
 import type {
   AffiliateVideo,
   AppSettings,
@@ -69,10 +69,11 @@ interface DashboardProps {
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
+    proofImage?: string;
     amount: number;
     submittedEmail?: string;
     submittedPassword?: string;
-  }) => void;
+  }) => Promise<void> | void;
   onToggleSpecialBox: (boxNum: number) => void;
   onSubmitSpecialRequest: (
     payload: Omit<
@@ -87,7 +88,18 @@ interface DashboardProps {
     method: WithdrawalMethod;
     destination: string;
     amount: number;
-  }) => string | null;
+    bankName?: string;
+    bankAccount?: string;
+    bankIfsc?: string;
+    bankBranch?: string;
+    facePreview?: string;
+    faceSignature?: number[];
+    baselineFacePreview?: string;
+    faceSelfMatchPct?: number;
+    faceFraudFlag?: string;
+    faceMatchedUid?: string;
+    faceMatchedPct?: number;
+  }) => Promise<string | null> | string | null;
   onSubmitComplaint: (payload: { category: string; subject: string; message: string }) => void;
   onSubmitAffiliateVideo: (payload: {
     platform: 'YouTube Shorts' | 'Instagram Reels';
@@ -118,7 +130,13 @@ const SIDEBAR_ITEMS: {
 ];
 
 export const Dashboard: React.FC<DashboardProps> = (props) => {
-  const { user, settings, tasks, submissions, withdrawals, isDark, onToggleTheme, onToast } = props;
+  const { user, settings, tasks: rawTasks, submissions, withdrawals, isDark, onToggleTheme, onToast } = props;
+  const tasks = useMemo(() => {
+    const hasImageTask = rawTasks.some((t) => t.code === 'image_task');
+    if (hasImageTask) return rawTasks;
+    const defaultImgTask = createInitialState().tasks.find((t) => t.code === 'image_task');
+    return defaultImgTask ? [...rawTasks, defaultImgTask] : rawTasks;
+  }, [rawTasks]);
   const [tab, setTab] = useState<DashboardTab>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [taskSeed, setTaskSeed] = useState<TaskDefinition['code']>('smart_gmail');
@@ -353,6 +371,26 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 >
                   Sign Out
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Face Fraud / Multi-Account Alert Banner (Shown directly to flagged User) */}
+          {(user.faceFraudFlag || user.status === 'pending_review') && (
+            <div
+              role="alert"
+              className="rounded border-2 border-rose-500/70 bg-rose-950/60 p-4 flex items-start gap-3 text-rose-100"
+            >
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 text-xs">
+                <p className="font-extrabold text-sm text-rose-300">
+                  Security Flag: Duplicate Face / Identity Review
+                </p>
+                <p>
+                  {user.faceFraudFlag ||
+                    user.suspiciousReason ||
+                    'Your account is flagged for face/identity verification review.'}
+                </p>
               </div>
             </div>
           )}

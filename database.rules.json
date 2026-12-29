@@ -92,6 +92,24 @@
       "adminSecurity": {
         ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
         ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "bankLocks": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$acctKey": {
+          ".read": "auth != null",
+          ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
+        }
+      },
+      "faceBuckets": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$bucketId": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
+          }
+        }
       }
     }
   }

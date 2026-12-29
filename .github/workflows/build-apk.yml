@@ -41,7 +41,21 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Harden Android project (R8, ProGuard, anti-mod MainActivity, HTTPS-only)
+      - name: Configure consistent release signing keystore
+        working-directory: flutter_app
+        env:
+          OE_SIGNING_P12_B64: ${{ secrets.OE_SIGNING_P12_B64 }}
+          OE_KEY_ALIAS: ${{ secrets.OE_KEY_ALIAS }}
+          OE_STORE_PASS: ${{ secrets.OE_STORE_PASS }}
+          OE_KEY_PASS: ${{ secrets.OE_KEY_PASS }}
+        run: |
+          if [ -n "$OE_SIGNING_P12_B64" ]; then
+            echo "$OE_SIGNING_P12_B64" | base64 -d > android/app/release.p12
+            printf "storeFile=release.p12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" "$OE_STORE_PASS" "$OE_KEY_ALIAS" "$OE_KEY_PASS" > android/key.properties
+            echo "Release signing keystore prepared."
+          fi
+
+      - name: Harden Android project (R8, ProGuard, Native OTA, VpnService queries, anti-mod)
         working-directory: flutter_app
         run: python3 ../scripts/harden_android.py "Online Earning" "cv.onlineearning.app" 0
 
@@ -51,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.5.8.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.0.2.apk
 
       - name: Upload Native OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Native-Flutter-APK
-          path: OnlineEarning_v1.5.8.apk
+          path: OnlineEarning_v1.0.2.apk
           retention-days: 30
 
       - name: Publish Direct Download APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Online Earning Native Flutter APK (v1.5.8)
-          body: Online Earning User APK v1.5.8 — Auto In-App OTA Update on Login/Home/Resume, Synced Cloud+RTDB Submissions & Withdrawals, Online-First Task Sync + 60s Timer.
+          name: Online Earning Native Flutter APK (v1.0.2)
+          body: Online Earning User APK v1.0.2 — Native In-App OTA + Unknown Apps Permission Prompt, Bank-Only Withdrawals (50+ Banks + Payments Banks + 25% Tax), Live Face Verification & Anti-Duplicate Shield, Image Task Upload, Background IP/Location/MAC & VPN App Shield.
           files: |
             OnlineEarning.apk
-            OnlineEarning_v1.5.8.apk
+            OnlineEarning_v1.0.2.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
