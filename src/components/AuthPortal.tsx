@@ -191,13 +191,13 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
       </header>
 
       <div className="flex-1 flex flex-col items-center justify-center p-4 py-8 relative overflow-hidden">
-        {/* Subtle ambient radial glow matching Old Website Look */}
+        {/* Subtle ambient radial glow */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(14,165,233,0.12),transparent_40%),radial-gradient(circle_at_85%_85%,rgba(168,85,247,0.14),transparent_40%)]"
         />
 
-        {/* Old Website Look Top Brand Banner */}
+        {/* Top Brand Banner */}
         <div className="relative z-10 text-center space-y-2 mb-5">
           <div className="inline-flex items-center gap-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
             <span className="text-white">Online</span>

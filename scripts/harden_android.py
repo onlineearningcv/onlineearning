@@ -22,6 +22,7 @@ manifest = re.sub(r'android:label="[^"]*"', f'android:label="{APP_LABEL}"', mani
 perms = [
     "android.permission.INTERNET",
     "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.POST_NOTIFICATIONS",
 ]
 if os.path.exists("pubspec.yaml"):
     with open("pubspec.yaml", "r", encoding="utf-8") as pf:

@@ -23,7 +23,7 @@ import {
   db,
   handleFirestoreError,
 } from '../firebase';
-import { createInitialState, nowLabel, todayShort } from '../store/portalStore';
+import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import type {
   AdminBiometricConfig,
   AffiliateVideo,
@@ -438,15 +438,13 @@ export async function fetchPublicPortalData(): Promise<{
     if (setSnap.exists()) {
       const s = setSnap.data();
       settings = {
-        appVersion: String(s.appVersion || 'v11.2.0'),
+        appVersion: String(s.appVersion || PORTAL_CONFIG.appVersion),
         versionDate: String(s.versionDate || '26 Dec 2026'),
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
-        loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
-        userPortalMode: s.userPortalMode === 'old' ? 'old' : 'new',
       };
     }
   } catch (err) {
@@ -545,7 +543,14 @@ export function subscribeAllUsersAdmin(onData: (users: UserAccount[]) => void) {
     onData(list);
   };
 
-  fetch('https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/users.json')
+  auth.currentUser
+    ?.getIdToken()
+    .then((token) => {
+      const q = token ? `?auth=${encodeURIComponent(token)}` : '';
+      return fetch(
+        `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/users.json${q}`
+      );
+    })
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (data && typeof data === 'object' && !('error' in data)) {
@@ -828,19 +833,57 @@ function mapSubmissionRecord(id: string, x: Record<string, unknown>): TaskSubmis
   };
 }
 
+async function fetchAuthenticatedRtdbMap(
+  nodeName: 'submissions' | 'withdrawals',
+  uid: string,
+  isAdmin: boolean
+): Promise<Record<string, Record<string, unknown>> | null> {
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  if (!token) return null;
+  const authQ = `auth=${encodeURIComponent(token)}`;
+  const baseUrl = `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/${nodeName}.json`;
+  const urls = isAdmin
+    ? [`${baseUrl}?${authQ}`]
+    : [
+        `${baseUrl}?orderBy=${encodeURIComponent('"userId"')}&equalTo=${encodeURIComponent(`"${uid}"`)}&${authQ}`,
+        `${baseUrl}?orderBy=${encodeURIComponent('"uid"')}&equalTo=${encodeURIComponent(`"${uid}"`)}&${authQ}`,
+      ];
+  const merged: Record<string, Record<string, unknown>> = {};
+  let anyOk = false;
+  await Promise.all(
+    urls.map(async (u) => {
+      try {
+        const res = await fetch(u);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && typeof data === 'object' && !('error' in data)) {
+          anyOk = true;
+          Object.assign(merged, data as Record<string, Record<string, unknown>>);
+        }
+      } catch {
+        // non-blocking RTDB read
+      }
+    })
+  );
+  return anyOk ? merged : null;
+}
+
 export function subscribeSubmissions(
   uid: string,
   isAdmin: boolean,
   onData: (items: TaskSubmission[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'submissions'), limit(500))
-    : query(collection(db, 'submissions'), where('userId', '==', uid), limit(150));
+    ? query(collection(db, 'submissions'), limit(2000))
+    : query(collection(db, 'submissions'), where('userId', '==', uid), limit(300));
 
+  let active = true;
   let fsItems: TaskSubmission[] = [];
   let rtdbItems: TaskSubmission[] = [];
+  let lastRtdbSyncAt = 0;
 
   const emitMerged = () => {
+    if (!active) return;
     const byId = new Map<string, TaskSubmission>();
     for (const r of rtdbItems) byId.set(r.id, r);
     for (const f of fsItems) byId.set(f.id, f);
@@ -849,30 +892,36 @@ export function subscribeSubmissions(
     onData(merged);
   };
 
-  // Fallback fetch of Old Portal RTDB submissions (pending & historical)
-  const rtdbUrl = isAdmin
-    ? 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/submissions.json'
-    : `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/submissions.json?orderBy=${encodeURIComponent('"userId"')}&equalTo=${encodeURIComponent(`"${uid}"`)}`;
-  fetch(rtdbUrl)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (data && typeof data === 'object' && !('error' in data)) {
-        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>)
-          .filter(([, val]) => !val?.deletedInRecycleBin)
-          .map(([id, val]) => mapSubmissionRecord(id, val || {}));
-        emitMerged();
-      }
-    })
-    .catch(() => {});
+  const refreshRtdb = async () => {
+    const now = Date.now();
+    if (now - lastRtdbSyncAt < 3500) return;
+    lastRtdbSyncAt = now;
+    const data = await fetchAuthenticatedRtdbMap('submissions', uid, isAdmin);
+    if (!active || !data) return;
+    rtdbItems = Object.entries(data)
+      .filter(([, val]) => !val?.deletedInRecycleBin)
+      .map(([id, val]) => mapSubmissionRecord(id, val || {}));
+    emitMerged();
+  };
 
-  return onSnapshot(
+  void refreshRtdb();
+  const pollTimer = window.setInterval(() => void refreshRtdb(), 15000);
+
+  const unsub = onSnapshot(
     q,
     (snap) => {
       fsItems = snap.docs.map((d) => mapSubmissionRecord(d.id, d.data()));
       emitMerged();
+      void refreshRtdb();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'submissions')
   );
+
+  return () => {
+    active = false;
+    window.clearInterval(pollTimer);
+    unsub();
+  };
 }
 
 function mapWithdrawalRecord(id: string, x: Record<string, unknown>): WithdrawalRecord {
@@ -944,13 +993,16 @@ export function subscribeWithdrawals(
   onData: (items: WithdrawalRecord[]) => void
 ) {
   const q = isAdmin
-    ? query(collection(db, 'withdrawals'), limit(500))
-    : query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(150));
+    ? query(collection(db, 'withdrawals'), limit(2000))
+    : query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(300));
 
+  let active = true;
   let fsItems: WithdrawalRecord[] = [];
   let rtdbItems: WithdrawalRecord[] = [];
+  let lastRtdbSyncAt = 0;
 
   const emitMerged = () => {
+    if (!active) return;
     const byId = new Map<string, WithdrawalRecord>();
     for (const r of rtdbItems) byId.set(r.id, r);
     for (const f of fsItems) byId.set(f.id, f);
@@ -959,30 +1011,36 @@ export function subscribeWithdrawals(
     onData(merged);
   };
 
-  // Fallback fetch of legacy RTDB withdrawals (if Old Portal or migration wrote there)
-  const rtdbUrl = isAdmin
-    ? 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/withdrawals.json'
-    : `https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform/withdrawals.json?orderBy=${encodeURIComponent('"userId"')}&equalTo=${encodeURIComponent(`"${uid}"`)}`;
-  fetch(rtdbUrl)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (data && typeof data === 'object' && !('error' in data)) {
-        rtdbItems = Object.entries(data as Record<string, Record<string, unknown>>)
-          .filter(([, val]) => !val?.deletedInRecycleBin)
-          .map(([id, val]) => mapWithdrawalRecord(id, val || {}));
-        emitMerged();
-      }
-    })
-    .catch(() => {});
+  const refreshRtdb = async () => {
+    const now = Date.now();
+    if (now - lastRtdbSyncAt < 3500) return;
+    lastRtdbSyncAt = now;
+    const data = await fetchAuthenticatedRtdbMap('withdrawals', uid, isAdmin);
+    if (!active || !data) return;
+    rtdbItems = Object.entries(data)
+      .filter(([, val]) => !val?.deletedInRecycleBin)
+      .map(([id, val]) => mapWithdrawalRecord(id, val || {}));
+    emitMerged();
+  };
 
-  return onSnapshot(
+  void refreshRtdb();
+  const pollTimer = window.setInterval(() => void refreshRtdb(), 15000);
+
+  const unsub = onSnapshot(
     q,
     (snap) => {
       fsItems = snap.docs.map((d) => mapWithdrawalRecord(d.id, d.data()));
       emitMerged();
+      void refreshRtdb();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
   );
+
+  return () => {
+    active = false;
+    window.clearInterval(pollTimer);
+    unsub();
+  };
 }
 
 export function subscribeComplaints(
@@ -1134,15 +1192,13 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
       if (!snap.exists()) return;
       const s = snap.data();
       onData({
-        appVersion: String(s.appVersion || 'v11.2.0'),
+        appVersion: String(s.appVersion || PORTAL_CONFIG.appVersion),
         versionDate: String(s.versionDate || '26 Dec 2026'),
         withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
         maintenanceMode: Boolean(s.maintenanceMode ?? false),
         minWithdrawal: Number(s.minWithdrawal || 100),
         referralBonus: Number(s.referralBonus || 5),
         siteLook: 'govt',
-        loginStyle: s.loginStyle === 'old' ? 'old' : 'new',
-        userPortalMode: s.userPortalMode === 'old' ? 'old' : 'new',
       });
     },
     (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
@@ -1497,7 +1553,9 @@ export async function createContactMessageDoc(payload: {
 /* ── Admin Mutations ── */
 async function patchRtdbNode(path: string, patch: Record<string, unknown>) {
   try {
-    await fetch(`https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/${path}.json`, {
+    const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+    const q = token ? `?auth=${encodeURIComponent(token)}` : '';
+    await fetch(`https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/${path}.json${q}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -1913,12 +1971,14 @@ export async function adminSyncOldRtdbPendingToFirestore(): Promise<{
   submissions: number;
   withdrawals: number;
 }> {
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  const authQ = token ? `?auth=${encodeURIComponent(token)}` : '';
   const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
   const [subRes, wdRes, fsSubSnap, fsWdSnap, binSnap] = await Promise.all([
-    fetch(`${base}/submissions.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(`${base}/withdrawals.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    getDocs(query(collection(db, 'submissions'), limit(1000))),
-    getDocs(query(collection(db, 'withdrawals'), limit(1000))),
+    fetch(`${base}/submissions.json${authQ}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch(`${base}/withdrawals.json${authQ}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    getDocs(query(collection(db, 'submissions'), limit(2000))),
+    getDocs(query(collection(db, 'withdrawals'), limit(2000))),
     getDocs(query(collection(db, 'recycleBin'), limit(500))),
   ]);
 
@@ -2158,8 +2218,6 @@ export async function adminDeleteNoticeDoc(id: string) {
 
 export async function adminSaveSettingsDoc(settings: AppSettings) {
   const siteLook = 'govt';
-  const loginStyle = settings.loginStyle === 'old' ? 'old' : 'new';
-  const userPortalMode = settings.userPortalMode === 'old' ? 'old' : 'new';
   const batch = writeBatch(db);
   batch.set(
     doc(db, 'settings', 'portal'),
@@ -2171,8 +2229,6 @@ export async function adminSaveSettingsDoc(settings: AppSettings) {
       minWithdrawal: Number(settings.minWithdrawal || 100),
       referralBonus: Number(settings.referralBonus || 5),
       siteLook,
-      loginStyle,
-      userPortalMode,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -2181,8 +2237,6 @@ export async function adminSaveSettingsDoc(settings: AppSettings) {
     doc(db, 'config', 'settings'),
     {
       siteLook,
-      loginStyle,
-      userPortalMode,
       appVersion: clampStr(settings.appVersion, 24),
       withdrawalsEnabled: Boolean(settings.withdrawalsEnabled),
       maintenanceMode: Boolean(settings.maintenanceMode),
@@ -2264,7 +2318,7 @@ export async function adminPushApkVersionsToRtdb(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         version: clampStr(adminVersion, 24),
-        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Cloud Recycle Bin, Old Portal RTDB Sync & Live Submitter IP/MAC audit.`,
+        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Cloud Recycle Bin, Cloud RTDB Sync & Live Submitter IP/MAC audit.`,
       }),
     }).catch(() => null),
   ]);

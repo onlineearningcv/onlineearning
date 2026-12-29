@@ -1081,8 +1081,8 @@ export default function App() {
     const res = await adminSyncOldRtdbPendingToFirestore();
     showToast(
       res.submissions + res.withdrawals > 0
-        ? `Synced ${res.submissions} old submissions & ${res.withdrawals} old withdrawals into Cloud DB`
-        : 'All Old Portal submissions & withdrawals are already synced'
+        ? `Synced ${res.submissions} cloud submissions & ${res.withdrawals} cloud withdrawals into Cloud DB`
+        : 'All cloud submissions & withdrawals are already synced'
     );
   };
 
@@ -1207,29 +1207,9 @@ export default function App() {
     (forceProfileOpen || needsProfileFields) &&
     (view === 'dashboard' || view === 'admin');
 
-  const redirectOldAuth = view === 'auth' && settings.loginStyle === 'old';
-  const redirectOldDashboard =
-    view === 'dashboard' &&
-    Boolean(hydratedUser) &&
-    !isAdmin &&
-    !showMandatoryProfileModal &&
-    settings.userPortalMode === 'old';
-
-  useEffect(() => {
-    if (redirectOldAuth || redirectOldDashboard) {
-      window.location.replace('/old-portal/index.html');
-    }
-  }, [redirectOldAuth, redirectOldDashboard]);
-
   return (
     <>
-      {redirectOldAuth && (
-        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
-          <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
-          <span>Opening Old Portal Login Window...</span>
-        </div>
-      )}
-      {view === 'auth' && !redirectOldAuth && (
+      {view === 'auth' && (
         <AuthPortal
           initialMode={authMode}
           onBack={() => navigateWithHistory('landing')}
@@ -1241,13 +1221,7 @@ export default function App() {
         />
       )}
 
-      {redirectOldDashboard && (
-        <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
-          <div className="w-10 h-10 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin" />
-          <span>Opening Old User Portal...</span>
-        </div>
-      )}
-      {view === 'dashboard' && hydratedUser && !redirectOldDashboard && (
+      {view === 'dashboard' && hydratedUser && (
         <Dashboard
           user={hydratedUser}
           settings={settings}

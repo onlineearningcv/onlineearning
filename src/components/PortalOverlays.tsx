@@ -215,7 +215,8 @@ export const InAppUpdatePopup: React.FC<InAppUpdatePopupProps> = ({ currentVersi
             {updating ? 'Updating App...' : 'Update Now'}
           </button>
           <a
-            href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+            href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
+            download={`OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full py-2 rounded-lg border border-sky-400/35 bg-[#030a17] hover:bg-sky-950/50 text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5"

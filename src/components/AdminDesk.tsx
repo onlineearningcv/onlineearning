@@ -213,12 +213,14 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     return 'overview';
   });
 
-  // Auto-sync live Admin APK release version (v1.2.7+) to Firestore & RTDB once GitHub Release finishes publishing
+  // Auto-sync BOTH User & Admin live APK release versions (v1.5.8 / v1.2.9+) to Firestore & RTDB once GitHub Releases finish publishing
   useEffect(() => {
     let active = true;
+    const targetUserVer = PORTAL_CONFIG.userApkVersion;
     const targetAdminVer = PORTAL_CONFIG.adminApkVersion;
+    const syncKey = `${targetUserVer}__${targetAdminVer}`;
     try {
-      if (localStorage.getItem('oe_auto_pushed_admin_apk_ver') === targetAdminVer) {
+      if (localStorage.getItem('oe_auto_pushed_apk_pair') === syncKey) {
         return () => {
           active = false;
         };
@@ -226,20 +228,29 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     } catch {
       // ignore
     }
-    fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-admin-apk')
-      .then((r) => (r.ok ? r.json() : null))
-      .then(async (rel: { body?: string; name?: string } | null) => {
-        if (!active || !rel) return;
-        const releaseText = `${rel.name || ''} ${rel.body || ''}`;
-        if (!releaseText.includes(targetAdminVer)) return;
-        await adminPushApkVersionsToRtdb(PORTAL_CONFIG.userApkVersion, targetAdminVer);
+    Promise.all([
+      fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-apk')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-admin-apk')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(async ([userRel, adminRel]: Array<{ body?: string; name?: string } | null>) => {
+        if (!active) return;
+        const userText = `${userRel?.name || ''} ${userRel?.body || ''}`;
+        const adminText = `${adminRel?.name || ''} ${adminRel?.body || ''}`;
+        if (!userText.includes(targetUserVer) && !adminText.includes(targetAdminVer)) return;
+        await adminPushApkVersionsToRtdb(targetUserVer, targetAdminVer);
         try {
-          localStorage.setItem('oe_auto_pushed_admin_apk_ver', targetAdminVer);
+          if (userText.includes(targetUserVer) && adminText.includes(targetAdminVer)) {
+            localStorage.setItem('oe_auto_pushed_apk_pair', syncKey);
+          }
         } catch {
           // ignore
         }
         if (active) {
-          onToast(`Admin APK ${targetAdminVer} verified live & synced for old app update popup!`);
+          onToast(`Live APK ${targetUserVer} & Admin ${targetAdminVer} synced for in-app update popup!`);
         }
       })
       .catch(() => {
@@ -252,13 +263,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastMsg, setBroadcastMsg] = useState('');
-  const [oldLookActive, setOldLookActive] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('oe_old_look') !== '0';
-    } catch {
-      return true;
-    }
-  });
   const [userApkVerPush, setUserApkVerPush] = useState<string>(PORTAL_CONFIG.userApkVersion);
   const [adminApkVerPush, setAdminApkVerPush] = useState<string>(PORTAL_CONFIG.adminApkVersion);
   const [apkPushStatus, setApkPushStatus] = useState<string | null>(null);
@@ -269,13 +273,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const maskCount = (val: number | string) => (showSensitiveData ? String(val) : 'XXXX');
   const maskSensitiveText = (val: string, fallback = 'XXXXXXXXXX') =>
     showSensitiveData ? val : fallback;
-  const [lookLoading, setLookLoading] = useState(false);
-  const handleToggleOldLook = () => {
-    setLookLoading(true);
-    window.setTimeout(() => {
-      window.location.href = '/old-portal/index.html';
-    }, 650);
-  };
   // Bulk Blaster OTP API Settings (stored locally in admin browser — never hardcoded)
   const [bbApiKey, setBbApiKey] = useState<string>(() => {
     try { return localStorage.getItem('oe_bb_apikey') || ''; } catch { return ''; }
@@ -1213,23 +1210,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </button>
 
         <a
-          href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+          href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
+          download={`OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => setMobileMenuOpen(false)}
           className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-emerald-200 bg-emerald-600/15 hover:bg-emerald-600/30 border border-emerald-400/35 transition-colors"
-          title="Download User Android APK (OnlineEarning.apk)"
+          title={`Download User Android APK (${PORTAL_CONFIG.userApkVersion})`}
         >
           <Download className="w-4 h-4 shrink-0 text-emerald-300" /> User APK ({PORTAL_CONFIG.userApkVersion})
         </a>
 
         <a
-          href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
+          href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_${PORTAL_CONFIG.adminApkVersion}.apk`}
+          download={`OnlineEarningAdmin_${PORTAL_CONFIG.adminApkVersion}.apk`}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => setMobileMenuOpen(false)}
           className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-sky-200 bg-sky-600/15 hover:bg-sky-600/30 border border-sky-400/35 transition-colors"
-          title="Download Admin Android APK (OnlineEarningAdmin.apk)"
+          title={`Download Admin Android APK (${PORTAL_CONFIG.adminApkVersion})`}
         >
           <Download className="w-4 h-4 shrink-0 text-sky-300" /> Admin APK ({PORTAL_CONFIG.adminApkVersion})
         </a>
@@ -1298,18 +1297,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               Command Center • {state.settings.appVersion}
             </div>
           </div>
-        </div>
-
-        {/* Center: Old Website Look Switch Button */}
-        <div className="hidden md:flex items-center justify-center flex-1 px-2">
-          <button
-            type="button"
-            onClick={handleToggleOldLook}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shadow-sm bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/50 text-white hover:opacity-95"
-            title="Open the real Old Website Portal connected to onlineearning-cv Firebase"
-          >
-            Old Website Look →
-          </button>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1382,7 +1369,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           {/* 1. OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-5">
-              {/* Old Website Look: Platform Statistics Header */}
+              {/* Platform Statistics Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-xl sm:text-2xl font-extrabold text-white">
@@ -1422,7 +1409,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </div>
 
-              {/* 5-Card Category-wise Payment & Task Hisab (Old Website Look) */}
+              {/* 5-Card Category-wise Payment & Task Hisab */}
               <section className="rounded-xl border border-sky-400/25 bg-[#060d1b] p-4 sm:p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300">
@@ -1485,7 +1472,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               </section>
 
-              {/* 4 Centered KPI Stat Cards (Old Website Look) */}
+              {/* 4 Centered KPI Stat Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
                   { label: 'Registered Users', val: maskCount(state.users.length), cls: 'text-sky-400' },
@@ -1503,7 +1490,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 ))}
               </div>
 
-              {/* Quick Navigation Control Panel (Old Website Look) */}
+              {/* Quick Navigation Control Panel */}
               <section className="rounded-xl border border-sky-400/25 bg-[#060d1b] p-4 sm:p-5 space-y-3">
                 <h2 className="text-sm font-bold text-white">Quick Navigation</h2>
                 <div className="flex flex-wrap gap-2.5 text-xs font-bold">
@@ -1586,7 +1573,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     Broadcast Notice
                   </button>
                   <a
-                    href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+                    href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
+                  download={`OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5"
@@ -1820,7 +1808,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       onClick={() => onSyncOldPortalData()}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-sky-400/35 bg-[#0284C7]/20 hover:bg-[#0284C7]/35 text-xs font-semibold text-sky-200 cursor-pointer"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" /> Sync Old Pending (RTDB)
+                      <RefreshCw className="w-3.5 h-3.5" /> Sync Cloud Pending (RTDB)
                     </button>
                   )}
                   <input
@@ -2880,112 +2868,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   Open MFS100 Setup →
                 </button>
               </div>
-              {/* Global User Portal & Login Mode Toggle Switches (Admin Controlled) */}
-              <div className="p-4 rounded-lg border border-sky-400/30 bg-[#030a17] space-y-4">
-                <div>
-                  <div className="font-bold text-sm text-white">Global Portal Mode (All Users)</div>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Slide to control whether users always see the <strong>NEW</strong> portal or the <strong>OLD</strong> portal.
-                  </p>
-                </div>
-
-                {/* Row 1: User Dashboard Portal Mode [NEW] [toggle] [OLD] */}
-                <div className="flex items-center justify-between gap-4 p-3 rounded-lg border border-slate-800 bg-[#060d1b]">
-                  <div>
-                    <div className="text-xs font-bold text-white">User Dashboard View</div>
-                    <div className="text-[11px] text-slate-300">
-                      Currently active for all users:{' '}
-                      <span className="font-bold text-sky-300 uppercase">
-                        {state.settings.userPortalMode === 'old' ? 'OLD PORTAL' : 'NEW PORTAL'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.userPortalMode !== 'old' ? 'text-sky-400' : 'text-slate-400'}`}>
-                      NEW
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={state.settings.userPortalMode === 'old'}
-                      onClick={() => {
-                        const next = state.settings.userPortalMode === 'old' ? 'new' : 'old';
-                        onUpdateSettings({ userPortalMode: next });
-                        onToast(`All users switched to: ${next.toUpperCase()} PORTAL`);
-                      }}
-                      className={`relative inline-flex h-8 w-16 items-center rounded-full border transition-colors cursor-pointer ${
-                        state.settings.userPortalMode === 'old'
-                          ? 'bg-gradient-to-r from-amber-500 to-rose-500 border-amber-400/60'
-                          : 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/60'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform ${
-                          state.settings.userPortalMode === 'old' ? 'translate-x-8' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.userPortalMode === 'old' ? 'text-amber-400' : 'text-slate-400'}`}>
-                      OLD
-                    </span>
-                  </div>
-                </div>
-
-                {/* Row 2: Login Window Style [NEW] [toggle] [OLD] */}
-                <div className="flex items-center justify-between gap-4 p-3 rounded-lg border border-slate-800 bg-[#060d1b]">
-                  <div>
-                    <div className="text-xs font-bold text-white">Login Window Style (/login)</div>
-                    <div className="text-[11px] text-slate-300">
-                      Currently active:{' '}
-                      <span className="font-bold text-sky-300 uppercase">
-                        {state.settings.loginStyle === 'old' ? 'OLD LOGIN' : 'NEW LOGIN'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.loginStyle !== 'old' ? 'text-sky-400' : 'text-slate-400'}`}>
-                      NEW
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={state.settings.loginStyle === 'old'}
-                      onClick={() => {
-                        const next = state.settings.loginStyle === 'old' ? 'new' : 'old';
-                        onUpdateSettings({ loginStyle: next });
-                        onToast(`Login Window switched to: ${next.toUpperCase()} PORTAL`);
-                      }}
-                      className={`relative inline-flex h-8 w-16 items-center rounded-full border transition-colors cursor-pointer ${
-                        state.settings.loginStyle === 'old'
-                          ? 'bg-gradient-to-r from-amber-500 to-rose-500 border-amber-400/60'
-                          : 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] border-sky-400/60'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform ${
-                          state.settings.loginStyle === 'old' ? 'translate-x-8' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                    <span className={`text-xs font-extrabold uppercase tracking-wider ${state.settings.loginStyle === 'old' ? 'text-amber-400' : 'text-slate-400'}`}>
-                      OLD
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] text-slate-400">
-                    Need to test or view the Old Portal directly?
-                  </span>
-                  <a
-                    href="/old-portal/index.html"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-bold"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" /> Open Old Portal Preview
-                  </a>
-                </div>
-              </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="font-semibold">App Version</span>
@@ -3772,7 +3654,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk"
+                    href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
+                    download={`OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
@@ -3780,7 +3663,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     <Download className="w-4 h-4" /> Download User APK ({PORTAL_CONFIG.userApkVersion})
                   </a>
                   <a
-                    href="https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin.apk"
+                    href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_${PORTAL_CONFIG.adminApkVersion}.apk`}
+                    download={`OnlineEarningAdmin_${PORTAL_CONFIG.adminApkVersion}.apk`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
@@ -3834,9 +3718,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   <div className="rounded-xl bg-[#071528] border border-sky-400/25 p-4 space-y-3">
                     <h2 className="text-sm font-bold text-white">APK Testing Checklist &amp; Details</h2>
                     <ul className="text-xs text-slate-200 space-y-2 list-disc list-inside leading-relaxed">
-                      <li>Direct APK Release URL: <span className="font-mono text-emerald-300 break-all">releases/download/latest-apk/OnlineEarning.apk</span></li>
+                      <li>Direct APK Release URL: <span className="font-mono text-emerald-300 break-all">{`releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}</span></li>
                       <li>Design &amp; screens are bundled inside the APK (offline UI) — Firebase data loads over internet.</li>
-                      <li>Update popup automatically checks Firebase RTDB <span className="font-mono text-sky-300">appVersion</span> on both New and Old portals.</li>
+                      <li>OTA Auto-Update checks GitHub Releases &amp; Firebase versions inside installed User &amp; Admin APKs automatically.</li>
                       <li>Dedicated mobile app Register UI preview is shown on the right — exact PDF-style layout rebranded to <strong>Online Earning</strong> with fixed testing OTP <strong className="text-emerald-300 font-mono">121521</strong>, 60s countdown, Show/Hide password, and Download APK link.</li>
                     </ul>
                     <div className="pt-2 flex flex-wrap gap-2">
@@ -3844,7 +3728,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         type="button"
                         onClick={() => {
                           try {
-                            navigator.clipboard?.writeText('https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk');
+                            navigator.clipboard?.writeText(`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`);
                             onToast('APK download link copied!');
                           } catch {
                             onToast('Copy failed — please copy link manually.');
@@ -4770,11 +4654,11 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 </div>
               )}
 
-              {/* User Submitted Tasks — Old Portal Box/Card Style */}
+              {/* User Submitted Tasks — Card View */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="font-bold text-sm text-white">Submitted Tasks ({uSubs.length})</div>
-                  <span className="text-[11px] text-slate-400">Old Portal Card View • Click Review to Approve/Reject</span>
+                  <span className="text-[11px] text-slate-400">Card View • Click Review to Approve/Reject</span>
                 </div>
                 {uSubs.length === 0 ? (
                   <div className="p-4 rounded border border-slate-800 bg-[#030a17] text-slate-400 text-center">
@@ -5070,7 +4954,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         submissions={state.submissions}
       />
 
-      {/* Broadcast Announcement Modal (Old Portal Parity) */}
+      {/* Broadcast Announcement Modal */}
       {broadcastOpen && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/80 p-4">
           <div className="w-full max-w-md rounded-lg border border-purple-400/40 bg-[#060d1b] p-5 space-y-3 text-sm shadow-2xl">
@@ -5128,18 +5012,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </div>
       )}
 
-      {/* Smooth Transition Loading Overlay for Old Website Look */}
-      {lookLoading && (
-        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#030a17]/95 backdrop-blur-sm text-center p-4">
-          <div className="w-12 h-12 rounded-full border-4 border-sky-500/30 border-t-[#0284C7] animate-spin mb-4" />
-          <div className="text-base font-bold text-white">
-            {oldLookActive ? 'Loading Current Admin Portal...' : 'Loading Old Website Look Portal...'}
-          </div>
-          <div className="text-xs text-sky-300 mt-1">
-            Connected to live onlineearning-cv Firebase database
-          </div>
-        </div>
-      )}
     </div>
   );
 };

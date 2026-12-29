@@ -20,10 +20,10 @@ export const WITHDRAWAL_METHOD_PRESETS = {
 } as const;
 
 export const PORTAL_CONFIG = {
-  appVersion: 'v11.2.0',
-  appFileName: 'OnlineEarning_v11.2.0.apk',
-  userApkVersion: 'v1.5.7',
-  adminApkVersion: 'v1.2.8',
+  appVersion: 'v1.5.8',
+  appFileName: 'OnlineEarning_v1.5.8.apk',
+  userApkVersion: 'v1.5.8',
+  adminApkVersion: 'v1.2.9',
   appDownloadUrl: 'https://onlineearning.cv/services.html',
   tgChannel: 'https://t.me/onlineearningdesk',
   tgSupport: 'https://t.me/onlineearningcv',

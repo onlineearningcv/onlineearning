@@ -16,7 +16,7 @@ class OnlineEarningFirebaseOptions {
       'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app';
 
   static const String apkDownloadUrl =
-      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning.apk';
+      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_v1.5.8.apk';
 
-  static const String appVersionLabel = 'v1.5.7';
+  static const String appVersionLabel = 'v1.5.8';
 }

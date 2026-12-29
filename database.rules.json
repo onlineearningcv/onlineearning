@@ -1,125 +1,97 @@
 {
   "rules": {
+    ".read": false,
+    ".write": false,
     "earningPlatform": {
-      "telegram_config": {
-        ".read": true,
-        ".write": true
+      ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+      ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+      "appVersion": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       },
-      "telegram_bindings": {
-        ".read": true,
-        ".write": true,
-        "$tgId": {
-          ".read": true,
-          ".write": true
-        }
-      },
-      "phoneDirectory": {
-        ".read": true,
-        ".write": true,
-        "$phone": {
-          ".read": true,
-          ".write": true
-        }
-      },
-      "adminSecurity": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com'"
-      },
-      "workers": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com'"
-      },
-      "users": {
-        ".read": true,
-        ".write": true,
-        "$uid": {
-          ".read": true,
-          ".write": true
-        }
+      "adminAppVersion": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       },
       "tasks": {
-        ".read": true,
-        ".write": true
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       },
-      "submissions": {
-        ".read": true,
-        ".write": true,
-        "$submissionId": {
-          ".read": true,
-          ".write": true
+      "settings": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "specialTaskConfig": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "telegramSettings": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "users": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$uid": {
+          ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.uid === $uid && !newData.child('role').exists()) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
         }
       },
-      "recycleBin": {
-        ".read": true,
-        ".write": true,
-        "$itemId": {
-          ".read": true,
-          ".write": true
+      "submissions": {
+        ".indexOn": ["userId", "uid", "status"],
+        ".read": "auth != null && ((query.orderByChild === 'userId' && query.equalTo === auth.uid) || (query.orderByChild === 'uid' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$subId": {
+          ".read": "auth != null && (data.child('userId').val() === auth.uid || data.child('uid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (!data.exists() && newData.child('userId').val() === auth.uid && newData.child('status').val() === 'Pending'))"
         }
       },
       "withdrawals": {
-        ".read": true,
-        ".write": true,
-        "$withdrawalId": {
-          ".read": true,
-          ".write": true
+        ".indexOn": ["userId", "uid", "status"],
+        ".read": "auth != null && ((query.orderByChild === 'userId' && query.equalTo === auth.uid) || (query.orderByChild === 'uid' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$wdId": {
+          ".read": "auth != null && (data.child('userId').val() === auth.uid || data.child('uid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (!data.exists() && newData.child('userId').val() === auth.uid && newData.child('status').val() === 'Pending'))"
         }
       },
       "complaints": {
-        ".read": true,
-        ".write": true,
-        "$complaintId": {
-          ".read": true,
-          ".write": true
+        ".indexOn": ["userId", "uid"],
+        ".read": "auth != null && ((query.orderByChild === 'userId' && query.equalTo === auth.uid) || (query.orderByChild === 'uid' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        "$cid": {
+          ".read": "auth != null && (data.child('userId').val() === auth.uid || data.child('uid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (!data.exists() && newData.child('userId').val() === auth.uid))"
         }
       },
       "affiliateSubmissions": {
-        ".read": true,
-        ".write": true,
-        "$subId": {
-          ".read": true,
-          ".write": true
+        ".indexOn": ["userId"],
+        ".read": "auth != null && ((query.orderByChild === 'userId' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        "$aid": {
+          ".read": "auth != null && (data.child('userId').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (!data.exists() && newData.child('userId').val() === auth.uid))"
         }
       },
-      "notifications": {
-        ".read": true,
-        ".write": true,
-        "$notifId": {
-          ".read": true,
-          ".write": true
+      "specialTaskRequests": {
+        "$uid": {
+          ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
         }
       },
-      "settings": {
-        ".read": true,
-        ".write": true
+      "workers": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "recycleBin": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       },
       "inspectSessions": {
-        ".read": true,
-        ".write": true,
-        "$sessionId": {
-          ".read": true,
-          ".write": true
-        }
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       },
-      "securityCodes": {
-        ".read": true,
-        ".write": true
-      },
-      "referrals": {
-        ".read": true,
-        ".write": true,
-        "$refId": {
-          ".read": true,
-          ".write": true
-        }
-      },
-      "referralCodes": {
-        ".read": true,
-        ".write": true,
-        "$code": {
-          ".read": true,
-          ".write": true
-        }
+      "adminSecurity": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
       }
     }
   }

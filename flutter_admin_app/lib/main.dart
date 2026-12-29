@@ -115,6 +115,123 @@ int sortCreatedDesc(Map<String, dynamic> a, Map<String, dynamic> b) {
   return (b['id'] ?? '').toString().compareTo((a['id'] ?? '').toString());
 }
 
+// Semantic Version & Multi-Source (GitHub Releases + Firestore + RTDB) Update Checker
+List<int> parseSemVer(String raw) {
+  final clean = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+  final parts = clean.split('.');
+  int p(int i) => i < parts.length ? (int.tryParse(parts[i].replaceAll(RegExp(r'\D'), '')) ?? 0) : 0;
+  return [p(0), p(1), p(2)];
+}
+
+int compareSemVer(String a, String b) {
+  final pa = parseSemVer(a);
+  final pb = parseSemVer(b);
+  for (int i = 0; i < 3; i++) {
+    if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+  }
+  return 0;
+}
+
+Future<Map<String, String>?> fetchLatestAdminApkRelease({User? adminUser}) async {
+  String bestVer = '';
+  String bestUrl = AdminFirebaseOptions.adminApkDownloadUrl;
+  String bestNotes = 'New OE Admin APK update is ready with improved verification & sync.';
+
+  void consider(String ver, {String? url, String? notes}) {
+    final cleanVer = ver.trim();
+    if (cleanVer.isEmpty || cleanVer == 'null') return;
+    if (parseSemVer(cleanVer).every((n) => n == 0)) return;
+    if (bestVer.isEmpty || compareSemVer(cleanVer, bestVer) > 0) {
+      bestVer = cleanVer.startsWith('v') || cleanVer.startsWith('V') ? cleanVer : 'v$cleanVer';
+      if (url != null && url.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) {
+        bestUrl = url;
+      }
+      if (notes != null && notes.trim().isNotEmpty) bestNotes = notes.trim();
+    } else if (compareSemVer(cleanVer, bestVer) == 0 &&
+        url != null &&
+        url.startsWith(AdminFirebaseOptions.trustedReleasePrefix) &&
+        url.contains('OnlineEarningAdmin_v')) {
+      bestUrl = url;
+    }
+  }
+
+  // 1. GitHub Releases API (works even before sign-in on Login / Face Gate!)
+  try {
+    final ghRes = await http
+        .get(
+          Uri.parse('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-admin-apk'),
+          headers: {'Accept': 'application/vnd.github+json'},
+        )
+        .timeout(const Duration(seconds: 7));
+    if (ghRes.statusCode == 200) {
+      final rel = jsonDecode(ghRes.body);
+      if (rel is Map) {
+        final text = '${rel['name'] ?? ''} ${rel['body'] ?? ''}';
+        final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch(text);
+        String? assetUrl;
+        final assets = rel['assets'];
+        if (assets is List) {
+          for (final a in assets.whereType<Map>()) {
+            final aname = (a['name'] ?? '').toString();
+            final dl = (a['browser_download_url'] ?? '').toString();
+            if (aname.endsWith('.apk') && dl.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) {
+              if (aname.contains('_v') || assetUrl == null) assetUrl = dl;
+            }
+          }
+        }
+        if (m != null) {
+          final verStr = 'v${m.group(1)}';
+          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$verStr.apk';
+          consider(verStr, url: assetUrl, notes: (rel['body'] ?? '').toString());
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 2. Firestore settings/portal
+  try {
+    final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get().timeout(const Duration(seconds: 6));
+    if (fsSnap.exists) {
+      final fsVer = (fsSnap.data()?['adminApkVersion'] ?? '').toString().trim();
+      if (fsVer.isNotEmpty) {
+        final norm = fsVer.startsWith('v') ? fsVer : 'v$fsVer';
+        consider(
+          norm,
+          url: 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$norm.apk',
+          notes: 'Admin Update $norm is ready with Cloud+RTDB Sync, Recycle Bin & Face Verify.',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 3. Firebase RTDB adminAppVersion (authenticated if signed in)
+  try {
+    final token = await (adminUser ?? FirebaseAuth.instance.currentUser)?.getIdToken();
+    final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
+    final res = await http
+        .get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json$q'))
+        .timeout(const Duration(seconds: 7));
+    if (res.statusCode == 200) {
+      final raw = jsonDecode(res.body);
+      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
+      if (rtVer.isNotEmpty && rtVer != 'null') {
+        final norm = rtVer.startsWith('v') ? rtVer : 'v$rtVer';
+        final candidate = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
+        consider(
+          norm,
+          url: candidate.isNotEmpty
+              ? candidate
+              : 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$norm.apk',
+          notes: raw is Map ? (raw['notes'] ?? '').toString() : null,
+        );
+      }
+    }
+  } catch (_) {}
+
+  if (bestVer.isEmpty || compareSemVer(bestVer, AdminFirebaseOptions.appVersion) <= 0) return null;
+  return {'version': bestVer, 'url': bestUrl, 'notes': bestNotes};
+}
+
 // Case-insensitive status normalizers matching src/services/firestoreSync.ts
 String normSubStatus(dynamic raw) {
   final s = (raw ?? 'Pending').toString().trim().toLowerCase();
@@ -220,7 +337,169 @@ class OnlineEarningAdminApp extends StatelessWidget {
         appBarTheme: const AppBarTheme(backgroundColor: kCardDark, foregroundColor: Colors.white, elevation: 0),
         cardColor: kCardDark,
       ),
-      home: securityCheck.safe ? const AdminAuthGate() : _AdminTamperScreen(reason: securityCheck.reason),
+      home: securityCheck.safe ? const _AdminGlobalUpdateGate(child: AdminAuthGate()) : _AdminTamperScreen(reason: securityCheck.reason),
+    );
+  }
+}
+
+class _AdminGlobalUpdateGate extends StatefulWidget {
+  final Widget child;
+  const _AdminGlobalUpdateGate({required this.child});
+
+  @override
+  State<_AdminGlobalUpdateGate> createState() => _AdminGlobalUpdateGateState();
+}
+
+class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with WidgetsBindingObserver {
+  bool _updateRequired = false;
+  String _remoteVer = '';
+  String _remoteNotes = '';
+  String _remoteUrl = AdminFirebaseOptions.adminApkDownloadUrl;
+  bool _downloading = false;
+  double _progress = 0;
+  String _dlStatus = '';
+  String? _otaError;
+  StreamSubscription<User?>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkUpdateNow();
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((u) {
+      if (u != null) _checkUpdateNow();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkUpdateNow();
+    }
+  }
+
+  Future<void> _checkUpdateNow() async {
+    final upd = await fetchLatestAdminApkRelease();
+    if (!mounted || upd == null) return;
+    setState(() {
+      _updateRequired = true;
+      _remoteVer = upd['version'] ?? '';
+      _remoteUrl = upd['url'] ?? AdminFirebaseOptions.adminApkDownloadUrl;
+      _remoteNotes = upd['notes'] ?? 'New Admin APK update is ready.';
+    });
+  }
+
+  void _startOta() {
+    if (!_remoteUrl.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) return;
+    final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final destFile = cleanVer.isEmpty ? 'OnlineEarningAdmin.apk' : 'OnlineEarningAdmin_$cleanVer.apk';
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+      _otaError = null;
+      _dlStatus = 'Downloading $_remoteVer...';
+    });
+    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
+      (e) {
+        if (!mounted) return;
+        if (e.status == OtaStatus.DOWNLOADING) {
+          final p = double.tryParse(e.value ?? '0') ?? 0;
+          setState(() {
+            _progress = p;
+            _dlStatus = 'Downloading $_remoteVer: ${p.toStringAsFixed(0)}%';
+          });
+        } else if (e.status == OtaStatus.INSTALLING) {
+          setState(() {
+            _progress = 100;
+            _downloading = false;
+            _dlStatus = 'Installer opened — tap Install / Update.';
+          });
+        } else if (e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+          setState(() {
+            _downloading = false;
+            _otaError = 'Allow "Install unknown apps" permission for OE Admin in Android Settings, then tap Retry Update.';
+          });
+        } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
+          setState(() {
+            _downloading = false;
+            _otaError = 'In-app update failed (${e.status.name}). Tap Retry or open Browser Download.';
+          });
+        }
+      },
+      onError: (err) {
+        if (!mounted) return;
+        setState(() {
+          _downloading = false;
+          _otaError = 'Update error: $err';
+        });
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_updateRequired) return widget.child;
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.system_update, size: 70, color: kEmerald),
+                const SizedBox(height: 14),
+                Text('Admin Update Required ($_remoteVer)', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 8),
+                Text('Installed: ${AdminFirebaseOptions.appVersion}  →  Latest: $_remoteVer', style: const TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                Text(_remoteNotes, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                const SizedBox(height: 18),
+                if (_otaError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(color: kRose.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12), border: Border.all(color: kRose)),
+                    child: Text(_otaError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+                if (_downloading) ...[
+                  LinearProgressIndicator(value: _progress / 100, minHeight: 10, borderRadius: BorderRadius.circular(10), color: kEmerald),
+                  const SizedBox(height: 8),
+                  Text(_dlStatus, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700)),
+                ] else ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
+                      onPressed: _startOta,
+                      icon: const Icon(Icons.download_for_offline),
+                      label: Text(_otaError != null ? 'Retry In-App Update' : 'Update Admin APK Now', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  if (_otaError != null) ...[
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                      icon: const Icon(Icons.open_in_browser, color: kSky),
+                      label: const Text('Fallback: Download APK in Browser', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -987,11 +1266,11 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
     _fetchRtdbSubmissions();
     _fetchRtdbWithdrawals();
     final db = FirebaseFirestore.instance;
-    _subs.add(db.collection('submissions').limit(500).snapshots().listen((snap) {
+    _subs.add(db.collection('submissions').limit(2000).snapshots().listen((snap) {
       _fsSubmissions = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
       _emitMergedSubmissions();
     }));
-    _subs.add(db.collection('withdrawals').limit(500).snapshots().listen((snap) {
+    _subs.add(db.collection('withdrawals').limit(2000).snapshots().listen((snap) {
       _fsWithdrawals = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
       _emitMergedWithdrawals();
     }));
@@ -1032,48 +1311,14 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
 
   Future<void> _checkAdminUpdate({bool manual = false}) async {
     try {
-      String ver = '';
-      String notes = 'New Admin APK update is ready.';
-      String url = AdminFirebaseOptions.adminApkDownloadUrl;
-
-      try {
-        final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get();
-        if (fsSnap.exists) {
-          final fsVer = (fsSnap.data()?['adminApkVersion'] ?? '').toString().trim();
-          if (fsVer.isNotEmpty) {
-            ver = fsVer;
-            notes = 'Admin Update $fsVer is ready with Recycle Bin, RTDB Sync & Submitter Security Audit.';
-          }
-        }
-      } catch (_) {}
-
-      try {
-        final token = await widget.adminUser.getIdToken();
-        final res = await http
-            .get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/adminAppVersion.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}'))
-            .timeout(const Duration(seconds: 8));
-        if (res.statusCode == 200) {
-          final raw = jsonDecode(res.body);
-          final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-          if (rtVer.isNotEmpty && rtVer != 'null') {
-            ver = rtVer;
-            if (raw is Map) {
-              notes = (raw['notes'] ?? notes).toString();
-              final candidate = (raw['apkUrl'] ?? '').toString().trim();
-              if (candidate.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) url = candidate;
-            }
-          }
-        }
-      } catch (_) {}
-
-      if (ver.isEmpty || ver == 'null') return;
-      if (ver != AdminFirebaseOptions.appVersion) {
+      final upd = await fetchLatestAdminApkRelease(adminUser: widget.adminUser);
+      if (upd != null) {
         if (mounted) {
           setState(() {
             _updateBlocked = true;
-            _remoteVer = ver;
-            _remoteNotes = notes;
-            _remoteUrl = url;
+            _remoteVer = upd['version'] ?? '';
+            _remoteNotes = upd['notes'] ?? 'New Admin APK update is ready.';
+            _remoteUrl = upd['url'] ?? AdminFirebaseOptions.adminApkDownloadUrl;
           });
         }
       } else if (manual && mounted) {
@@ -1087,12 +1332,14 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   }
 
   void _startOta() {
+    final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final destFile = cleanVer.isEmpty ? 'OnlineEarningAdmin.apk' : 'OnlineEarningAdmin_$cleanVer.apk';
     setState(() {
       _downloading = true;
       _progress = 0;
       _dlStatus = 'Starting download...';
     });
-    OtaUpdate().execute(_remoteUrl, destinationFilename: 'OnlineEarningAdmin.apk').listen(
+    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
       (e) {
         if (!mounted) return;
         if (e.status == OtaStatus.DOWNLOADING) {
@@ -1104,16 +1351,25 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         } else if (e.status == OtaStatus.INSTALLING) {
           setState(() {
             _progress = 100;
-            _dlStatus = 'Opening installer...';
+            _downloading = false;
+            _dlStatus = 'Installer opened — tap Install / Update.';
           });
         } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
-          setState(() => _downloading = false);
-          launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication);
+          setState(() {
+            _downloading = false;
+            _dlStatus = e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR
+                ? 'Allow "Install unknown apps" for OE Admin, then tap Retry.'
+                : 'Update interrupted (${e.status.name}). Tap Retry or Browser Fallback.';
+          });
         }
       },
       onError: (_) {
-        if (mounted) setState(() => _downloading = false);
-        launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication);
+        if (mounted) {
+          setState(() {
+            _downloading = false;
+            _dlStatus = 'Could not download in-app. Tap Retry or Browser Fallback.';
+          });
+        }
       },
     );
   }
@@ -1184,7 +1440,11 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
                     LinearProgressIndicator(value: _progress / 100, minHeight: 10, borderRadius: BorderRadius.circular(10), color: kEmerald),
                     const SizedBox(height: 8),
                     Text(_dlStatus, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700)),
-                  ] else
+                  ] else ...[
+                    if (_dlStatus.isNotEmpty) ...[
+                      Text(_dlStatus, textAlign: TextAlign.center, style: const TextStyle(color: kAmber, fontSize: 12, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 10),
+                    ],
                     SizedBox(
                       width: double.infinity,
                       height: 52,
@@ -1195,6 +1455,13 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
                         label: const Text('Update Admin APK Now', style: TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                      icon: const Icon(Icons.open_in_browser, color: kSky, size: 18),
+                      label: const Text('Browser Fallback Download', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1701,10 +1968,10 @@ class _VerificationsTabState extends State<_VerificationsTab> {
                 const SizedBox(width: 6),
                 ActionChip(
                   avatar: const Icon(Icons.sync, size: 15, color: kSky),
-                  label: const Text('Sync Old RTDB', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kSky)),
+                  label: const Text('Sync Cloud RTDB', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kSky)),
                   onPressed: () async {
                     await widget.onSyncRtdb!();
-                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Synced Old Portal RTDB submissions!')));
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Synced Cloud RTDB submissions!')));
                   },
                 ),
               ],
@@ -3581,7 +3848,7 @@ class _SettingsAdminTab extends StatefulWidget {
 }
 
 class _SettingsAdminTabState extends State<_SettingsAdminTab> {
-  final _userApkVerCtrl = TextEditingController(text: 'v1.5.7');
+  final _userApkVerCtrl = TextEditingController(text: 'v1.5.8');
   final _adminApkVerCtrl = TextEditingController(text: AdminFirebaseOptions.appVersion);
   bool _saving = false;
   EnrolledAdminFace? _enrolledFace;
@@ -3652,8 +3919,6 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
 
   @override
   Widget build(BuildContext context) {
-    final userMode = (widget.portalSettings['userPortalMode'] ?? 'new').toString();
-    final loginMode = (widget.portalSettings['loginStyle'] ?? 'new').toString();
     final faceBytes = _enrolledFace?.previewBytes;
 
     return ListView(
@@ -3796,41 +4061,6 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
             ],
           ),
         ),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Portal Layout Mode (Web)', style: TextStyle(fontWeight: FontWeight.w800, color: kSky, fontSize: 14)),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Text('New Portal View'),
-                      selected: userMode == 'new',
-                      selectedColor: kEmerald.withValues(alpha: 0.3),
-                      onSelected: (_) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'userPortalMode': 'new', 'loginStyle': 'new'}, SetOptions(merge: true)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Text('Old Portal View'),
-                      selected: userMode == 'old',
-                      selectedColor: kSky.withValues(alpha: 0.3),
-                      onSelected: (_) => FirebaseFirestore.instance.collection('settings').doc('portal').set({'userPortalMode': 'old', 'loginStyle': 'old'}, SetOptions(merge: true)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text('Active: userPortalMode=$userMode • loginStyle=$loginMode', style: const TextStyle(fontSize: 11, color: Colors.white54)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(color: kCardDark, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorderBlue)),

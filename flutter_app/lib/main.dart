@@ -14,8 +14,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'security_guard.dart';
 
-// Current installed User APK version — MUST match Firebase RTDB earningPlatform/appVersion to unlock app
-const String kAppVersion = 'v1.5.7';
+// Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
+const String kAppVersion = 'v1.5.8';
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -41,6 +41,167 @@ Future<void> main() async {
 }
 
 String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
+
+// Semantic Version & Multi-Source (GitHub Releases + Firestore + RTDB) Update Checker
+List<int> parseUserSemVer(String raw) {
+  final clean = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+  final parts = clean.split('.');
+  int p(int i) => i < parts.length ? (int.tryParse(parts[i].replaceAll(RegExp(r'\D'), '')) ?? 0) : 0;
+  return [p(0), p(1), p(2)];
+}
+
+int compareUserSemVer(String a, String b) {
+  final pa = parseUserSemVer(a);
+  final pb = parseUserSemVer(b);
+  for (int i = 0; i < 3; i++) {
+    if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+  }
+  return 0;
+}
+
+Future<Map<String, String>?> fetchLatestUserApkRelease() async {
+  String bestVer = '';
+  String bestUrl = OnlineEarningFirebaseOptions.apkDownloadUrl;
+  String bestNotes = 'New Online Earning APK update is ready with faster loading & bug fixes.';
+
+  void consider(String ver, {String? url, String? notes}) {
+    final cleanVer = ver.trim();
+    if (cleanVer.isEmpty || cleanVer == 'null') return;
+    if (parseUserSemVer(cleanVer).every((n) => n == 0)) return;
+    if (bestVer.isEmpty || compareUserSemVer(cleanVer, bestVer) > 0) {
+      bestVer = cleanVer.startsWith('v') || cleanVer.startsWith('V') ? cleanVer : 'v$cleanVer';
+      if (url != null && url.startsWith(kTrustedReleasePrefix)) bestUrl = url;
+      if (notes != null && notes.trim().isNotEmpty) bestNotes = notes.trim();
+    } else if (compareUserSemVer(cleanVer, bestVer) == 0 &&
+        url != null &&
+        url.startsWith(kTrustedReleasePrefix) &&
+        url.contains('OnlineEarning_v')) {
+      bestUrl = url;
+    }
+  }
+
+  // 1. GitHub Releases API (works even before login!)
+  try {
+    final ghRes = await http
+        .get(
+          Uri.parse('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-apk'),
+          headers: {'Accept': 'application/vnd.github+json'},
+        )
+        .timeout(const Duration(seconds: 7));
+    if (ghRes.statusCode == 200) {
+      final rel = jsonDecode(ghRes.body);
+      if (rel is Map) {
+        final text = '${rel['name'] ?? ''} ${rel['body'] ?? ''}';
+        final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch(text);
+        String? assetUrl;
+        final assets = rel['assets'];
+        if (assets is List) {
+          for (final a in assets.whereType<Map>()) {
+            final aname = (a['name'] ?? '').toString();
+            final dl = (a['browser_download_url'] ?? '').toString();
+            if (aname.endsWith('.apk') && dl.startsWith(kTrustedReleasePrefix)) {
+              if (aname.contains('_v') || assetUrl == null) assetUrl = dl;
+            }
+          }
+        }
+        if (m != null) {
+          final verStr = 'v${m.group(1)}';
+          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$verStr.apk';
+          consider(verStr, url: assetUrl, notes: (rel['body'] ?? '').toString());
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 2. Firestore settings/portal
+  try {
+    final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get().timeout(const Duration(seconds: 6));
+    if (fsSnap.exists) {
+      final fsVer = (fsSnap.data()?['userApkVersion'] ?? '').toString().trim();
+      if (fsVer.isNotEmpty) {
+        final norm = fsVer.startsWith('v') ? fsVer : 'v$fsVer';
+        consider(
+          norm,
+          url: 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$norm.apk',
+          notes: 'Update $norm is ready with synced pending history & smoother performance.',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 3. Firebase RTDB appVersion (authenticated when signed in)
+  try {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
+    final res = await http
+        .get(Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json$q'))
+        .timeout(const Duration(seconds: 7));
+    if (res.statusCode == 200) {
+      final raw = jsonDecode(res.body);
+      final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
+      if (rtVer.isNotEmpty && rtVer != 'null') {
+        final norm = rtVer.startsWith('v') ? rtVer : 'v$rtVer';
+        final candidate = raw is Map ? (raw['apkUrl'] ?? '').toString().trim() : '';
+        consider(
+          norm,
+          url: candidate.isNotEmpty
+              ? candidate
+              : 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$norm.apk',
+          notes: raw is Map ? (raw['notes'] ?? '').toString() : null,
+        );
+      }
+    }
+  } catch (_) {}
+
+  if (bestVer.isEmpty || compareUserSemVer(bestVer, kAppVersion) <= 0) return null;
+  return {'version': bestVer, 'url': bestUrl, 'notes': bestNotes};
+}
+
+List<Map<String, dynamic>> mergeSubmissionDocs(List<Map<String, dynamic>> fsDocs, List<Map<String, dynamic>> rtdbDocs) {
+  final byId = <String, Map<String, dynamic>>{};
+  for (final r in rtdbDocs) {
+    final id = (r['id'] ?? '').toString();
+    if (id.isNotEmpty && r['deletedInRecycleBin'] != true) byId[id] = r;
+  }
+  for (final f in fsDocs) {
+    final id = (f['id'] ?? '').toString();
+    if (id.isNotEmpty) byId[id] = f;
+  }
+  final merged = byId.values.toList();
+  merged.sort((a, b) => (b['id'] ?? '').toString().compareTo((a['id'] ?? '').toString()));
+  return merged;
+}
+
+Future<List<Map<String, dynamic>>> fetchRtdbUserSubmissions(String uid) async {
+  try {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (token == null || token.isEmpty) return const [];
+    final byId = <String, Map<String, dynamic>>{};
+    for (final field in const ['userId', 'uid']) {
+      final uri = Uri.parse('${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/submissions.json').replace(
+        queryParameters: {
+          'orderBy': '"$field"',
+          'equalTo': '"$uid"',
+          'auth': token,
+        },
+      );
+      final res = await http.get(uri).timeout(const Duration(seconds: 7));
+      if (res.statusCode == 200) {
+        final raw = jsonDecode(res.body);
+        if (raw is Map && raw['error'] == null) {
+          raw.forEach((k, v) {
+            if (v is Map && v['deletedInRecycleBin'] != true) {
+              byId[k.toString()] = <String, dynamic>{...Map<String, dynamic>.from(v), 'id': k.toString()};
+            }
+          });
+        }
+      }
+    }
+    return byId.values.toList();
+  } catch (_) {
+    return const [];
+  }
+}
 
 String maskEmail(String? raw) {
   if (raw == null || raw.trim().isEmpty) return '—';
@@ -299,7 +460,172 @@ class OnlineEarningUserApp extends StatelessWidget {
         scaffoldBackgroundColor: kBgLight,
         appBarTheme: const AppBarTheme(backgroundColor: kGreenDark, foregroundColor: Colors.white, elevation: 0),
       ),
-      home: securityCheck.safe ? const AuthGate() : TamperBlockedScreen(reason: securityCheck.reason),
+      home: securityCheck.safe ? const _UserGlobalUpdateGate(child: AuthGate()) : TamperBlockedScreen(reason: securityCheck.reason),
+    );
+  }
+}
+
+class _UserGlobalUpdateGate extends StatefulWidget {
+  final Widget child;
+  const _UserGlobalUpdateGate({required this.child});
+
+  @override
+  State<_UserGlobalUpdateGate> createState() => _UserGlobalUpdateGateState();
+}
+
+class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with WidgetsBindingObserver {
+  bool _updateRequired = false;
+  String _remoteVer = '';
+  String _remoteNotes = '';
+  String _remoteUrl = OnlineEarningFirebaseOptions.apkDownloadUrl;
+  bool _downloading = false;
+  double _progress = 0;
+  String _dlStatus = '';
+  String? _otaError;
+  StreamSubscription<User?>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkUpdateNow();
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((u) {
+      if (u != null) _checkUpdateNow();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkUpdateNow();
+    }
+  }
+
+  Future<void> _checkUpdateNow() async {
+    final upd = await fetchLatestUserApkRelease();
+    if (!mounted || upd == null) return;
+    setState(() {
+      _updateRequired = true;
+      _remoteVer = upd['version'] ?? '';
+      _remoteUrl = upd['url'] ?? OnlineEarningFirebaseOptions.apkDownloadUrl;
+      _remoteNotes = upd['notes'] ?? 'New Online Earning update is ready.';
+    });
+  }
+
+  void _startOtaDownload() {
+    if (!_remoteUrl.startsWith(kTrustedReleasePrefix)) return;
+    final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final destFile = cleanVer.isEmpty ? 'OnlineEarning.apk' : 'OnlineEarning_$cleanVer.apk';
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+      _otaError = null;
+      _dlStatus = 'Downloading $_remoteVer...';
+    });
+    OtaUpdate().execute(_remoteUrl, destinationFilename: destFile).listen(
+      (e) {
+        if (!mounted) return;
+        if (e.status == OtaStatus.DOWNLOADING) {
+          final p = double.tryParse(e.value ?? '0') ?? 0;
+          setState(() {
+            _progress = p;
+            _dlStatus = 'Downloading $_remoteVer: ${p.toStringAsFixed(0)}%';
+          });
+        } else if (e.status == OtaStatus.INSTALLING) {
+          setState(() {
+            _progress = 100;
+            _downloading = false;
+            _dlStatus = 'Installer opened — tap Install / Update.';
+          });
+        } else if (e.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+          setState(() {
+            _downloading = false;
+            _otaError = 'Please allow "Install unknown apps" permission for Online Earning in Settings, then tap Retry Update.';
+          });
+        } else if (e.status == OtaStatus.DOWNLOAD_ERROR || e.status == OtaStatus.INTERNAL_ERROR || e.status == OtaStatus.CHECKSUM_ERROR) {
+          setState(() {
+            _downloading = false;
+            _otaError = 'In-app update interrupted (${e.status.name}). Tap Retry or open Browser Download.';
+          });
+        }
+      },
+      onError: (err) {
+        if (!mounted) return;
+        setState(() {
+          _downloading = false;
+          _otaError = 'Update error: $err';
+        });
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_updateRequired) return widget.child;
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ClipOval(
+                  child: Image.asset('assets/logo.png', width: 78, height: 78, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.system_update, size: 64, color: kGreenPrimary)),
+                ),
+                const SizedBox(height: 16),
+                Text('New Update Available ($_remoteVer)', textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kGreenDark)),
+                const SizedBox(height: 6),
+                Text('Installed: $kAppVersion  →  Latest: $_remoteVer', style: const TextStyle(color: kGreenPrimary, fontWeight: FontWeight.w800, fontSize: 13)),
+                const SizedBox(height: 12),
+                Text(_remoteNotes, textAlign: TextAlign.center, style: const TextStyle(color: kTextMuted, fontSize: 13, height: 1.45)),
+                const SizedBox(height: 20),
+                if (_otaError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFEF4444))),
+                    child: Text(_otaError!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+                if (_downloading) ...[
+                  LinearProgressIndicator(value: _progress / 100, minHeight: 10, borderRadius: BorderRadius.circular(10), color: kGreenPrimary, backgroundColor: const Color(0xFFDCFCE7)),
+                  const SizedBox(height: 8),
+                  Text(_dlStatus, style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w700)),
+                ] else ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                      onPressed: _startOtaDownload,
+                      icon: const Icon(Icons.download_for_offline),
+                      label: Text(_otaError != null ? 'Retry In-App Update' : 'Update Now', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  if (_otaError != null) ...[
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                      icon: const Icon(Icons.open_in_browser, color: kGreenDark),
+                      label: const Text('Browser Fallback Download', style: TextStyle(color: kGreenDark, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -667,6 +993,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
 
   bool _updateBlocked = false;
   String _remoteVersion = kAppVersion;
+  List<Map<String, dynamic>> _rtdbSubmissions = [];
   String _remoteNotes = 'New update is required to continue using Online Earning.';
   String _remoteApkUrl = OnlineEarningFirebaseOptions.apkDownloadUrl;
   bool _downloading = false;
@@ -746,6 +1073,11 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
+
+    try {
+      final rows = await fetchRtdbUserSubmissions(widget.user.uid);
+      if (mounted) setState(() => _rtdbSubmissions = rows);
+    } catch (_) {}
   }
 
   Future<void> _saveLightweightTaskCache(List<Map<String, dynamic>> list) async {
@@ -807,54 +1139,14 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
 
   Future<void> _checkStrictUpdate({bool manual = false}) async {
     try {
-      String ver = '';
-      String notes = 'A new version is required. Please update now to continue.';
-      String apkUrl = OnlineEarningFirebaseOptions.apkDownloadUrl;
-
-      // 1. Primary: Cloud Firestore settings/portal (public read allowed in rules, no 401!)
-      try {
-        final fsSnap = await FirebaseFirestore.instance.collection('settings').doc('portal').get();
-        if (fsSnap.exists) {
-          final d = fsSnap.data() ?? {};
-          final fsVer = (d['userApkVersion'] ?? '').toString().trim();
-          if (fsVer.isNotEmpty) {
-            ver = fsVer;
-            notes = 'Update $fsVer is ready with latest features & security improvements.';
-          }
-        }
-      } catch (_) {}
-
-      // 2. Secondary/Override: Firebase RTDB earningPlatform/appVersion (with auth token)
-      try {
-        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
-        final uri = Uri.parse(
-          '${OnlineEarningFirebaseOptions.rtdbBaseUrl}/earningPlatform/appVersion.json${token != null && token.isNotEmpty ? "?auth=$token" : ""}',
-        );
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
-        if (res.statusCode == 200) {
-          final raw = jsonDecode(res.body);
-          final rtVer = raw is Map ? (raw['version'] ?? raw['appVersion'] ?? '').toString().trim() : (raw?.toString() ?? '').trim();
-          if (rtVer.isNotEmpty && rtVer != 'null') {
-            ver = rtVer;
-            if (raw is Map) {
-              notes = (raw['notes'] ?? raw['message'] ?? notes).toString();
-              final candidateUrl = (raw['apkUrl'] ?? '').toString().trim();
-              if (candidateUrl.startsWith(kTrustedReleasePrefix)) {
-                apkUrl = candidateUrl;
-              }
-            }
-          }
-        }
-      } catch (_) {}
-
-      if (ver.isEmpty || ver == 'null') return;
-      if (ver != kAppVersion) {
+      final upd = await fetchLatestUserApkRelease();
+      if (upd != null) {
         if (mounted) {
           setState(() {
             _updateBlocked = true;
-            _remoteVersion = ver;
-            _remoteNotes = notes;
-            _remoteApkUrl = apkUrl;
+            _remoteVersion = upd['version'] ?? kAppVersion;
+            _remoteNotes = upd['notes'] ?? 'New Online Earning update is ready.';
+            _remoteApkUrl = upd['url'] ?? OnlineEarningFirebaseOptions.apkDownloadUrl;
           });
         }
       } else {
@@ -867,46 +1159,57 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
   }
 
   void _startOtaDownload() {
+    if (!_remoteApkUrl.startsWith(kTrustedReleasePrefix)) return;
+    final cleanVer = _remoteVersion.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final destFile = cleanVer.isEmpty ? 'OnlineEarning.apk' : 'OnlineEarning_$cleanVer.apk';
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
-      _downloadStatus = 'Starting download...';
+      _downloadStatus = 'Starting download $_remoteVersion...';
     });
     try {
-      OtaUpdate().execute(_remoteApkUrl, destinationFilename: 'OnlineEarning.apk').listen(
+      OtaUpdate().execute(_remoteApkUrl, destinationFilename: destFile).listen(
         (OtaEvent event) {
           if (!mounted) return;
           if (event.status == OtaStatus.DOWNLOADING) {
             final p = double.tryParse(event.value ?? '0') ?? 0;
             setState(() {
               _downloadProgress = p;
-              _downloadStatus = 'Downloading ${p.toStringAsFixed(0)}%...';
+              _downloadStatus = 'Downloading $_remoteVersion: ${p.toStringAsFixed(0)}%';
             });
           } else if (event.status == OtaStatus.INSTALLING) {
             setState(() {
               _downloadProgress = 100;
-              _downloadStatus = 'Opening Android installer...';
+              _downloading = false;
+              _downloadStatus = 'Installer opened — tap Install / Update.';
             });
-          } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR ||
-              event.status == OtaStatus.DOWNLOAD_ERROR ||
+          } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+            setState(() {
+              _downloading = false;
+              _downloadStatus = 'Allow "Install unknown apps" permission in Settings, then tap Update Now again.';
+            });
+          } else if (event.status == OtaStatus.DOWNLOAD_ERROR ||
               event.status == OtaStatus.INTERNAL_ERROR ||
               event.status == OtaStatus.CHECKSUM_ERROR) {
             setState(() {
               _downloading = false;
-              _downloadStatus = 'Opening browser download...';
+              _downloadStatus = 'In-app download interrupted (${event.status.name}). Tap Retry or Download Manually.';
             });
-            launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
           }
         },
         onError: (_) {
           if (!mounted) return;
-          setState(() => _downloading = false);
-          launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
+          setState(() {
+            _downloading = false;
+            _downloadStatus = 'In-app update failed. Tap Retry or Download Manually.';
+          });
         },
       );
     } catch (_) {
-      setState(() => _downloading = false);
-      launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication);
+      setState(() {
+        _downloading = false;
+        _downloadStatus = 'Could not start in-app update. Tap Retry or Download Manually.';
+      });
     }
   }
 
@@ -943,6 +1246,10 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
                     const SizedBox(height: 10),
                     Text(_downloadStatus, style: const TextStyle(fontWeight: FontWeight.w800, color: kGreenDark)),
                   ] else ...[
+                    if (_downloadStatus.isNotEmpty) ...[
+                      Text(_downloadStatus, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFB45309))),
+                      const SizedBox(height: 10),
+                    ],
                     SizedBox(
                       width: double.infinity,
                       height: 52,
@@ -1036,6 +1343,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             waShares: waShares,
             specialBoxes: specialBoxes,
             tasks: _tasks,
+            rtdbSubmissions: _rtdbSubmissions,
             onRefresh: _refreshServerDataInBackground,
             adminWarning: warningDismissed ? '' : adminWarning,
             onDismissWarning: () {
@@ -1055,6 +1363,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             waShares: waShares,
             specialBoxes: specialBoxes,
             tasks: _tasks,
+            rtdbSubmissions: _rtdbSubmissions,
             syncedFromServer: _tasksSyncedFromServer,
             onRefresh: _refreshServerDataInBackground,
           ),
@@ -1272,6 +1581,7 @@ class _HomeTab extends StatelessWidget {
   final int waShares;
   final List<int> specialBoxes;
   final List<Map<String, dynamic>> tasks;
+  final List<Map<String, dynamic>> rtdbSubmissions;
   final Future<void> Function() onRefresh;
   final String adminWarning;
   final VoidCallback onDismissWarning;
@@ -1289,6 +1599,7 @@ class _HomeTab extends StatelessWidget {
     required this.waShares,
     required this.specialBoxes,
     required this.tasks,
+    required this.rtdbSubmissions,
     required this.onRefresh,
     required this.adminWarning,
     required this.onDismissWarning,
@@ -1438,10 +1749,11 @@ class _HomeTab extends StatelessWidget {
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
-            final docs = snap.data?.docs ?? [];
-            final approved = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'approved').length;
-            final pending = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'pending').length;
-            final rejected = docs.where((d) => (d.data()['status'] ?? '').toString().toLowerCase() == 'rejected').length;
+            final fsDocs = (snap.data?.docs ?? []).map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+            final docs = mergeSubmissionDocs(fsDocs, rtdbSubmissions);
+            final approved = docs.where((d) => (d['status'] ?? '').toString().toLowerCase() == 'approved').length;
+            final pending = docs.where((d) => (d['status'] ?? '').toString().toLowerCase() == 'pending').length;
+            final rejected = docs.where((d) => (d['status'] ?? '').toString().toLowerCase() == 'rejected').length;
             return Row(
               children: [
                 _miniStat('Approved', '$approved', const Color(0xFF16A34A)),
@@ -1498,6 +1810,7 @@ class _TasksTab extends StatefulWidget {
   final int waShares;
   final List<int> specialBoxes;
   final List<Map<String, dynamic>> tasks;
+  final List<Map<String, dynamic>> rtdbSubmissions;
   final bool syncedFromServer;
   final Future<void> Function() onRefresh;
   const _TasksTab({
@@ -1507,6 +1820,7 @@ class _TasksTab extends StatefulWidget {
     required this.waShares,
     required this.specialBoxes,
     required this.tasks,
+    required this.rtdbSubmissions,
     required this.syncedFromServer,
     required this.onRefresh,
   });
@@ -1519,6 +1833,18 @@ class _TasksTabState extends State<_TasksTab> {
   int _view = 0; // 0 = Available, 1 = Guide, 2 = My Submissions
   String _cat = 'all';
   bool _hindi = true;
+  List<Map<String, dynamic>> _rtdbSubs = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRtdbSubs();
+  }
+
+  Future<void> _loadRtdbSubs() async {
+    final rows = await fetchRtdbUserSubmissions(widget.uid);
+    if (mounted && rows.isNotEmpty) setState(() => _rtdbSubs = rows);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1578,8 +1904,9 @@ class _TasksTabState extends State<_TasksTab> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
       builder: (context, subSnap) {
-        final mySubs = (subSnap.data?.docs ?? []).map((d) => d.data()).toList();
-        final submittedCodes = mySubs.where((s) => (s['status'] ?? '') == 'Pending').map((s) => (s['taskCode'] ?? '').toString()).toSet();
+        final fsSubs = (subSnap.data?.docs ?? []).map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+        final mySubs = mergeSubmissionDocs(fsSubs, widget.rtdbSubmissions.isNotEmpty ? widget.rtdbSubmissions : _rtdbSubs);
+        final submittedCodes = mySubs.where((s) => (s['status'] ?? '').toString().toLowerCase() == 'pending').map((s) => (s['taskCode'] ?? '').toString()).toSet();
 
         final all = widget.tasks
             .map((d) => Map<String, dynamic>.from(d))
@@ -1771,7 +2098,8 @@ class _TasksTabState extends State<_TasksTab> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: widget.uid).snapshots(),
       builder: (context, snap) {
-        final list = (snap.data?.docs ?? []).map((d) => d.data()).toList()..sort(sortCreatedDesc);
+        final fsSubs = (snap.data?.docs ?? []).map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
+        final list = mergeSubmissionDocs(fsSubs, widget.rtdbSubmissions.isNotEmpty ? widget.rtdbSubmissions : _rtdbSubs)..sort(sortCreatedDesc);
         if (list.isEmpty) return const Center(child: Text('No submissions yet.', style: TextStyle(color: kTextMuted)));
         return ListView.builder(
           padding: const EdgeInsets.all(14),
