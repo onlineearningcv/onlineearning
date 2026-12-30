@@ -131,6 +131,8 @@ Future<Map<String, String>?> fetchLatestUserApkRelease() async {
       if (rel is Map) {
         final text = '${rel['name'] ?? ''} ${rel['body'] ?? ''}';
         final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch(text);
+        String? assetUrl;
+        final assets = rel['assets'];
         if (m != null) {
           final verStr = 'v${m.group(1)}';
           final exactName = 'OnlineEarning_$verStr.apk';

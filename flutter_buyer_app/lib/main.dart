@@ -73,6 +73,8 @@ Future<Map<String, String>?> fetchLatestBuyerApkRelease() async {
       final rel = jsonDecode(gh.body);
       if (rel is Map) {
         final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch('${rel['name'] ?? ''} ${rel['body'] ?? ''}');
+        String? assetUrl;
+        final assets = rel['assets'];
         if (m != null) {
           final v = 'v${m.group(1)}';
           final exactName = 'OnlineEarningBuyer_$v.apk';

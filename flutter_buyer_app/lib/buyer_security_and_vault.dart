@@ -806,7 +806,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text('OE Trusted Checkout ✅', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5)),
-                            Text('${upiId} • ${payeeName}', style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 10.5, fontFamily: 'monospace')),
+                            Text('${upiId} • $payee', style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 10.5, fontFamily: 'monospace')),
                           ],
                         ),
                         Text('₹${(_gwAmount ?? total).toStringAsFixed(2)}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18)),
@@ -1405,7 +1405,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
       builder: (_, userSnap) {
         final uData = userSnap.data?.data() ?? const <String, dynamic>{};
         final photoUrl = (uData['photoURL'] ?? FirebaseAuth.instance.currentUser?.photoURL ?? '').toString().trim();
-        final phone = (uData['phone'] ?? uData['mobile'] ?? widget.profile['userPhone'] ?? 'Not Set').toString();
+        final phone = (uData['phone'] ?? uData['mobile'] ?? 'Not Set').toString();
         final email = widget.buyerEmail.isNotEmpty ? widget.buyerEmail : (uData['email'] ?? '').toString();
         final name = widget.buyerName.isNotEmpty ? widget.buyerName : (uData['name'] ?? 'Buyer').toString();
 
