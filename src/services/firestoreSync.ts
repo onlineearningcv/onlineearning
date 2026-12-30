@@ -773,6 +773,40 @@ export async function captureUserDeviceOnce(uid: string, existing?: { ipAddress?
   }
 }
 
+function pickHighestVersion(a: string, b: unknown): string {
+  const parse = (v: string) => {
+    const m = v.match(/(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  };
+  const bStr = String(b || '').trim();
+  if (!bStr) return a;
+  const pa = parse(a);
+  const pb = parse(bStr);
+  for (let i = 0; i < 3; i++) {
+    if (pb[i] > pa[i]) return bStr.startsWith('v') ? bStr : `v${bStr}`;
+    if (pa[i] > pb[i]) return a;
+  }
+  return a;
+}
+
+function mapPortalSettingsDoc(s: Record<string, unknown>): AppSettings {
+  const epochOk = Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch;
+  return {
+    appVersion: epochOk
+      ? pickHighestVersion(PORTAL_CONFIG.appVersion, s.appVersion)
+      : PORTAL_CONFIG.appVersion,
+    versionDate: epochOk ? String(s.versionDate || '30 Dec 2026') : '30 Dec 2026',
+    withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
+    maintenanceMode: Boolean(s.maintenanceMode ?? false),
+    minWithdrawal: Number(s.minWithdrawal || 25),
+    referralBonus: Number(s.referralBonus ?? 2),
+    signupBonus: Number(s.signupBonus ?? 5),
+    telegramBonus: Number(s.telegramBonus ?? 3),
+    siteLook: 'govt',
+    versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
+  };
+}
+
 export async function fetchPublicPortalData(): Promise<{
   notices: NoticeItem[] | null;
   settings: AppSettings | null;
@@ -804,25 +838,7 @@ export async function fetchPublicPortalData(): Promise<{
   try {
     const setSnap = await getDoc(doc(db, 'settings', 'portal'));
     if (setSnap.exists()) {
-      const s = setSnap.data();
-      settings = {
-        appVersion:
-          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
-            ? String(s.appVersion || PORTAL_CONFIG.appVersion)
-            : PORTAL_CONFIG.appVersion,
-        versionDate:
-          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
-            ? String(s.versionDate || '29 Dec 2026')
-            : '29 Dec 2026',
-        withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
-        maintenanceMode: Boolean(s.maintenanceMode ?? false),
-        minWithdrawal: Number(s.minWithdrawal || 25),
-        referralBonus: Number(s.referralBonus ?? 2),
-        signupBonus: Number(s.signupBonus ?? 5),
-        telegramBonus: Number(s.telegramBonus ?? 3),
-        siteLook: 'govt',
-        versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
-      };
+      settings = mapPortalSettingsDoc(setSnap.data());
     }
   } catch (err) {
     console.warn('fetchPublicPortalData settings:', err);
@@ -1682,25 +1698,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
     doc(db, 'settings', 'portal'),
     (snap) => {
       if (!snap.exists()) return;
-      const s = snap.data();
-      onData({
-        appVersion:
-          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
-            ? String(s.appVersion || PORTAL_CONFIG.appVersion)
-            : PORTAL_CONFIG.appVersion,
-        versionDate:
-          Number(s.versionEpoch || 0) >= PORTAL_CONFIG.versionEpoch
-            ? String(s.versionDate || '29 Dec 2026')
-            : '29 Dec 2026',
-        withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
-        maintenanceMode: Boolean(s.maintenanceMode ?? false),
-        minWithdrawal: Number(s.minWithdrawal || 25),
-        referralBonus: Number(s.referralBonus ?? 2),
-        signupBonus: Number(s.signupBonus ?? 5),
-        telegramBonus: Number(s.telegramBonus ?? 3),
-        siteLook: 'govt',
-        versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
-      });
+      onData(mapPortalSettingsDoc(snap.data()));
     },
     (err) => warnFirestoreListenerError(err, OperationType.GET, 'settings/portal')
   );
