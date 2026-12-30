@@ -50,8 +50,12 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const rawMsg = error instanceof Error ? error.message : String(error);
+  const isQuota = /quota|resource-exhausted/i.test(rawMsg);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: isQuota
+      ? 'Firebase Spark daily read/write quota reached (resets 1:30 PM IST). Please retry or upgrade to Blaze.'
+      : rawMsg,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -69,6 +73,15 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function warnFirestoreListenerError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  const rawMsg = error instanceof Error ? error.message : String(error);
+  console.warn(`Firestore listener (${operationType} ${path || ''}):`, rawMsg);
 }
 
 export async function testConnection(): Promise<boolean> {

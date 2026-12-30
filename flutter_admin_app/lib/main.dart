@@ -1325,11 +1325,17 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         final p = pSnap.data() ?? {};
         final em = (p['email'] ?? '').toString().trim();
         final ph = (p['phone'] ?? p['mobile'] ?? '').toString().trim();
-        final patch = <String, dynamic>{};
-        if (!hasEm && em.isNotEmpty) patch['email'] = em;
-        if (!hasPh && ph.isNotEmpty) patch['phone'] = ph;
-        if (patch.isNotEmpty) {
-          await FirebaseFirestore.instance.collection('users').doc(uid).update(patch);
+        if ((!hasEm && em.isNotEmpty) || (!hasPh && ph.isNotEmpty)) {
+          if (mounted) {
+            setState(() {
+              for (final item in _users) {
+                if ((item['id'] ?? '') == uid) {
+                  if (!hasEm && em.isNotEmpty) item['email'] = em;
+                  if (!hasPh && ph.isNotEmpty) item['phone'] = ph;
+                }
+              }
+            });
+          }
         }
       } catch (_) {}
     }

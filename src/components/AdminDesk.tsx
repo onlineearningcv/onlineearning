@@ -250,11 +250,21 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     const targetBuyerVer = PORTAL_CONFIG.buyerApkVersion;
     const syncKey = `${targetUserVer}__${targetAdminVer}__${targetBuyerVer}__ep${PORTAL_CONFIG.versionEpoch}`;
     if ((state.settings.versionEpoch ?? 0) < PORTAL_CONFIG.versionEpoch || state.settings.appVersion !== PORTAL_CONFIG.appVersion) {
-      onUpdateSettings({
-        appVersion: PORTAL_CONFIG.appVersion,
-        versionDate: '29 Dec 2026',
-        versionEpoch: PORTAL_CONFIG.versionEpoch,
-      });
+      let alreadySynced = false;
+      try {
+        const k = `oe_settings_synced_${PORTAL_CONFIG.appVersion}`;
+        alreadySynced = sessionStorage.getItem(k) === '1';
+        if (!alreadySynced) sessionStorage.setItem(k, '1');
+      } catch {
+        // ignore
+      }
+      if (!alreadySynced) {
+        onUpdateSettings({
+          appVersion: PORTAL_CONFIG.appVersion,
+          versionDate: '30 Dec 2026',
+          versionEpoch: PORTAL_CONFIG.versionEpoch,
+        });
+      }
     }
     try {
       if (localStorage.getItem('oe_auto_pushed_apk_pair') === syncKey) {

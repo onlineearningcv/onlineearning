@@ -22,6 +22,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  warnFirestoreListenerError,
 } from '../firebase';
 import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import { normalizeBankAccountKey } from '../data/indianBanks';
@@ -212,6 +213,60 @@ async function ensureUserProfileInternal(
 
   const userRef = doc(db, 'users', uid);
   const privRef = doc(db, 'users', uid, 'private', 'info');
+  const cacheKey = `oe_user_cache_v1_${uid}`;
+
+  // FAST ZERO-WRITE PATH FOR EXISTING USERS & ADMIN:
+  // Only run a write transaction if the user or private doc does not exist yet!
+  try {
+    const [preUserSnap, prePrivSnap] = await Promise.all([
+      getDoc(userRef),
+      getDoc(privRef),
+    ]);
+    if (preUserSnap.exists() && prePrivSnap.exists()) {
+      const uData = preUserSnap.data() as Record<string, unknown>;
+      const pData = prePrivSnap.data() as Record<string, unknown>;
+      const profile = mapUserDoc(uid, uData, pData, isAdmin);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(profile));
+      } catch {
+        // ignore storage quota
+      }
+      return { isAdmin, profile };
+    }
+  } catch (preErr) {
+    const msg = preErr instanceof Error ? preErr.message : String(preErr);
+    if (/quota|resource-exhausted/i.test(msg)) {
+      try {
+        const cachedRaw = localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          return { isAdmin, profile: JSON.parse(cachedRaw) as UserAccount };
+        }
+      } catch {
+        // ignore
+      }
+      // Safe non-blocking fallback using verified Firebase Auth identity
+      return {
+        isAdmin,
+        profile: mapUserDoc(
+          uid,
+          {
+            uid,
+            appId,
+            name: displayName,
+            email: safeEmail,
+            phone: safePhone,
+            referralCode: refCode,
+            balance: 0,
+            totalEarned: 0,
+            joinedAt,
+            status: 'active',
+          },
+          { email: safeEmail, phone: safePhone },
+          isAdmin
+        ),
+      };
+    }
+  }
 
   let txResult: {
     userData: Record<string, unknown>;
@@ -341,12 +396,51 @@ async function ensureUserProfileInternal(
       return { userData, privData, isNewProfile };
     });
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (/quota|resource-exhausted/i.test(rawMsg)) {
+      try {
+        const cachedRaw = localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          return { isAdmin, profile: JSON.parse(cachedRaw) as UserAccount };
+        }
+      } catch {
+        // ignore
+      }
+      return {
+        isAdmin,
+        profile: mapUserDoc(
+          uid,
+          {
+            uid,
+            appId,
+            name: displayName,
+            email: safeEmail,
+            phone: safePhone,
+            referralCode: refCode,
+            balance: 0,
+            totalEarned: 0,
+            joinedAt,
+            status: 'active',
+          },
+          { email: safeEmail, phone: safePhone },
+          isAdmin
+        ),
+      };
+    }
     handleFirestoreError(err, OperationType.WRITE, `${userPath} (or ${privatePath})`);
   }
 
-  // Ensure legacy user's referral code is indexed & update login/contact metadata for referred users
+  // Ensure referral code & login contact update run at most once per session
   const existingCode = String(txResult.userData.referralCode || '');
-  if (existingCode) {
+  const refSyncKey = `oe_ref_sync_${uid}`;
+  let alreadySyncedSession = false;
+  try {
+    alreadySyncedSession = sessionStorage.getItem(refSyncKey) === '1';
+    if (!alreadySyncedSession) sessionStorage.setItem(refSyncKey, '1');
+  } catch {
+    // ignore
+  }
+  if (!alreadySyncedSession && existingCode) {
     getDoc(doc(db, 'referralCodes', existingCode))
       .then((s) => {
         if (!s.exists()) {
@@ -362,7 +456,7 @@ async function ensureUserProfileInternal(
       })
       .catch(() => {});
   }
-  if (!txResult.isNewProfile && txResult.userData.referredBy) {
+  if (!alreadySyncedSession && !txResult.isNewProfile && txResult.userData.referredBy) {
     updateDoc(doc(db, 'referrals', `REF-${uid}`), {
       name: String(txResult.userData.name || displayName),
       ...(safeEmail || txResult.privData.email
@@ -377,9 +471,15 @@ async function ensureUserProfileInternal(
     }).catch(() => {});
   }
 
+  const profile = mapUserDoc(uid, txResult.userData, txResult.privData, isAdmin);
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify(profile));
+  } catch {
+    // ignore
+  }
   return {
     isAdmin,
-    profile: mapUserDoc(uid, txResult.userData, txResult.privData, isAdmin),
+    profile,
   };
 }
 
@@ -599,6 +699,13 @@ export async function resolveClientPublicIp(): Promise<string> {
 export async function captureUserDeviceOnce(uid: string, existing?: { ipAddress?: string; deviceId?: string }) {
   if (!uid || (existing?.ipAddress && existing?.deviceId)) return;
   try {
+    const k = `oe_dev_cap_${uid}`;
+    if (sessionStorage.getItem(k) === '1') return;
+    sessionStorage.setItem(k, '1');
+  } catch {
+    // ignore
+  }
+  try {
     const deviceId = existing?.deviceId || getClientDeviceMacFingerprint();
     let ipAddress = existing?.ipAddress || '';
     let location = '';
@@ -654,7 +761,7 @@ export async function fetchPublicPortalData(): Promise<{
         .reverse();
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'notices');
+    console.warn('fetchPublicPortalData notices:', err);
   }
 
   try {
@@ -681,7 +788,7 @@ export async function fetchPublicPortalData(): Promise<{
       };
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, 'settings/portal');
+    console.warn('fetchPublicPortalData settings:', err);
   }
 
   return { notices, settings };
@@ -730,7 +837,7 @@ export function subscribeCurrentUser(
         joinedAt: String(d.joinedAt || ''),
       });
     },
-    (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+    (err) => warnFirestoreListenerError(err, OperationType.GET, `users/${uid}`)
   );
 }
 
@@ -760,7 +867,7 @@ export function subscribePrivateInfo(
         },
       });
     },
-    (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/private/info`)
+    (err) => warnFirestoreListenerError(err, OperationType.GET, `users/${uid}/private/info`)
   );
 }
 
@@ -818,14 +925,6 @@ export function subscribeAllUsersAdmin(onData: (users: UserAccount[]) => void) {
               if (pSnap.exists()) {
                 const pData = pSnap.data() as Record<string, unknown>;
                 privCache.set(d.id, pData);
-                const backfill: Record<string, unknown> = {};
-                if (!d.data.email && pData.email) backfill.email = clampStr(String(pData.email), 160);
-                if (!d.data.phone && (pData.phone || pData.mobile)) {
-                  backfill.phone = clampStr(String(pData.phone || pData.mobile), 20);
-                }
-                if (Object.keys(backfill).length > 0) {
-                  updateDoc(doc(db, 'users', d.id), backfill).catch(() => {});
-                }
               }
             } catch {
               // ignore private info read error
@@ -836,7 +935,7 @@ export function subscribeAllUsersAdmin(onData: (users: UserAccount[]) => void) {
         });
       }
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'users')
   );
 }
 
@@ -867,7 +966,7 @@ export function subscribeTasks(onData: (items: TaskDefinition[]) => void) {
       });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'tasks')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'tasks')
   );
 }
 
@@ -890,7 +989,7 @@ export function subscribeWorkersAdmin(onData: (items: WorkerRecord[]) => void) {
       });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'workers')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'workers')
   );
 }
 
@@ -909,7 +1008,7 @@ export function subscribeSpecialConfig(onData: (cfg: SpecialTaskConfig) => void)
         tgGroup: String(x.tgGroup || DEFAULT_SPECIAL_TASK_CONFIG.tgGroup),
       });
     },
-    (err) => handleFirestoreError(err, OperationType.GET, 'config/specialTaskConfig')
+    (err) => warnFirestoreListenerError(err, OperationType.GET, 'config/specialTaskConfig')
   );
 }
 
@@ -926,7 +1025,7 @@ export function subscribeSpecialRequestForUser(
       }
       onData(mapSpecialRequest(snap.id, snap.data()));
     },
-    (err) => handleFirestoreError(err, OperationType.GET, `specialTaskRequests/${uid}`)
+    (err) => warnFirestoreListenerError(err, OperationType.GET, `specialTaskRequests/${uid}`)
   );
 }
 
@@ -938,7 +1037,7 @@ export function subscribeAllSpecialRequestsAdmin(
     (snap) => {
       onData(snap.docs.map((d) => mapSpecialRequest(d.id, d.data())));
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'specialTaskRequests')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'specialTaskRequests')
   );
 }
 
@@ -979,7 +1078,7 @@ export function subscribeTelegramSettingsAdmin(
         forceJoin: Boolean(x.forceJoin),
       });
     },
-    (err) => handleFirestoreError(err, OperationType.GET, 'config/telegramSettings')
+    (err) => warnFirestoreListenerError(err, OperationType.GET, 'config/telegramSettings')
   );
 }
 
@@ -1160,7 +1259,7 @@ export function subscribeSubmissions(
       emitMerged();
       void refreshRtdb();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'submissions')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'submissions')
   );
 
   return () => {
@@ -1292,7 +1391,7 @@ export function subscribeWithdrawals(
       emitMerged();
       void refreshRtdb();
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'withdrawals')
   );
 
   return () => {
@@ -1331,7 +1430,7 @@ export function subscribeComplaints(
       items.sort((a, b) => b.id.localeCompare(a.id));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'complaints')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'complaints')
   );
 }
 
@@ -1370,7 +1469,7 @@ export function subscribeReferrals(
       });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'referrals')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'referrals')
   );
 }
 
@@ -1443,7 +1542,7 @@ export function subscribeAffiliateVideos(
       });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'affiliateVideos')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'affiliateVideos')
   );
 }
 
@@ -1466,7 +1565,7 @@ export function subscribeContactMessagesAdmin(
       });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'contactMessages')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'contactMessages')
   );
 }
 
@@ -1490,7 +1589,7 @@ export function subscribeNoticesPublic(onData: (items: NoticeItem[]) => void) {
         .reverse();
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'notices')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'notices')
   );
 }
 
@@ -1519,7 +1618,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
         versionEpoch: Number(s.versionEpoch || PORTAL_CONFIG.versionEpoch),
       });
     },
-    (err) => handleFirestoreError(err, OperationType.GET, 'settings/portal')
+    (err) => warnFirestoreListenerError(err, OperationType.GET, 'settings/portal')
   );
 }
 
@@ -2317,7 +2416,7 @@ export function subscribeRecycleBinAdmin(
       items.sort((a, b) => b.id.localeCompare(a.id));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'recycleBin')
+    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'recycleBin')
   );
 }
 
