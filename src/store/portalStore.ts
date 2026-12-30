@@ -3,6 +3,8 @@ import {
   ADMIN_APK_VERSION,
   APK_VERSION,
   APP_VERSION,
+  BUYER_APK_FILE,
+  BUYER_APK_VERSION,
   USER_APK_FILE,
   VERSION_EPOCH,
 } from '../version';
@@ -31,6 +33,8 @@ export const PORTAL_CONFIG = {
   appFileName: USER_APK_FILE,
   userApkVersion: APK_VERSION,
   adminApkVersion: ADMIN_APK_VERSION,
+  buyerApkVersion: BUYER_APK_VERSION,
+  buyerApkFileName: BUYER_APK_FILE,
   versionEpoch: VERSION_EPOCH,
   appDownloadUrl: 'https://onlineearning.cv/services.html',
   tgChannel: 'https://t.me/onlineearningdesk',

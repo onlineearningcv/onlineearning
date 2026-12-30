@@ -10,9 +10,11 @@ export const VERSION_EPOCH = 3;
 export const APP_VERSION = 'v1.0.4';
 export const APK_VERSION = 'v1.0.3';
 export const ADMIN_APK_VERSION = 'v1.0.3';
+export const BUYER_APK_VERSION = 'v1.0.4';
 
 export const USER_APK_FILE = `OnlineEarning_${APK_VERSION}.apk`;
 export const ADMIN_APK_FILE = `OnlineEarningAdmin_${ADMIN_APK_VERSION}.apk`;
+export const BUYER_APK_FILE = `OnlineEarningBuyer_${BUYER_APK_VERSION}.apk`;
 
 export function incrementBase6Version(version: string): string {
   const m = String(version || '').match(/(\d+)\.(\d+)\.(\d+)/);

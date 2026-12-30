@@ -242,9 +242,7 @@ service cloud.firestore {
       );
       allow update: if isAdmin() || (
         isOwner(uid) &&
-        request.resource.data.uid == resource.data.uid &&
-        request.resource.data.status == resource.data.status &&
-        request.resource.data.requestedAt == resource.data.requestedAt
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'status', 'requestedAt', 'approvedAt', 'approvedBy', 'assignedCount'])
       );
       allow delete: if isAdmin();
     }

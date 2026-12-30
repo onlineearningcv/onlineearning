@@ -247,7 +247,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     let active = true;
     const targetUserVer = PORTAL_CONFIG.userApkVersion;
     const targetAdminVer = PORTAL_CONFIG.adminApkVersion;
-    const syncKey = `${targetUserVer}__${targetAdminVer}__ep${PORTAL_CONFIG.versionEpoch}`;
+    const targetBuyerVer = PORTAL_CONFIG.buyerApkVersion;
+    const syncKey = `${targetUserVer}__${targetAdminVer}__${targetBuyerVer}__ep${PORTAL_CONFIG.versionEpoch}`;
     if ((state.settings.versionEpoch ?? 0) < PORTAL_CONFIG.versionEpoch || state.settings.appVersion !== PORTAL_CONFIG.appVersion) {
       onUpdateSettings({
         appVersion: PORTAL_CONFIG.appVersion,
@@ -277,7 +278,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         const userText = `${userRel?.name || ''} ${userRel?.body || ''}`;
         const adminText = `${adminRel?.name || ''} ${adminRel?.body || ''}`;
         if (!userText.includes(targetUserVer) && !adminText.includes(targetAdminVer)) return;
-        await adminPushApkVersionsToRtdb(targetUserVer, targetAdminVer);
+        await adminPushApkVersionsToRtdb(targetUserVer, targetAdminVer, targetBuyerVer);
         try {
           if (userText.includes(targetUserVer) && adminText.includes(targetAdminVer)) {
             localStorage.setItem('oe_auto_pushed_apk_pair', syncKey);
@@ -301,6 +302,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [userApkVerPush, setUserApkVerPush] = useState<string>(PORTAL_CONFIG.userApkVersion);
   const [adminApkVerPush, setAdminApkVerPush] = useState<string>(PORTAL_CONFIG.adminApkVersion);
+  const [buyerApkVerPush, setBuyerApkVerPush] = useState<string>(PORTAL_CONFIG.buyerApkVersion);
   const [apkPushStatus, setApkPushStatus] = useState<string | null>(null);
   const [apkPushBusy, setApkPushBusy] = useState(false);
   const [showSensitiveData, setShowSensitiveData] = useState(false);
@@ -1441,6 +1443,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           title={`Download Admin Android APK (${PORTAL_CONFIG.adminApkVersion})`}
         >
           <Download className="w-4 h-4 shrink-0 text-sky-300" /> Admin APK ({PORTAL_CONFIG.adminApkVersion})
+        </a>
+
+        <a
+          href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/OnlineEarningBuyer_${PORTAL_CONFIG.buyerApkVersion}.apk`}
+          download={`OnlineEarningBuyer_${PORTAL_CONFIG.buyerApkVersion}.apk`}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setMobileMenuOpen(false)}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-indigo-200 bg-indigo-600/15 hover:bg-indigo-600/30 border border-indigo-400/35 transition-colors"
+          title={`Download Buyer Android APK (${PORTAL_CONFIG.buyerApkVersion})`}
+        >
+          <Download className="w-4 h-4 shrink-0 text-indigo-300" /> Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
         </a>
 
         <button
@@ -3727,7 +3741,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="font-bold text-emerald-300">Push Live APK Versions (Auto-Update Sync)</div>
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="grid sm:grid-cols-3 gap-3">
                   <label className="block space-y-1">
                     <span className="font-semibold">Required User APK Version</span>
                     <input
@@ -3746,6 +3760,15 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       className="w-full px-3 py-1.5 rounded border border-sky-400/30 bg-transparent font-mono"
                     />
                   </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Required Buyer APK Version</span>
+                    <input
+                      value={buyerApkVerPush}
+                      onChange={(e) => setBuyerApkVerPush(e.target.value)}
+                      placeholder={PORTAL_CONFIG.buyerApkVersion}
+                      className="w-full px-3 py-1.5 rounded border border-indigo-400/30 bg-transparent font-mono"
+                    />
+                  </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
@@ -3754,13 +3777,13 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     onClick={async () => {
                       setApkPushBusy(true);
                       try {
-                        const res = await adminPushApkVersionsToRtdb(userApkVerPush.trim(), adminApkVerPush.trim());
+                        const res = await adminPushApkVersionsToRtdb(userApkVerPush.trim(), adminApkVerPush.trim(), buyerApkVerPush.trim());
                         if (res.rtdbOk) {
-                          setApkPushStatus(`Firestore & RTDB updated (${userApkVerPush} / ${adminApkVerPush}). Both old & new APKs will prompt update.`);
-                          onToast(`Pushed ${userApkVerPush} & ${adminApkVerPush} to Firestore & RTDB!`);
+                          setApkPushStatus(`Firestore & RTDB updated (${userApkVerPush} / ${adminApkVerPush} / Buyer ${buyerApkVerPush}).`);
+                          onToast(`Pushed ${userApkVerPush}, ${adminApkVerPush} & Buyer ${buyerApkVerPush}!`);
                         } else {
-                          setApkPushStatus(`Firestore updated (${userApkVerPush} / ${adminApkVerPush}) — ${PORTAL_CONFIG.appVersion}+ APKs will update cleanly! Note: RTDB returned HTTP ${res.rtdbStatus}.`);
-                          onToast(`Firestore updated (${userApkVerPush}); RTDB returned ${res.rtdbStatus}`);
+                          setApkPushStatus(`Firestore updated (${userApkVerPush} / ${adminApkVerPush} / Buyer ${buyerApkVerPush}) — RTDB HTTP ${res.rtdbStatus}.`);
+                          onToast(`Firestore updated; RTDB returned ${res.rtdbStatus}`);
                         }
                       } catch (err) {
                         onToast(err instanceof Error ? err.message : 'Failed to push APK versions');

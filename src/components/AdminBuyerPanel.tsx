@@ -296,7 +296,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
               <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
                 <tr>
                   <th className="p-2.5">Buyer</th>
-                  <th className="p-2.5">12-Digit Auth</th>
+                  <th className="p-2.5">12-Digit &amp; Face</th>
                   <th className="p-2.5 text-right">Delivered Gmails</th>
                   <th className="p-2.5">Status</th>
                   <th className="p-2.5 text-right">Actions</th>
@@ -308,15 +308,35 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                   return (
                     <tr key={b.uid}>
                       <td className="p-2.5">
-                        <div className="font-bold text-white">{b.userName}</div>
-                        <div className="text-[10px] text-sky-300 font-mono">{b.userEmail}</div>
+                        <div className="flex items-center gap-2">
+                          {b.buyerFacePreview ? (
+                            <img
+                              src={b.buyerFacePreview}
+                              alt="Buyer Face"
+                              className="w-9 h-9 rounded-full object-cover border border-emerald-400/50 shrink-0"
+                            />
+                          ) : null}
+                          <div>
+                            <div className="font-bold text-white">{b.userName}</div>
+                            <div className="text-[10px] text-sky-300 font-mono">{b.userEmail}</div>
+                          </div>
+                        </div>
                       </td>
-                      <td className="p-2.5">
-                        {b.pinConfigured ? (
-                          <span className="text-emerald-400 font-bold">Configured ✅</span>
-                        ) : (
-                          <span className="text-amber-300">Will set on 1st login</span>
-                        )}
+                      <td className="p-2.5 space-y-0.5">
+                        <div>
+                          {b.pinConfigured ? (
+                            <span className="text-emerald-400 font-bold">PIN Set ✅</span>
+                          ) : (
+                            <span className="text-amber-300">Needs 1st-Time PIN</span>
+                          )}
+                        </div>
+                        <div className="text-[10px]">
+                          {b.faceRegistered ? (
+                            <span className="text-sky-300">Face Verified ✅ ({b.buyerFaceRegisteredAt || ''})</span>
+                          ) : (
+                            <span className="text-slate-400">Face pending 1st app login</span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-white">
                         {deliveredCount}

@@ -383,6 +383,10 @@ export interface BuyerProfile {
   approvedBy?: string;
   note?: string;
   assignedCount?: number;
+  faceRegistered?: boolean;
+  buyerFacePreview?: string;
+  buyerFaceSig?: number[];
+  buyerFaceRegisteredAt?: string;
 }
 
 export interface BuyerGmailRecord {

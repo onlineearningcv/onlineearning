@@ -2831,14 +2831,16 @@ export async function adminSeedDefaultsToFirestore(): Promise<void> {
 
 export async function adminPushApkVersionsToRtdb(
   userVersion: string,
-  adminVersion: string
+  adminVersion: string,
+  buyerVersion: string = PORTAL_CONFIG.buyerApkVersion
 ): Promise<{ firestoreOk: boolean; rtdbOk: boolean; rtdbStatus: number }> {
   await setDoc(
     doc(db, 'settings', 'portal'),
     {
-      appVersion: clampStr(userVersion, 24),
+      appVersion: clampStr(PORTAL_CONFIG.appVersion, 24),
       userApkVersion: clampStr(userVersion, 24),
       adminApkVersion: clampStr(adminVersion, 24),
+      buyerApkVersion: clampStr(buyerVersion, 24),
       versionEpoch: PORTAL_CONFIG.versionEpoch,
       updatedAt: serverTimestamp(),
     },
@@ -2865,6 +2867,15 @@ export async function adminPushApkVersionsToRtdb(
         version: clampStr(adminVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
         notes: `Admin Update ${clampStr(adminVersion, 24)} available with Native OTA Updater, Batched Recycle Bin, Face Compare & VPN/MAC Audit.`,
+      }),
+    }).catch(() => null),
+    fetch(`${base}/buyerAppVersion.json${q}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        version: clampStr(buyerVersion, 24),
+        versionEpoch: PORTAL_CONFIG.versionEpoch,
+        notes: `Buyer APK Update ${clampStr(buyerVersion, 24)} available with Copy-Only Vault, 12-Digit Auth & Face Security.`,
       }),
     }).catch(() => null),
   ]);
@@ -3207,6 +3218,10 @@ function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfi
     approvedBy: x.approvedBy ? String(x.approvedBy) : undefined,
     note: x.note ? String(x.note) : undefined,
     assignedCount: Number(x.assignedCount ?? 0),
+    faceRegistered: Boolean(x.faceRegistered),
+    buyerFacePreview: x.buyerFacePreview ? String(x.buyerFacePreview) : undefined,
+    buyerFaceSig: Array.isArray(x.buyerFaceSig) ? x.buyerFaceSig.map((n) => Number(n) || 0) : undefined,
+    buyerFaceRegisteredAt: x.buyerFaceRegisteredAt ? String(x.buyerFaceRegisteredAt) : undefined,
   };
 }
 
