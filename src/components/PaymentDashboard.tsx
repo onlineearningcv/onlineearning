@@ -5,15 +5,20 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  Eye,
+  FileWarning,
   IndianRupee,
   Lock,
   Receipt,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
   Users,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -21,6 +26,9 @@ import type {
   BuyerOrderRecord,
   BuyerProfile,
   BuyerStoreConfig,
+  ComplaintTicket,
+  PaymentTransactionRecord,
+  PaymentTxnStatus,
   TaskSubmission,
 } from '../types';
 
@@ -28,6 +36,8 @@ interface PaymentDashboardProps {
   buyerProfiles: BuyerProfile[];
   buyerOrders: BuyerOrderRecord[];
   availableApprovedGmails: TaskSubmission[];
+  paymentTransactions?: PaymentTransactionRecord[];
+  complaints?: ComplaintTicket[];
   buyerStoreConfig?: BuyerStoreConfig;
   onSaveBuyerStoreConfig: (cfg: BuyerStoreConfig) => Promise<void>;
   onCreateGatewayBuyerOrder: (payload: {
@@ -46,6 +56,17 @@ interface PaymentDashboardProps {
     adminRemark?: string
   ) => Promise<void>;
   onRejectBuyerOrder: (orderId: string, remark: string) => Promise<void>;
+  onUpdatePaymentTxn?: (
+    userId: string,
+    txId: string,
+    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+  ) => Promise<void>;
+  onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
+  onResolvePaymentComplaint?: (
+    ticketId: string,
+    reply: string,
+    resolutionAction?: string
+  ) => Promise<void>;
   onOpenGatewayLab: () => void;
   onToast: (msg: string) => void;
 }
@@ -69,11 +90,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   buyerProfiles,
   buyerOrders,
   availableApprovedGmails,
+  paymentTransactions = [],
+  complaints = [],
   buyerStoreConfig,
   onSaveBuyerStoreConfig,
   onCreateGatewayBuyerOrder,
   onApproveBuyerOrder,
   onRejectBuyerOrder,
+  onUpdatePaymentTxn,
+  onDeletePaymentTxn,
+  onResolvePaymentComplaint,
   onOpenGatewayLab,
   onToast,
 }) => {
@@ -82,8 +108,11 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     [buyerProfiles]
   );
 
+  const [subTab, setSubTab] = useState<'overview' | 'transactions' | 'complaints' | 'buy'>('overview');
+
   // Store & Gateway Activation Config
   const [unitPrice, setUnitPrice] = useState(String(buyerStoreConfig?.unitPriceInr ?? 25));
+  const [upgradeFee, setUpgradeFee] = useState(String(buyerStoreConfig?.upgradeFeeInr ?? 15));
   const [upiId, setUpiId] = useState(buyerStoreConfig?.upiId || '8544253547@fam');
   const [payeeName, setPayeeName] = useState(buyerStoreConfig?.payeeName || 'Sunny121521');
   const [gatewayUrl, setGatewayUrl] = useState(() => {
@@ -107,10 +136,21 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   );
   const [savingCfg, setSavingCfg] = useState(false);
 
-  // Gateway Live Health
+  // Gateway Live Health & Gateway Raw Orders Sync
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [emailAutoOn, setEmailAutoOn] = useState(false);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [gatewayOrdersRaw, setGatewayOrdersRaw] = useState<Array<Record<string, unknown>>>([]);
+
+  // Ledger filters
+  const [txnFilter, setTxnFilter] = useState<'All' | 'Paid' | 'Failed' | 'Pending' | 'Refunded'>('All');
+  const [txnSearch, setTxnSearch] = useState('');
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+
+  // Payment Complaints response state
+  const [complaintFilter, setComplaintFilter] = useState<'All' | 'Open' | 'Resolved'>('All');
+  const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [complaintBusyId, setComplaintBusyId] = useState<string | null>(null);
 
   // Choose Buyer + No. of Gmails (₹25) + Show Payment Gateway Checkout
   const [selectedBuyerUid, setSelectedBuyerUid] = useState('');
@@ -125,6 +165,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   useEffect(() => {
     if (!buyerStoreConfig) return;
     setUnitPrice(String(buyerStoreConfig.unitPriceInr ?? 25));
+    setUpgradeFee(String(buyerStoreConfig.upgradeFeeInr ?? 15));
     setUpiId(buyerStoreConfig.upiId || '8544253547@fam');
     setPayeeName(buyerStoreConfig.payeeName || 'Sunny121521');
     if (buyerStoreConfig.gatewayUrl) setGatewayUrl(buyerStoreConfig.gatewayUrl);
@@ -148,10 +189,24 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     }
     setHealthBusy(true);
     try {
-      const res = await fetch(`${cleanGatewayUrl}/health`);
-      const json = await res.json();
-      setHealthOk(Boolean(res.ok && json?.ok));
+      const apiKey = (() => {
+        try {
+          return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+        } catch {
+          return 'oe-famapp-test-2026';
+        }
+      })();
+      const [hRes, oRes] = await Promise.all([
+        fetch(`${cleanGatewayUrl}/health`),
+        fetch(`${cleanGatewayUrl}/api/orders`, { headers: { 'x-api-key': apiKey } }).catch(() => null),
+      ]);
+      const json = await hRes.json();
+      setHealthOk(Boolean(hRes.ok && json?.ok));
       setEmailAutoOn(Boolean(json?.emailPoller?.enabled));
+      if (oRes && oRes.ok) {
+        const od = await oRes.json();
+        if (Array.isArray(od?.orders)) setGatewayOrdersRaw(od.orders);
+      }
     } catch {
       setHealthOk(false);
       setEmailAutoOn(false);
@@ -164,23 +219,162 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     void checkGatewayHealth();
   }, [cleanGatewayUrl]);
 
-  // Metrics
+  // Unified Transactions Ledger combining:
+  // 1) Firebase RTDB/Firestore `paymentTransactions` (includes Failed, Expired, Cancelled, Pending, Paid)
+  // 2) `buyerOrders` (Gmail buy orders)
+  // 3) `buyerProfiles` (₹15 Buyer Upgrade fees)
+  // 4) Live Render Gateway `/api/orders` (catches any server-side expired/unverified/abandoned checkout sessions!)
+  const allTransactions = useMemo<PaymentTransactionRecord[]>(() => {
+    const map = new Map<string, PaymentTransactionRecord>();
+    for (const tx of paymentTransactions) {
+      map.set(tx.id, tx);
+    }
+    for (const ord of buyerOrders) {
+      const hasGw =
+        ord.gatewayOrderId &&
+        Array.from(map.values()).some((t) => t.gatewayOrderId === ord.gatewayOrderId);
+      if (!hasGw && !map.has(ord.id)) {
+        const st: PaymentTxnStatus =
+          ord.status === 'Approved' ? 'Paid' : ord.status === 'Rejected' ? 'Failed' : ord.gatewayPaid ? 'Paid' : 'Pending';
+        map.set(ord.id, {
+          id: ord.id,
+          userId: ord.buyerUid,
+          userName: ord.buyerName,
+          userEmail: ord.buyerEmail,
+          purpose: 'gmail_order',
+          purposeLabel: `Buy ${ord.qtyRequested} Gmails`,
+          amount: ord.totalPaidInr,
+          status: st,
+          method: ord.gatewayPaid ? 'FamApp Gateway' : 'Manual UPI + UTR',
+          gatewayOrderId: ord.gatewayOrderId,
+          gatewayTxId: ord.gatewayTxId,
+          utrNumber: ord.utrNumber,
+          screenshotDataUrl: ord.screenshotDataUrl,
+          note: ord.note,
+          createdAt: ord.createdAt,
+          updatedAtMs: ord.updatedAtMs,
+        });
+      }
+    }
+    for (const bp of buyerProfiles) {
+      if (bp.upgradeUtr || bp.upgradeGatewayOrderId || bp.upgradeFeePaid) {
+        const uidKey = bp.upgradeGatewayOrderId ? `TXN-${bp.upgradeGatewayOrderId}` : `UPG-${bp.uid.slice(0, 8)}`;
+        const exists = Array.from(map.values()).some(
+          (t) => t.id === uidKey || (bp.upgradeGatewayOrderId && t.gatewayOrderId === bp.upgradeGatewayOrderId)
+        );
+        if (!exists) {
+          map.set(uidKey, {
+            id: uidKey,
+            userId: bp.uid,
+            userName: bp.userName,
+            userEmail: bp.userEmail,
+            purpose: 'buyer_upgrade',
+            purposeLabel: `Buyer Upgrade Fee (₹${bp.upgradeFeeAmount ?? 15})`,
+            amount: bp.upgradeFeeAmount ?? 15,
+            status: bp.status === 'Rejected' ? 'Failed' : bp.upgradeFeePaid ? 'Paid' : 'Pending',
+            method: bp.upgradeGatewayOrderId ? 'FamApp Gateway' : 'Manual UPI + UTR',
+            gatewayOrderId: bp.upgradeGatewayOrderId,
+            utrNumber: bp.upgradeUtr,
+            screenshotDataUrl: bp.upgradeScreenshotUrl,
+            createdAt: bp.requestedAt,
+            updatedAtMs: Date.now() - 5000,
+          });
+        }
+      }
+    }
+    for (const gw of gatewayOrdersRaw) {
+      const oid = String(gw.orderId || '');
+      if (!oid) continue;
+      const existing = Array.from(map.values()).find((t) => t.gatewayOrderId === oid || t.id === `TXN-${oid}`);
+      const gwSt = String(gw.status || 'PENDING');
+      const mappedSt: PaymentTxnStatus =
+        gwSt === 'PAID'
+          ? 'Paid'
+          : gwSt === 'EXPIRED'
+          ? 'Expired'
+          : gwSt === 'CANCELLED'
+          ? 'Cancelled'
+          : 'Pending';
+      if (!existing) {
+        const meta = (gw.metadata || {}) as Record<string, unknown>;
+        map.set(`GW-${oid}`, {
+          id: `GW-${oid}`,
+          userId: String(meta.userId || meta.buyerUid || 'gateway'),
+          userName: String(meta.userName || gw.note || 'Gateway User'),
+          userEmail: String(meta.userEmail || meta.buyerEmail || ''),
+          purpose: meta.purpose === 'buyer_upgrade' ? 'buyer_upgrade' : 'gateway_test',
+          purposeLabel: String(gw.note || oid),
+          amount: Number(gw.amount ?? 0),
+          status: mappedSt,
+          method: 'FamApp Gateway',
+          gatewayOrderId: oid,
+          gatewayTxId: gw.transactionId ? String(gw.transactionId) : undefined,
+          createdAt: String(gw.createdAt || ''),
+          paidAt: gw.paidAt ? String(gw.paidAt) : undefined,
+          updatedAtMs: gw.createdAt ? new Date(String(gw.createdAt)).getTime() : 0,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [paymentTransactions, buyerOrders, buyerProfiles, gatewayOrdersRaw]);
+
+  const filteredTxns = useMemo(() => {
+    const q = txnSearch.trim().toLowerCase();
+    return allTransactions.filter((t) => {
+      if (
+        txnFilter === 'Failed' &&
+        !(t.status === 'Failed' || t.status === 'Expired' || t.status === 'Cancelled')
+      ) {
+        return false;
+      } else if (txnFilter !== 'All' && txnFilter !== 'Failed' && t.status !== txnFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        t.id.toLowerCase().includes(q) ||
+        t.userName.toLowerCase().includes(q) ||
+        t.userEmail.toLowerCase().includes(q) ||
+        t.purposeLabel.toLowerCase().includes(q) ||
+        String(t.utrNumber || '').toLowerCase().includes(q) ||
+        String(t.gatewayOrderId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allTransactions, txnFilter, txnSearch]);
+
+  const paymentComplaints = useMemo(
+    () =>
+      complaints.filter(
+        (c) => c.complaintKind === 'payment' || c.category === 'Payment Dispute'
+      ),
+    [complaints]
+  );
+
+  const filteredComplaints = useMemo(() => {
+    if (complaintFilter === 'All') return paymentComplaints;
+    return paymentComplaints.filter((c) => c.status === complaintFilter);
+  }, [paymentComplaints, complaintFilter]);
+
   const stats = useMemo(() => {
-    const approved = buyerOrders.filter((o) => o.status === 'Approved');
-    const pending = buyerOrders.filter((o) => o.status === 'Pending');
-    const rejected = buyerOrders.filter((o) => o.status === 'Rejected');
-    const totalRevenue = approved.reduce((s, o) => s + Number(o.totalPaidInr || 0), 0);
-    const pendingRevenue = pending.reduce((s, o) => s + Number(o.totalPaidInr || 0), 0);
-    const totalGmailsSold = approved.reduce((s, o) => s + Number(o.assignedCount ?? o.qtyRequested ?? 0), 0);
+    const paidTxns = allTransactions.filter((t) => t.status === 'Paid');
+    const failedTxns = allTransactions.filter(
+      (t) => t.status === 'Failed' || t.status === 'Expired' || t.status === 'Cancelled'
+    );
+    const pendingTxns = allTransactions.filter((t) => t.status === 'Pending');
+    const totalReceived = paidTxns.reduce((s, t) => s + Number(t.amount || 0), 0);
+    const failedAmount = failedTxns.reduce((s, t) => s + Number(t.amount || 0), 0);
+    const pendingOrders = buyerOrders.filter((o) => o.status === 'Pending').length;
+    const openComplaints = paymentComplaints.filter((c) => c.status === 'Open').length;
     return {
-      approvedCount: approved.length,
-      pendingCount: pending.length,
-      rejectedCount: rejected.length,
-      totalRevenue,
-      pendingRevenue,
-      totalGmailsSold,
+      totalAll: allTransactions.length,
+      paidCount: paidTxns.length,
+      totalReceived,
+      failedCount: failedTxns.length,
+      failedAmount,
+      pendingCount: pendingTxns.length,
+      pendingOrders,
+      openComplaints,
     };
-  }, [buyerOrders]);
+  }, [allTransactions, buyerOrders, paymentComplaints]);
 
   const activeBuyer = useMemo(
     () => approvedBuyers.find((b) => b.uid === selectedBuyerUid) || approvedBuyers[0] || null,
@@ -188,6 +382,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   );
 
   const effectiveRate = Math.max(1, Number(unitPrice) || 25);
+  const effectiveUpgradeFee = Math.max(1, Number(upgradeFee) || 15);
   const totalCost = Math.max(1, Math.round(qty * effectiveRate));
 
   const handleActivateGateway = async (e: React.FormEvent) => {
@@ -206,6 +401,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
           paymentNote: 'Pay exact total via UPI Gateway — Admin assigns Gmails after payment verification.',
         }),
         unitPriceInr: effectiveRate,
+        upgradeFeeInr: effectiveUpgradeFee,
         minOrderQty: buyerStoreConfig?.minOrderQty ?? 5,
         maxOrderQty: buyerStoreConfig?.maxOrderQty ?? 500,
         upiId: upiId.trim() || '8544253547@fam',
@@ -244,6 +440,8 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
           uniquePaise: true,
           deviceId: `BUYER_${activeBuyer.uid.slice(0, 12)}`,
           metadata: {
+            userId: activeBuyer.uid,
+            userName: activeBuyer.userName,
             buyerUid: activeBuyer.uid,
             buyerEmail: activeBuyer.userEmail,
             qtyRequested: qty,
@@ -274,7 +472,6 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     }
   };
 
-  // Generate QR for active gateway session or preview
   const previewUri =
     session?.upiLink ||
     `upi://pay?pa=${encodeURIComponent(upiId.trim() || '8544253547@fam')}&pn=${encodeURIComponent(payeeName.trim() || 'Sunny121521')}&am=${totalCost.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Buy ${qty} Gmails`)}`;
@@ -291,7 +488,6 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     };
   }, [previewUri]);
 
-  // Countdown + Auto-Poll Session Status every 4s
   useEffect(() => {
     if (!session || session.status !== 'PENDING') {
       setCountdown(session?.status === 'PAID' ? 'PAID' : '05:00');
@@ -342,7 +538,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
         }
       }
     } catch {
-      // ignore poll network hiccup
+      // ignore
     }
   };
 
@@ -366,10 +562,10 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
         <div>
           <h1 className="text-lg font-extrabold text-white flex items-center gap-2">
             <Wallet className="w-5 h-5 text-emerald-400" />
-            Payment &amp; Buyer Revenue Dashboard
+            Payment Control Panel (Revenue, Failed Txns &amp; Payment Complaints)
           </h1>
           <p className="text-[11px] text-slate-300 mt-0.5">
-            Live Payment Gateway Activate karein (₹{effectiveRate}/Gmail). Payment complete hone ke baad request Admin ke paas aayegi — bina payment verification ke directly Gmails nahi milenge.
+            Total Received Amount, Failed/Expired Transactions, ₹{effectiveUpgradeFee} Upgrade Fees, ₹{effectiveRate}/Gmail Buy Orders aur Payment Complaints yahan manage karein.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -395,415 +591,798 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             onClick={checkGatewayHealth}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> {healthBusy ? 'Checking...' : 'Check Gateway'}
+            <RefreshCw className="w-3.5 h-3.5" /> {healthBusy ? 'Syncing...' : 'Sync Gateway'}
           </button>
           <button
             type="button"
             onClick={onOpenGatewayLab}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
           >
-            <Activity className="w-3.5 h-3.5" /> Gateway Settings &amp; IMAP Lab
+            <Activity className="w-3.5 h-3.5" /> IMAP &amp; Gateway Lab
           </button>
         </div>
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-emerald-300 font-semibold">Total Paid Revenue</div>
-          <div className="text-2xl font-black text-white mt-1">₹{stats.totalRevenue}</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">{stats.approvedCount} approved orders</div>
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="oe-theme-card rounded-xl border border-emerald-400/40 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-emerald-300 font-semibold">Total Received</div>
+          <div className="text-xl font-black text-white mt-0.5">₹{stats.totalReceived}</div>
+          <div className="text-[10px] text-emerald-200">{stats.paidCount} Paid txns</div>
         </div>
-        <div className="oe-theme-card rounded-xl border border-amber-400/40 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-amber-300 font-semibold">Pending Admin Assign</div>
-          <div className="text-2xl font-black text-white mt-1">{stats.pendingCount}</div>
-          <div className="text-[10px] text-amber-200 mt-0.5">₹{stats.pendingRevenue} waiting Admin action</div>
+        <div className="oe-theme-card rounded-xl border border-rose-400/40 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-rose-300 font-semibold">Failed / Expired</div>
+          <div className="text-xl font-black text-rose-300 mt-0.5">{stats.failedCount}</div>
+          <div className="text-[10px] text-rose-200">₹{stats.failedAmount} incomplete</div>
         </div>
-        <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-sky-300 font-semibold">Gmail Sale Rate</div>
-          <div className="text-2xl font-black text-white mt-1">₹{effectiveRate} / Gmail</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">{stats.totalGmailsSold} Gmails sold total</div>
+        <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-sky-300 font-semibold">All Transactions</div>
+          <div className="text-xl font-black text-white mt-0.5">{stats.totalAll}</div>
+          <div className="text-[10px] text-slate-400">{stats.pendingCount} Pending check</div>
         </div>
-        <div className="oe-theme-card rounded-xl border border-indigo-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-indigo-300 font-semibold">Stock Available</div>
-          <div className="text-2xl font-black text-white mt-1">{availableApprovedGmails.length}</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Unsold Approved Gmails</div>
+        <div className="oe-theme-card rounded-xl border border-amber-400/40 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-amber-300 font-semibold">Payment Complaints</div>
+          <div className="text-xl font-black text-amber-300 mt-0.5">{stats.openComplaints}</div>
+          <div className="text-[10px] text-slate-400">{paymentComplaints.length} total tickets</div>
         </div>
-        <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-slate-300 font-semibold">Gateway Engine</div>
-          <div className={`text-sm font-extrabold mt-1.5 ${healthOk ? 'text-emerald-400' : 'text-rose-400'}`}>
+        <div className="oe-theme-card rounded-xl border border-indigo-400/35 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-indigo-300 font-semibold">Rates / Stock</div>
+          <div className="text-sm font-black text-white mt-1">₹{effectiveUpgradeFee} Upgr • ₹{effectiveRate}/Mail</div>
+          <div className="text-[10px] text-slate-400">{availableApprovedGmails.length} Pool Stock</div>
+        </div>
+        <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-slate-300 font-semibold">Gateway Status</div>
+          <div className={`text-sm font-extrabold mt-1 ${healthOk ? 'text-emerald-400' : 'text-rose-400'}`}>
             {healthOk ? 'ONLINE ✅' : 'OFFLINE ❌'}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">
-            {emailAutoOn ? 'Gmail IMAP Auto-Verify ON ✅' : 'IMAP / MacroDroid Ready'}
+          <div className="text-[10px] text-slate-400">
+            {emailAutoOn ? 'IMAP Auto-Verify ON ✅' : 'Check IMAP Lab'}
           </div>
         </div>
       </div>
 
-      {/* Row 2: Gateway Activation Config + Interactive Choose Buyer -> Pay ₹25/Gmail -> Request Admin */}
-      <div className="grid lg:grid-cols-12 gap-4">
-        {/* Left: Activate Gateway for Buyers */}
-        <form
-          onSubmit={handleActivateGateway}
-          className="lg:col-span-5 oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              1. Activate Buyer Payment Gateway
-            </h2>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-emerald-300">
-              <input
-                type="checkbox"
-                checked={gatewayEnabled}
-                onChange={(e) => setGatewayEnabled(e.target.checked)}
-              />
-              Live Active
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-sky-400/20 pb-3">
+        {[
+          { key: 'overview', label: '1. Overview & Settings' },
+          { key: 'transactions', label: `2. All Transactions (${allTransactions.length})` },
+          { key: 'complaints', label: `3. Payment Complaints (${stats.openComplaints} Open)` },
+          { key: 'buy', label: `4. Choose Buyer & Orders (${stats.pendingOrders} Pending)` },
+        ].map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setSubTab(t.key as typeof subTab)}
+            className={`px-3.5 py-2 rounded-lg font-extrabold cursor-pointer transition-colors ${
+              subTab === t.key
+                ? 'bg-emerald-600 text-white shadow'
+                : 'bg-[#060d1b] border border-sky-400/25 text-slate-300 hover:border-sky-400'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: OVERVIEW & GATEWAY CONFIG */}
+      {subTab === 'overview' && (
+        <div className="grid lg:grid-cols-12 gap-4">
+          <form
+            onSubmit={handleActivateGateway}
+            className="lg:col-span-5 oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                Activate Payment Gateway &amp; Fees
+              </h2>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-emerald-300">
+                <input
+                  type="checkbox"
+                  checked={gatewayEnabled}
+                  onChange={(e) => setGatewayEnabled(e.target.checked)}
+                />
+                Live Active
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Buyer Upgrade Fee (₹ 1-Time)</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={upgradeFee}
+                  onChange={(e) => setUpgradeFee(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-amber-400/35 bg-[#030a17] text-white font-mono"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Gmail Cost (₹ / Gmail)</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={unitPrice}
+                  onChange={(e) => setUnitPrice(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-emerald-400/30 bg-[#030a17] text-white font-mono"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Merchant UPI ID</span>
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Payee Name</span>
+                <input
+                  type="text"
+                  value={payeeName}
+                  onChange={(e) => setPayeeName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white"
+                />
+              </label>
+            </div>
             <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-300">Gmail Cost (₹ / Gmail)</span>
-              <input
-                type="number"
-                min={1}
-                value={unitPrice}
-                onChange={(e) => setUnitPrice(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-emerald-400/30 bg-[#030a17] text-white font-mono"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-300">Merchant UPI ID</span>
-              <input
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
-              />
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-300">Payee Name</span>
-              <input
-                type="text"
-                value={payeeName}
-                onChange={(e) => setPayeeName(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-300">Gateway Server URL</span>
+              <span className="text-[11px] font-semibold text-slate-300">Live Gateway URL</span>
               <input
                 type="text"
                 value={gatewayUrl}
                 onChange={(e) => setGatewayUrl(e.target.value)}
-                placeholder="http://localhost:3100"
                 className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
               />
             </label>
-          </div>
-          <button
-            type="submit"
-            disabled={savingCfg}
-            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            {savingCfg ? 'Activating...' : 'Activate & Save Payment Gateway'}
-          </button>
-          <div className="rounded-lg bg-[#030a17] border border-amber-400/30 p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
-            <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <span>
-              <strong>Strict Rule Active:</strong> Payment complete hone par Buyer ko Gmails directly nahi milte — request Admin Queue me aati hai. Bina Verified Payment ke Admin bhi directly assign nahi kar sakta.
-            </span>
-          </div>
-        </form>
+            <button
+              type="submit"
+              disabled={savingCfg}
+              className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              {savingCfg ? 'Saving...' : 'Activate & Save Settings'}
+            </button>
+          </form>
 
-        {/* Right: Choose Buyer + No. of Gmails (₹25) + Show Razorpay-Style Payment Gateway */}
-        <div className="lg:col-span-7 oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 text-sky-400" />
-              2. Choose Buyer → Buy Gmails (₹{effectiveRate}/Gmail) → Live Payment Gateway
-            </h2>
-            <span className="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-              Total: ₹{totalCost}
-            </span>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-300 flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-sky-400" /> Choose Approved Buyer
-              </span>
-              <select
-                value={activeBuyer?.uid || ''}
-                onChange={(e) => setSelectedBuyerUid(e.target.value)}
-                className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-white"
+          <div className="lg:col-span-7 oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-sky-400" />
+                Recent Transactions Snapshot (Paid &amp; Failed)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSubTab('transactions')}
+                className="text-sky-300 underline font-bold cursor-pointer"
               >
-                {approvedBuyers.length === 0 ? (
-                  <option value="">-- Pehle Buyer Approve karein --</option>
-                ) : (
-                  approvedBuyers.map((b) => (
-                    <option key={b.uid} value={b.uid}>
-                      {b.userName} ({b.userEmail})
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-
-            <div className="space-y-1">
-              <span className="font-semibold text-slate-300 block">
-                No. of Gmails (₹{effectiveRate} × {qty} = ₹{totalCost})
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[5, 10, 25, 50, 100].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setQty(n)}
-                    className={`px-2.5 py-1.5 rounded font-bold cursor-pointer ${
-                      qty === n ? 'bg-sky-600 text-white' : 'bg-[#030a17] border border-slate-700 text-slate-200'
+                Open Full Ledger →
+              </button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {allTransactions.slice(0, 8).map((tx) => (
+                <div
+                  key={tx.id}
+                  className="p-2.5 rounded-lg bg-[#030a17] border border-slate-800 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-white truncate">
+                      {tx.userName} • <span className="text-emerald-400">₹{tx.amount}</span> ({tx.purposeLabel})
+                    </div>
+                    <div className="text-[10.5px] font-mono text-slate-400 truncate">
+                      {tx.id} {tx.utrNumber ? `• UTR: ${tx.utrNumber}` : ''}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                      tx.status === 'Paid'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : tx.status === 'Pending'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-rose-500/20 text-rose-300'
                     }`}
                   >
-                    {n}
-                  </button>
-                ))}
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={qty}
-                  onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-16 px-2 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Razorpay-Style Payment Gateway Checkout Preview & Live Session */}
-          <div className="rounded-2xl overflow-hidden border border-slate-300/80 bg-[#f8fafc] text-slate-900 shadow-xl">
-            <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-white text-[#072654] font-black text-xs flex items-center justify-center">
-                  OE
+                    {tx.status}
+                  </span>
                 </div>
-                <div>
-                  <div className="font-extrabold text-xs flex items-center gap-1.5">
-                    {activeBuyer ? `${activeBuyer.userName} • ${qty} Gmails` : 'Buyer Payment Checkout'}
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9.5px] font-bold">
-                      Trusted Checkout
-                    </span>
-                  </div>
-                  <div className="text-[10px] font-mono text-sky-200">
-                    {session ? `${session.orderId} • Timer ${countdown}` : `${upiId} • ₹${effectiveRate}/Gmail`}
-                  </div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-lg font-black">₹{session ? session.amount.toFixed(2) : totalCost}</div>
-              </div>
-            </div>
-
-            <div className="p-3.5 grid sm:grid-cols-12 gap-3 items-center bg-white">
-              <div className="sm:col-span-5 text-center space-y-1.5">
-                {qrUrl ? (
-                  <img src={qrUrl} alt="Gateway QR" className="w-36 h-36 mx-auto rounded-xl border border-slate-200 p-1" />
-                ) : null}
-                <div className="flex items-center justify-center flex-wrap gap-1">
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#5f259f]/10 text-[#5f259f] text-[9.5px] font-extrabold">PhonePe</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-700 text-[9.5px] font-extrabold">GPay</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 text-[9.5px] font-extrabold">Paytm</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[9.5px] font-extrabold">FamApp</span>
-                </div>
-              </div>
-
-              <div className="sm:col-span-7 space-y-2.5 text-xs">
-                {session?.status === 'PAID' ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center space-y-1">
-                    <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                    <div className="font-black text-emerald-800">Payment Verified! Request Sent to Admin ✅</div>
-                    <div className="text-[11px] font-mono text-emerald-700">
-                      Order: {session.orderId} • TX: {session.transactionId || 'Verified'}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={startingSession || !activeBuyer}
-                      onClick={handleStartCheckoutSession}
-                      className="w-full py-2.5 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] disabled:opacity-50 text-white font-extrabold inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
-                    >
-                      <CreditCard className="w-4 h-4" />
-                      {startingSession
-                        ? 'Creating Session...'
-                        : session
-                        ? `New Checkout Session (₹${totalCost})`
-                        : `Start Live Payment Gateway (₹${totalCost})`}
-                    </button>
-                    {session && (
-                      <div className="flex flex-wrap gap-1.5">
-                        <a
-                          href={session.upiLink}
-                          className="flex-1 py-2 px-3 rounded-lg bg-slate-900 text-white font-bold inline-flex items-center justify-center gap-1"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Pay Now
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => pollSessionNow(session)}
-                          className="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" /> Check Status
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(session.upiLink);
-                            onToast('UPI link copied!');
-                          }}
-                          className="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" /> Copy
-                        </button>
-                      </div>
-                    )}
-                    <div className="text-[10.5px] text-slate-600 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5">
-                      {session
-                        ? `Checking payment every 4s... Payment hone par request neeche Admin Assign Queue me aa jayegi.`
-                        : `Start dabakar payment scan/pay karein — verify hote hi request Admin ke paas jayegi.`}
-                    </div>
-                  </>
-                )}
-              </div>
+              ))}
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Row 3: Pending & Recent Buyer Payment Orders (Admin Assign Queue) */}
-      <div className="oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-amber-400" />
-            3. Buyer Payment Requests → Admin Verification &amp; Gmail Assign ({buyerOrders.length})
-          </h2>
-          <span className="text-[11px] text-amber-300 font-bold">
-            Pending Admin Action: {pendingOrders.length} • Pool Ready: {availableApprovedGmails.length}
-          </span>
-        </div>
-
-        {buyerOrders.length === 0 ? (
-          <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
-            Abhi koi Buyer Payment Order nahi aaya hai.
-          </div>
-        ) : (
-          <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-            {buyerOrders.map((ord) => {
-              const buyerObj = buyerProfiles.find((b) => b.uid === ord.buyerUid);
-              const canAssign = availableApprovedGmails.length >= ord.qtyRequested;
-              return (
-                <div
-                  key={ord.id}
-                  className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-3 ${
-                    ord.status === 'Pending'
-                      ? 'border-amber-400/50 bg-amber-950/20'
-                      : 'border-slate-800 bg-[#030a17]'
+      {/* TAB 2: FULL TRANSACTIONS LEDGER (ALL: Paid, Failed, Expired, Pending, Refunded) */}
+      {subTab === 'transactions' && (
+        <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', 'Paid', 'Failed', 'Pending', 'Refunded'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setTxnFilter(k)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    txnFilter === k
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-[#030a17] border border-slate-700 text-slate-300'
                   }`}
                 >
-                  <div className="space-y-0.5">
-                    <div className="font-bold text-white flex flex-wrap items-center gap-2">
-                      <span>{ord.buyerName}</span>
-                      <span className="text-emerald-400">
-                        {ord.qtyRequested} Gmails • ₹{ord.totalPaidInr}
-                      </span>
-                      {ord.gatewayPaid ? (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-extrabold">
-                          Gateway Paid ✅
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-bold">
-                          Screenshot + UTR
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] font-mono text-sky-300">
-                      UTR/TX: {ord.utrNumber}
-                      {ord.gatewayOrderId ? ` • Session: ${ord.gatewayOrderId}` : ''} • {ord.buyerEmail}
-                    </div>
-                    <div className="text-[10px] text-slate-400">{ord.createdAt}</div>
-                  </div>
+                  {k === 'Failed' ? `Failed / Expired (${stats.failedCount})` : k}
+                </button>
+              ))}
+            </div>
+            <div className="relative min-w-[230px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={txnSearch}
+                onChange={(e) => setTxnSearch(e.target.value)}
+                placeholder="Search user, TXN, UTR, Order..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-sky-400/30 bg-[#030a17] text-white"
+              />
+            </div>
+          </div>
 
-                  <div className="flex items-center gap-2">
-                    {ord.status === 'Pending' ? (
-                      <>
+          <div className="overflow-x-auto rounded border border-sky-400/20">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
+                <tr>
+                  <th className="p-2.5">User</th>
+                  <th className="p-2.5">Purpose &amp; Method</th>
+                  <th className="p-2.5 text-right">Amount</th>
+                  <th className="p-2.5">TXN / Session / UTR</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5 text-right">Admin Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredTxns.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-slate-400">
+                      Koi transaction match nahi hua.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredTxns.map((tx) => {
+                    const isFail = tx.status === 'Failed' || tx.status === 'Expired' || tx.status === 'Cancelled';
+                    const isFirebaseTxn = Boolean(paymentTransactions.find((p) => p.id === tx.id));
+                    return (
+                      <tr key={tx.id} className={isFail ? 'bg-rose-950/10' : ''}>
+                        <td className="p-2.5">
+                          <div className="font-bold text-white">{tx.userName}</div>
+                          <div className="text-[10px] text-sky-300 font-mono">{tx.userEmail || tx.userId}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="text-white font-semibold">{tx.purposeLabel}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {tx.method} • {tx.createdAt}
+                          </div>
+                        </td>
+                        <td className="p-2.5 text-right font-mono font-extrabold text-emerald-400">
+                          ₹{tx.amount}
+                        </td>
+                        <td className="p-2.5 font-mono text-[10.5px] text-sky-300">
+                          <div>{tx.id}</div>
+                          {tx.gatewayOrderId && <div className="text-slate-400">Sess: {tx.gatewayOrderId}</div>}
+                          {tx.utrNumber && <div className="text-emerald-300">UTR: {tx.utrNumber}</div>}
+                        </td>
+                        <td className="p-2.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                              tx.status === 'Paid'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : isFail
+                                ? 'bg-rose-500/20 text-rose-300'
+                                : tx.status === 'Refunded'
+                                ? 'bg-indigo-500/20 text-indigo-300'
+                                : 'bg-amber-500/20 text-amber-300'
+                            }`}
+                          >
+                            {tx.status}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-right space-x-1 space-y-1">
+                          {tx.screenshotDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setProofPreview(tx.screenshotDataUrl || null)}
+                              className="px-2 py-1 rounded bg-sky-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3 h-3" /> Proof
+                            </button>
+                          )}
+                          {isFirebaseTxn && onUpdatePaymentTxn && tx.status !== 'Paid' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Paid' })}
+                              className="px-2 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+                          {isFirebaseTxn && onUpdatePaymentTxn && tx.status !== 'Failed' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Failed' })}
+                              className="px-2 py-1 rounded bg-rose-700 text-white font-bold cursor-pointer"
+                            >
+                              Mark Failed
+                            </button>
+                          )}
+                          {isFirebaseTxn && onUpdatePaymentTxn && tx.status !== 'Refunded' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Refunded' })}
+                              className="px-2 py-1 rounded bg-indigo-700 text-white font-bold cursor-pointer"
+                            >
+                              Refunded
+                            </button>
+                          )}
+                          {isFirebaseTxn && onDeletePaymentTxn && (
+                            <button
+                              type="button"
+                              onClick={() => onDeletePaymentTxn(tx.userId, tx.id)}
+                              className="p-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 cursor-pointer"
+                              title="Delete Record"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PAYMENT COMPLAINTS MANAGEMENT */}
+      {subTab === 'complaints' && (
+        <div className="oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <FileWarning className="w-4 h-4 text-amber-400" />
+              User &amp; Buyer Payment Complaints ({paymentComplaints.length})
+            </h2>
+            <div className="flex gap-1.5">
+              {(['All', 'Open', 'Resolved'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setComplaintFilter(f)}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                    complaintFilter === f ? 'bg-amber-600 text-white' : 'bg-[#030a17] text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredComplaints.length === 0 ? (
+            <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
+              Abhi koi payment complaint nahi aayi hai.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredComplaints.map((c) => (
+                <div
+                  key={c.id}
+                  className={`p-4 rounded-xl border space-y-3 ${
+                    c.status === 'Open' ? 'border-amber-400/50 bg-amber-950/15' : 'border-slate-800 bg-[#030a17]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="font-extrabold text-white flex flex-wrap items-center gap-2">
+                        <span>{c.userName}</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10.5px]">
+                          {c.paymentReason || c.subject}
+                        </span>
+                        {c.paymentAmount !== undefined && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
+                            ₹{c.paymentAmount}
+                          </span>
+                        )}
+                        {c.otherReasonText && (
+                          <span className="text-sky-300">Other: {c.otherReasonText}</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-sky-300">
+                        Ticket: {c.id} • TXN: {c.paymentTxnId || 'N/A'}
+                        {c.paymentUtr ? ` • UTR: ${c.paymentUtr}` : ''} • Status at Complain: {c.paymentStatus || 'N/A'}
+                      </div>
+                      <p className="text-slate-200">{c.message}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {c.proofImage && (
                         <button
                           type="button"
-                          disabled={orderBusyId === ord.id || !buyerObj}
-                          onClick={async () => {
-                            if (!buyerObj) {
-                              onToast('Buyer profile missing!');
-                              return;
-                            }
-                            if (!canAssign) {
-                              onToast(`Pool me sirf ${availableApprovedGmails.length} Gmails bache hain (Order: ${ord.qtyRequested}).`);
-                              return;
-                            }
-                            setOrderBusyId(ord.id);
-                            try {
-                              await onApproveBuyerOrder(
-                                ord,
-                                buyerObj,
-                                availableApprovedGmails.slice(0, ord.qtyRequested)
-                              );
-                            } finally {
-                              setOrderBusyId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-extrabold cursor-pointer"
+                          onClick={() => setProofPreview(c.proofImage || null)}
+                          className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {orderBusyId === ord.id ? 'Assigning...' : `Verify & Assign ${ord.qtyRequested} Gmails`}
+                          <Eye className="w-3.5 h-3.5" /> View Proof
                         </button>
-                        <button
-                          type="button"
-                          disabled={orderBusyId === ord.id}
-                          onClick={async () => {
-                            const reason = window.prompt('Reject reason:', 'Payment match nahi hua') ?? '';
-                            if (!reason.trim()) return;
-                            setOrderBusyId(ord.id);
-                            try {
-                              await onRejectBuyerOrder(ord.id, reason.trim());
-                            } finally {
-                              setOrderBusyId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Reject
-                        </button>
-                      </>
-                    ) : (
+                      )}
                       <span
-                        className={`px-2.5 py-1 rounded text-[11px] font-bold ${
-                          ord.status === 'Approved'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-rose-500/20 text-rose-300'
+                        className={`px-2.5 py-1 rounded-full font-extrabold text-[10.5px] ${
+                          c.status === 'Resolved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
                         }`}
                       >
-                        {ord.status}
-                        {ord.assignedCount ? ` (${ord.assignedCount} Assigned)` : ''}
+                        {c.status}
                       </span>
-                    )}
+                    </div>
+                  </div>
+
+                  {c.status === 'Open' && onResolvePaymentComplaint ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                      <input
+                        type="text"
+                        value={replyDraft[c.id] || ''}
+                        onChange={(e) => setReplyDraft((p) => ({ ...p, [c.id]: e.target.value }))}
+                        placeholder="Admin resolution reply / UTR check remark..."
+                        className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-sky-400/30 bg-[#060d1b] text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={complaintBusyId === c.id}
+                        onClick={async () => {
+                          setComplaintBusyId(c.id);
+                          try {
+                            await onResolvePaymentComplaint(
+                              c.id,
+                              (replyDraft[c.id] || 'Payment checked & resolved by Admin.').trim(),
+                              'Resolved'
+                            );
+                          } finally {
+                            setComplaintBusyId(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                      >
+                        Mark Resolved ✅
+                      </button>
+                      <button
+                        type="button"
+                        disabled={complaintBusyId === c.id}
+                        onClick={async () => {
+                          setComplaintBusyId(c.id);
+                          try {
+                            await onResolvePaymentComplaint(
+                              c.id,
+                              (replyDraft[c.id] || 'Refund processed to user UPI/Bank.').trim(),
+                              'Refunded'
+                            );
+                            if (c.paymentTxnId && onUpdatePaymentTxn) {
+                              await onUpdatePaymentTxn(c.userId, c.paymentTxnId, { status: 'Refunded' });
+                            }
+                          } finally {
+                            setComplaintBusyId(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                      >
+                        Mark Refunded 💸
+                      </button>
+                    </div>
+                  ) : c.reply ? (
+                    <div className="p-2.5 rounded bg-emerald-950/35 border border-emerald-400/35 text-emerald-200">
+                      <strong>Admin Reply{c.resolutionAction ? ` (${c.resolutionAction})` : ''}:</strong> {c.reply}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: CHOOSE BUYER -> BUY GMAILS -> LIVE GATEWAY -> ADMIN ASSIGN QUEUE */}
+      {subTab === 'buy' && (
+        <div className="space-y-4">
+          <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-sky-400" />
+                Choose Buyer → Buy Gmails (₹{effectiveRate}/Gmail) → Live Payment Gateway
+              </h2>
+              <span className="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                Total: ₹{totalCost}
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-300 flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5 text-sky-400" /> Choose Approved Buyer
+                </span>
+                <select
+                  value={activeBuyer?.uid || ''}
+                  onChange={(e) => setSelectedBuyerUid(e.target.value)}
+                  className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-white"
+                >
+                  {approvedBuyers.length === 0 ? (
+                    <option value="">-- Pehle Buyer Approve karein --</option>
+                  ) : (
+                    approvedBuyers.map((b) => (
+                      <option key={b.uid} value={b.uid}>
+                        {b.userName} ({b.userEmail})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-300 block">
+                  No. of Gmails (₹{effectiveRate} × {qty} = ₹{totalCost})
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[5, 10, 25, 50, 100].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setQty(n)}
+                      className={`px-2.5 py-1.5 rounded font-bold cursor-pointer ${
+                        qty === n ? 'bg-sky-600 text-white' : 'bg-[#030a17] border border-slate-700 text-slate-200'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={qty}
+                    onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-16 px-2 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl overflow-hidden border border-slate-300/80 bg-[#f8fafc] text-slate-900 shadow-xl">
+              <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-white text-[#072654] font-black text-xs flex items-center justify-center">
+                    OE
+                  </div>
+                  <div>
+                    <div className="font-extrabold text-xs flex items-center gap-1.5">
+                      {activeBuyer ? `${activeBuyer.userName} • ${qty} Gmails` : 'Buyer Payment Checkout'}
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9.5px] font-bold">
+                        Trusted Checkout
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono text-sky-200">
+                      {session ? `${session.orderId} • Timer ${countdown}` : `${upiId} • ₹${effectiveRate}/Gmail`}
+                    </div>
                   </div>
                 </div>
-              );
-            })}
+                <div className="text-right">
+                  <div className="text-lg font-black">₹{session ? session.amount.toFixed(2) : totalCost}</div>
+                </div>
+              </div>
+
+              <div className="p-3.5 grid sm:grid-cols-12 gap-3 items-center bg-white">
+                <div className="sm:col-span-5 text-center space-y-1.5">
+                  {qrUrl ? (
+                    <img src={qrUrl} alt="Gateway QR" className="w-36 h-36 mx-auto rounded-xl border border-slate-200 p-1" />
+                  ) : null}
+                  <div className="flex items-center justify-center flex-wrap gap-1">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#5f259f]/10 text-[#5f259f] text-[9.5px] font-extrabold">PhonePe</span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-700 text-[9.5px] font-extrabold">GPay</span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 text-[9.5px] font-extrabold">Paytm</span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[9.5px] font-extrabold">FamApp</span>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-7 space-y-2.5 text-xs">
+                  {session?.status === 'PAID' ? (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center space-y-1">
+                      <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                      <div className="font-black text-emerald-800">Payment Verified! Request Sent to Admin ✅</div>
+                      <div className="text-[11px] font-mono text-emerald-700">
+                        Order: {session.orderId} • TX: {session.transactionId || 'Verified'}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={startingSession || !activeBuyer}
+                        onClick={handleStartCheckoutSession}
+                        className="w-full py-2.5 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] disabled:opacity-50 text-white font-extrabold inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        {startingSession
+                          ? 'Creating Session...'
+                          : session
+                          ? `New Checkout Session (₹${totalCost})`
+                          : `Start Live Payment Gateway (₹${totalCost})`}
+                      </button>
+                      {session && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={session.upiLink}
+                            className="flex-1 py-2 px-3 rounded-lg bg-slate-900 text-white font-bold inline-flex items-center justify-center gap-1"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Pay Now
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => pollSessionNow(session)}
+                            className="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" /> Check Status
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(session.upiLink);
+                              onToast('UPI link copied!');
+                            }}
+                            className="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" /> Copy
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+
+          <div className="oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-amber-400" />
+                Buyer Payment Requests → Admin Verification &amp; Gmail Assign ({buyerOrders.length})
+              </h2>
+              <span className="text-[11px] text-amber-300 font-bold">
+                Pending Admin Action: {pendingOrders.length} • Pool Ready: {availableApprovedGmails.length}
+              </span>
+            </div>
+
+            {buyerOrders.length === 0 ? (
+              <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
+                Abhi koi Buyer Payment Order nahi aaya hai.
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                {buyerOrders.map((ord) => {
+                  const buyerObj = buyerProfiles.find((b) => b.uid === ord.buyerUid);
+                  const canAssign = availableApprovedGmails.length >= ord.qtyRequested;
+                  return (
+                    <div
+                      key={ord.id}
+                      className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-3 ${
+                        ord.status === 'Pending'
+                          ? 'border-amber-400/50 bg-amber-950/20'
+                          : 'border-slate-800 bg-[#030a17]'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                          <span>{ord.buyerName}</span>
+                          <span className="text-emerald-400">
+                            {ord.qtyRequested} Gmails • ₹{ord.totalPaidInr}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                            {ord.gatewayPaid ? 'Gateway Paid ✅' : 'Screenshot + UTR'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-sky-300">
+                          UTR/TX: {ord.utrNumber}
+                          {ord.gatewayOrderId ? ` • Session: ${ord.gatewayOrderId}` : ''} • {ord.buyerEmail}
+                        </div>
+                        <div className="text-[10px] text-slate-400">{ord.createdAt}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {ord.status === 'Pending' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={orderBusyId === ord.id || !buyerObj}
+                              onClick={async () => {
+                                if (!buyerObj) {
+                                  onToast('Buyer profile missing!');
+                                  return;
+                                }
+                                if (!canAssign) {
+                                  onToast(`Pool me sirf ${availableApprovedGmails.length} Gmails bache hain.`);
+                                  return;
+                                }
+                                setOrderBusyId(ord.id);
+                                try {
+                                  await onApproveBuyerOrder(
+                                    ord,
+                                    buyerObj,
+                                    availableApprovedGmails.slice(0, ord.qtyRequested)
+                                  );
+                                } finally {
+                                  setOrderBusyId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-extrabold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {orderBusyId === ord.id ? 'Assigning...' : `Verify & Assign ${ord.qtyRequested} Gmails`}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={orderBusyId === ord.id}
+                              onClick={async () => {
+                                const reason = window.prompt('Reject reason:', 'Payment match nahi hua') ?? '';
+                                if (!reason.trim()) return;
+                                setOrderBusyId(ord.id);
+                                try {
+                                  await onRejectBuyerOrder(ord.id, reason.trim());
+                                } finally {
+                                  setOrderBusyId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" /> Reject
+                            </button>
+                          </>
+                        ) : (
+                          <span
+                            className={`px-2.5 py-1 rounded text-[11px] font-bold ${
+                              ord.status === 'Approved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                            }`}
+                          >
+                            {ord.status}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Proof Modal */}
+      {proofPreview && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setProofPreview(null)}
+        >
+          <div
+            className="max-w-lg w-full bg-[#060d1b] border border-sky-400/40 rounded-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white flex items-center gap-1.5">
+                <IndianRupee className="w-4 h-4 text-emerald-400" /> Payment / Complaint Proof
+              </span>
+              <button
+                type="button"
+                onClick={() => setProofPreview(null)}
+                className="p-1.5 rounded bg-slate-800 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img src={proofPreview} alt="Proof" className="w-full max-h-[70vh] object-contain rounded-xl bg-black" />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+
+// Keep Lock reference cleanly
+void Lock;

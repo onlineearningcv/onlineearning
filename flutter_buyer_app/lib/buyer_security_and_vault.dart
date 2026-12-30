@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
@@ -74,190 +75,6 @@ String sha256BuyerHex(String input) {
     h[7] = (h[7] + hh) & 0xffffffff;
   }
   return h.map((v) => v.toRadixString(16).padLeft(8, '0')).join();
-}
-
-// ----------------------------------------------------------------------------
-// Gate 1C: One-Time Admin Verification Code Gate (Protects Approved Buyer)
-// ----------------------------------------------------------------------------
-class BuyerAdminOtpGate extends StatefulWidget {
-  final String uid;
-  final Map<String, dynamic> profile;
-  final VoidCallback onVerified;
-  final VoidCallback onLogout;
-  const BuyerAdminOtpGate({
-    super.key,
-    required this.uid,
-    required this.profile,
-    required this.onVerified,
-    required this.onLogout,
-  });
-
-  @override
-  State<BuyerAdminOtpGate> createState() => _BuyerAdminOtpGateState();
-}
-
-class _BuyerAdminOtpGateState extends State<BuyerAdminOtpGate> {
-  final _otpCtrl = TextEditingController();
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _otpCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _verifyOneTimeCode() async {
-    final entered = _otpCtrl.text.trim();
-    if (entered.length < 4) {
-      setState(() => _error = 'Admin se mila 6-Digit One-Time Code daalein.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final salt = (widget.profile['adminOtpSalt'] ?? '').toString();
-      final storedHash = (widget.profile['adminOtpHash'] ?? '').toString();
-      final storedCode = (widget.profile['adminOtpCode'] ?? '').toString();
-
-      bool ok = false;
-      if (salt.isNotEmpty && storedHash.isNotEmpty) {
-        ok = sha256BuyerHex('$salt:$_kBuyerVaultPepper:$entered') == storedHash;
-      }
-      if (!ok && storedCode.isNotEmpty && entered == storedCode.trim()) {
-        ok = true;
-      }
-      if (!ok) {
-        if (mounted) setState(() => _error = '❌ Galat One-Time Admin Code! Admin se sahi code lein.');
-        return;
-      }
-
-      final now = DateTime.now().toIso8601String().substring(0, 16).replaceAll('T', ' ');
-      final patch = {
-        'adminOtpRequired': false,
-        'adminOtpVerified': true,
-        'adminOtpVerifiedAt': now,
-        'adminOtpCode': '',
-        'adminOtpSalt': '',
-        'adminOtpHash': '',
-        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-      };
-      try {
-        await FirebaseFirestore.instance.collection('buyerProfiles').doc(widget.uid).set(
-          {...patch, 'updatedAt': FieldValue.serverTimestamp()},
-          SetOptions(merge: true),
-        );
-      } catch (_) {}
-      try {
-        final tok = await FirebaseAuth.instance.currentUser?.getIdToken();
-        final q = tok != null && tok.isNotEmpty ? '?auth=${Uri.encodeComponent(tok)}' : '';
-        await http.patch(
-          Uri.parse('${BuyerFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerProfiles/${widget.uid}.json$q'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(patch),
-        );
-      } catch (_) {}
-
-      widget.onVerified();
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Verification error: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF070D1A),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 380),
-              padding: const EdgeInsets.all(26),
-              decoration: BoxDecoration(
-                color: const Color(0xFF131C31),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.55)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 62,
-                    height: 62,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
-                    ),
-                    child: const Icon(Icons.verified_user, color: Color(0xFFF59E0B), size: 32),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'One-Time Admin Verification',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w900, color: Colors.white),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Buyer protection active hai. Login unlock karne ke liye Admin se mila 6-Digit One-Time Verification Code daalein.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                  const SizedBox(height: 16),
-                  if (_error != null) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEF4444).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12)),
-                    ),
-                  ],
-                  TextField(
-                    controller: _otpCtrl,
-                    keyboardType: TextInputType.number,
-                    maxLength: 8,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(letterSpacing: 6, fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      hintText: '6-Digit Code',
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.04),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
-                      onPressed: _busy ? null : _verifyOneTimeCode,
-                      child: Text(_busy ? 'Verifying...' : 'Verify 1-Time Admin Code', style: const TextStyle(fontWeight: FontWeight.w800)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton(
-                    onPressed: widget.onLogout,
-                    child: const Text('Logout', style: TextStyle(color: Colors.white54, fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 // ----------------------------------------------------------------------------
@@ -529,7 +346,7 @@ class BuyerCopyOnlyVaultScreen extends StatefulWidget {
 }
 
 class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
-  int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25)
+  int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25), 2 = Payments & Help
   String _lastCopiedKey = '';
 
   // Buy Gmails (₹25/Gmail) & Gateway state
@@ -544,11 +361,31 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
   String _gwStatus = '';
   Timer? _gwPollTimer;
 
+  // Payment Complaints state
+  String _cmpTxnId = '';
+  String _cmpReason = 'Amount Debited from Bank, Payment Failed';
+  final _cmpOtherCtrl = TextEditingController();
+  final _cmpMsgCtrl = TextEditingController();
+  String _cmpProofB64 = '';
+  bool _cmpBusy = false;
+
+  static const List<String> _kPaymentComplaintReasons = [
+    'Amount Debited from Bank, Payment Failed',
+    'Paid via UPI / QR, Verification Still Pending',
+    'Gateway Session Expired After Payment',
+    'Double Payment / Extra Amount Deducted',
+    'Buyer Upgrade Fee (₹15) Paid, Account Not Upgraded',
+    'Refund Not Received',
+    'Other',
+  ];
+
   @override
   void dispose() {
     _gwPollTimer?.cancel();
     _utrCtrl.dispose();
     _noteCtrl.dispose();
+    _cmpOtherCtrl.dispose();
+    _cmpMsgCtrl.dispose();
     super.dispose();
   }
 
@@ -569,6 +406,64 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     );
   }
 
+  String _nowLabel() {
+    final now = DateTime.now();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    return '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $h12:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'pm' : 'am'}';
+  }
+
+  Future<void> _upsertPaymentTxn({
+    required String txId,
+    required String purpose,
+    required String purposeLabel,
+    required double amount,
+    required String status,
+    required String method,
+    String gatewayOrderId = '',
+    String gatewayTxId = '',
+    String utrNumber = '',
+    String note = '',
+  }) async {
+    final ms = DateTime.now().millisecondsSinceEpoch;
+    final stamp = _nowLabel();
+    final rec = <String, dynamic>{
+      'id': txId,
+      'userId': widget.uid,
+      'userName': widget.buyerName,
+      'userEmail': widget.buyerEmail,
+      'purpose': purpose,
+      'purposeLabel': purposeLabel,
+      'amount': double.parse(amount.toStringAsFixed(2)),
+      'status': status,
+      'method': method,
+      if (gatewayOrderId.isNotEmpty) 'gatewayOrderId': gatewayOrderId,
+      if (gatewayTxId.isNotEmpty) 'gatewayTxId': gatewayTxId,
+      if (utrNumber.isNotEmpty) 'utrNumber': utrNumber,
+      if (note.isNotEmpty) 'note': note,
+      'createdAt': stamp,
+      if (status == 'Paid') 'paidAt': stamp,
+      'updatedAtMs': ms,
+    };
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.uid)
+          .collection('private')
+          .doc('paymentTxns')
+          .set({'items': {txId: rec}, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+    } catch (_) {}
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
+      await http.put(
+        Uri.parse('${BuyerFirebaseOptions.rtdbBaseUrl}/earningPlatform/users/${widget.uid}/paymentTxns/$txId.json$q'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(rec),
+      );
+    } catch (_) {}
+  }
+
   Future<void> _submitOrderToAdmin({
     required int qty,
     required int unitPrice,
@@ -580,10 +475,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     final ms = DateTime.now().millisecondsSinceEpoch;
     final id = 'ORD-$ms-${Random().nextInt(9000) + 1000}';
     final total = qty * unitPrice;
-    final now = DateTime.now();
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
-    final stamp = '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $h12:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'pm' : 'am'}';
+    final stamp = _nowLabel();
 
     final body = {
       'buyerUid': widget.uid,
@@ -616,17 +508,25 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         body: jsonEncode(body),
       );
     } catch (_) {}
+
+    await _upsertPaymentTxn(
+      txId: (gatewayOrderId != null && gatewayOrderId.isNotEmpty) ? 'TX-$gatewayOrderId' : 'TX-$id',
+      purpose: 'gmail_order',
+      purposeLabel: 'Buy $qty Approved Gmails (Order $id)',
+      amount: total.toDouble(),
+      status: gatewayPaid ? 'Paid' : 'Pending',
+      method: gatewayPaid ? 'FamApp Gateway (Auto)' : 'Manual UPI / UTR',
+      gatewayOrderId: gatewayOrderId ?? '',
+      gatewayTxId: gatewayTxId ?? '',
+      utrNumber: utr,
+      note: _noteCtrl.text.trim(),
+    );
   }
 
   Future<void> _startGatewayPay(String gatewayUrl, int unitPrice) async {
-    final cleanGw = gatewayUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final rawGw = gatewayUrl.trim().isNotEmpty ? gatewayUrl.trim() : 'https://onlineearning-portal.onrender.com';
+    final cleanGw = rawGw.replaceAll(RegExp(r'/+$'), '');
     final total = _buyQty * unitPrice;
-    if (cleanGw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Gateway URL configured nahi hai — UPI pay karke UTR submit karein.')),
-      );
-      return;
-    }
     setState(() => _gwBusy = true);
     try {
       final res = await http
@@ -640,7 +540,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
               'deviceId': widget.uid,
             }),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 10));
       final json = jsonDecode(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300 && json['ok'] == true && json['order'] != null) {
         final ord = json['order'];
@@ -653,6 +553,16 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
           _gwAmount = amt;
           _gwStatus = 'PENDING';
         });
+        await _upsertPaymentTxn(
+          txId: 'TX-$oid',
+          purpose: 'gmail_order',
+          purposeLabel: 'Buy $_buyQty Approved Gmails',
+          amount: amt,
+          status: 'Pending',
+          method: 'FamApp Gateway',
+          gatewayOrderId: oid,
+          note: 'Gateway UPI session initiated',
+        );
         _gwPollTimer?.cancel();
         _gwPollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
           try {
@@ -675,16 +585,48 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!')),
               );
+            } else if (pj['ok'] == true && (pj['status'] == 'EXPIRED' || pj['status'] == 'FAILED')) {
+              _gwPollTimer?.cancel();
+              final failSt = pj['status'] == 'EXPIRED' ? 'Expired' : 'Failed';
+              if (mounted) setState(() => _gwStatus = pj['status'].toString());
+              await _upsertPaymentTxn(
+                txId: 'TX-$oid',
+                purpose: 'gmail_order',
+                purposeLabel: 'Buy $_buyQty Approved Gmails',
+                amount: amt,
+                status: failSt,
+                method: 'FamApp Gateway',
+                gatewayOrderId: oid,
+                note: 'Gateway returned ${pj['status']} (If bank debited, raise a Payment Complaint)',
+              );
             }
           } catch (_) {}
         });
         await launchUrl(Uri.parse(ulink), mode: LaunchMode.externalApplication);
       } else {
+        await _upsertPaymentTxn(
+          txId: 'TX-FAIL-${DateTime.now().millisecondsSinceEpoch}',
+          purpose: 'gmail_order',
+          purposeLabel: 'Buy $_buyQty Approved Gmails',
+          amount: total.toDouble(),
+          status: 'Failed',
+          method: 'FamApp Gateway',
+          note: 'Gateway session could not start',
+        );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway session start nahi ho saka.')));
         }
       }
     } catch (_) {
+      await _upsertPaymentTxn(
+        txId: 'TX-ERR-${DateTime.now().millisecondsSinceEpoch}',
+        purpose: 'gmail_order',
+        purposeLabel: 'Buy $_buyQty Approved Gmails',
+        amount: total.toDouble(),
+        status: 'Failed',
+        method: 'FamApp Gateway',
+        note: 'Gateway offline / timeout',
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway offline — manual UPI pay karke UTR daalein.')));
       }
@@ -701,7 +643,9 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         final unitPrice = ((cfg['unitPriceInr'] as num?)?.toInt() ?? 25).clamp(1, 5000);
         final upiId = (cfg['upiId'] ?? '8544253547@fam').toString();
         final payee = (cfg['payeeName'] ?? 'Sunny121521').toString();
-        final gwUrl = (cfg['gatewayUrl'] ?? '').toString();
+        final gwUrl = (cfg['gatewayUrl'] ?? '').toString().trim().isNotEmpty
+            ? (cfg['gatewayUrl'] ?? '').toString()
+            : 'https://onlineearning-portal.onrender.com';
         final gwActive = cfg['gatewayEnabled'] != false && gwUrl.trim().isNotEmpty;
         final total = _buyQty * unitPrice;
         final fallbackUpi = 'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=${Uri.encodeComponent(payee)}&am=$total&cu=INR&tn=${Uri.encodeComponent('Buy $_buyQty Gmails')}';
@@ -780,10 +724,39 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
                     children: [
                       Text('Session: $_gwOrderId • Amount: ₹${(_gwAmount ?? total).toStringAsFixed(2)} • $_gwStatus', style: const TextStyle(fontWeight: FontWeight.w800)),
                       if (_gwStatus != 'PAID' && _gwUpiLink != null)
-                        TextButton.icon(
-                          onPressed: () => launchUrl(Uri.parse(_gwUpiLink!), mode: LaunchMode.externalApplication),
-                          icon: const Icon(Icons.open_in_new, size: 16),
-                          label: const Text('Re-open UPI Payment App'),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            TextButton.icon(
+                              onPressed: () => launchUrl(Uri.parse(_gwUpiLink!), mode: LaunchMode.externalApplication),
+                              icon: const Icon(Icons.open_in_new, size: 16),
+                              label: const Text('Re-open UPI App'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () async {
+                                final oid = _gwOrderId!;
+                                _gwPollTimer?.cancel();
+                                await _upsertPaymentTxn(
+                                  txId: 'TX-$oid',
+                                  purpose: 'gmail_order',
+                                  purposeLabel: 'Buy $_buyQty Approved Gmails',
+                                  amount: (_gwAmount ?? total).toDouble(),
+                                  status: 'Failed',
+                                  method: 'FamApp Gateway',
+                                  gatewayOrderId: oid,
+                                  note: 'Buyer reported payment failed / deducted',
+                                );
+                                if (!mounted) return;
+                                setState(() {
+                                  _gwStatus = 'FAILED';
+                                  _cmpTxnId = 'TX-$oid';
+                                  _tabIndex = 2;
+                                });
+                              },
+                              icon: const Icon(Icons.report_problem, size: 16, color: Color(0xFFF43F5E)),
+                              label: const Text('Payment Failed? Complain', style: TextStyle(color: Color(0xFFF43F5E))),
+                            ),
+                          ],
                         ),
                     ],
                   ),
@@ -907,6 +880,394 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     );
   }
 
+  Future<void> _pickComplaintProof() async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 900, imageQuality: 70);
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      final dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      if (dataUrl.length > 155000) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Image size badi hai — chhoti screenshot select karein.')),
+          );
+        }
+        return;
+      }
+      if (mounted) setState(() => _cmpProofB64 = dataUrl);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Image pick error: $e')));
+      }
+    }
+  }
+
+  Future<void> _submitPaymentComplaint(List<Map<String, dynamic>> txList) async {
+    final msg = _cmpMsgCtrl.text.trim();
+    if (msg.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Apni payment problem kam se kam 6 characters me likhein.')));
+      return;
+    }
+    if (_cmpReason == 'Other' && _cmpOtherCtrl.text.trim().length < 3) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Other reason me apni issue summary likhein.')));
+      return;
+    }
+    setState(() => _cmpBusy = true);
+    try {
+      final pickedTx = txList.where((t) => t['id'].toString() == _cmpTxnId).firstOrNull;
+      final finalReason = _cmpReason == 'Other' ? 'Other: ${_cmpOtherCtrl.text.trim()}' : _cmpReason;
+      final id = 'PAYCMP-${DateTime.now().millisecondsSinceEpoch}';
+      final subject = pickedTx != null
+          ? 'Payment Issue: ₹${pickedTx['amount'] ?? ''} (${pickedTx['status'] ?? ''})'
+          : 'Payment Issue: $finalReason'.substring(0, ('Payment Issue: $finalReason').length.clamp(0, 100));
+      final body = <String, dynamic>{
+        'id': id,
+        'userId': widget.uid,
+        'userName': widget.buyerName,
+        'category': 'Payment: $finalReason',
+        'subject': subject,
+        'message': msg,
+        'status': 'Open',
+        'createdLabel': _nowLabel(),
+        'complaintKind': 'payment',
+        if (pickedTx != null) 'paymentTxnId': pickedTx['id'].toString(),
+        if (pickedTx != null && (pickedTx['gatewayOrderId'] ?? '').toString().isNotEmpty)
+          'paymentOrderId': pickedTx['gatewayOrderId'].toString(),
+        if (pickedTx != null) 'paymentAmount': (pickedTx['amount'] as num?)?.toDouble() ?? 0,
+        if (pickedTx != null) 'paymentStatus': (pickedTx['status'] ?? '').toString(),
+        'paymentReason': _cmpReason,
+        if (_cmpReason == 'Other') 'otherReasonText': _cmpOtherCtrl.text.trim(),
+        if (pickedTx != null && (pickedTx['utrNumber'] ?? '').toString().isNotEmpty)
+          'paymentUtr': pickedTx['utrNumber'].toString(),
+        if (_cmpProofB64.isNotEmpty) 'proofImage': _cmpProofB64,
+      };
+      await FirebaseFirestore.instance.collection('complaints').doc(id).set({
+        ...body,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
+        await http.put(
+          Uri.parse('${BuyerFirebaseOptions.rtdbBaseUrl}/earningPlatform/complaints/$id.json$q'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        );
+      } catch (_) {}
+      if (!mounted) return;
+      _cmpMsgCtrl.clear();
+      _cmpOtherCtrl.clear();
+      setState(() => _cmpProofB64 = '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Payment Complaint ($id) Admin ko bhej di gayi hai!')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Complaint submit failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _cmpBusy = false);
+    }
+  }
+
+  Widget _buildPaymentsAndComplaintsTab() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.uid)
+          .collection('private')
+          .doc('paymentTxns')
+          .snapshots(),
+      builder: (context, txSnap) {
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('buyerOrders').where('buyerUid', isEqualTo: widget.uid).snapshots(),
+          builder: (context, ordSnap) {
+            final Map<String, Map<String, dynamic>> merged = {};
+            final rawItems = txSnap.data?.data()?['items'];
+            if (rawItems is Map) {
+              rawItems.forEach((k, v) {
+                if (v is Map) merged[k.toString()] = {...v.cast<String, dynamic>(), 'id': k.toString()};
+              });
+            }
+            for (final d in (ordSnap.data?.docs ?? [])) {
+              final o = d.data();
+              final gwOid = (o['gatewayOrderId'] ?? '').toString();
+              final hasMatch = merged.values.any((t) =>
+                  (gwOid.isNotEmpty && t['gatewayOrderId'] == gwOid) || t['id'] == 'TX-${d.id}');
+              if (!hasMatch) {
+                final st = (o['status'] ?? 'Pending').toString();
+                final mapped = st == 'Approved' || o['gatewayPaid'] == true ? 'Paid' : (st == 'Rejected' ? 'Failed' : 'Pending');
+                merged['ORD-${d.id}'] = {
+                  'id': 'ORD-${d.id}',
+                  'purposeLabel': 'Buy ${o['qtyRequested'] ?? 0} Approved Gmails',
+                  'amount': (o['totalPaidInr'] as num?)?.toDouble() ?? 0,
+                  'status': mapped,
+                  'method': o['gatewayPaid'] == true ? 'FamApp Gateway' : 'Manual UPI',
+                  'gatewayOrderId': gwOid,
+                  'utrNumber': (o['utrNumber'] ?? '').toString(),
+                  'createdAt': (o['createdAt'] ?? '').toString(),
+                  'updatedAtMs': (o['updatedAtMs'] as num?)?.toInt() ?? 0,
+                };
+              }
+            }
+            final txList = merged.values.toList()
+              ..sort((a, b) => ((b['updatedAtMs'] as num?)?.toInt() ?? 0).compareTo((a['updatedAtMs'] as num?)?.toInt() ?? 0));
+
+            final paidTotal = txList
+                .where((t) => t['status'] == 'Paid')
+                .fold<double>(0, (s, t) => s + ((t['amount'] as num?)?.toDouble() ?? 0));
+            final failCount = txList.where((t) => t['status'] == 'Failed' || t['status'] == 'Expired').length;
+
+            final selectedValid = txList.any((t) => t['id'].toString() == _cmpTxnId) ? _cmpTxnId : '';
+
+            return ListView(
+              padding: const EdgeInsets.all(14),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF064E3B).withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.4)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Total Paid', style: TextStyle(fontSize: 10.5, color: Color(0xFF6EE7B7))),
+                            Text('₹${paidTotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF7F1D1D).withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFF43F5E).withValues(alpha: 0.4)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Failed / Expired', style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5))),
+                            Text('$failCount txns', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                const Text('My Payment History (Paid, Pending & Failed)', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF38BDF8))),
+                const SizedBox(height: 6),
+                if (txList.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text('Koi payment attempt abhi record nahi hua hai.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  )
+                else
+                  ...txList.map((t) {
+                    final st = (t['status'] ?? 'Pending').toString();
+                    final c = st == 'Paid'
+                        ? const Color(0xFF10B981)
+                        : (st == 'Failed' || st == 'Expired' || st == 'Cancelled'
+                            ? const Color(0xFFF43F5E)
+                            : const Color(0xFFF59E0B));
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: const Color(0xFF131C31), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFF22304D))),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${t['purposeLabel'] ?? 'Payment'} • ₹${t['amount'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                                Text('${t['id']} • ${t['method'] ?? ''}', style: const TextStyle(fontSize: 10.5, color: Colors.white60)),
+                                if ((t['utrNumber'] ?? '').toString().isNotEmpty)
+                                  Text('UTR: ${t['utrNumber']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF6EE7B7))),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(st, style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 11.5)),
+                              TextButton(
+                                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(60, 26)),
+                                onPressed: () => setState(() => _cmpTxnId = t['id'].toString()),
+                                child: const Text('Complain', style: TextStyle(fontSize: 11, color: Color(0xFFF59E0B))),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF131C31),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.report_problem, color: Color(0xFFF59E0B), size: 18),
+                          SizedBox(width: 6),
+                          Text('Raise Payment-Related Complaint', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: selectedValid,
+                        isExpanded: true,
+                        dropdownColor: const Color(0xFF0F172A),
+                        decoration: InputDecoration(
+                          labelText: 'Choose Transaction',
+                          filled: true,
+                          fillColor: const Color(0xFF070D1A),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        items: [
+                          const DropdownMenuItem(value: '', child: Text('-- Not Listed / General Payment Issue --', style: TextStyle(fontSize: 12))),
+                          ...txList.map((t) => DropdownMenuItem(
+                                value: t['id'].toString(),
+                                child: Text('₹${t['amount']} [${t['status']}] ${t['purposeLabel']}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                              )),
+                        ],
+                        onChanged: (v) => setState(() => _cmpTxnId = v ?? ''),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        value: _cmpReason,
+                        isExpanded: true,
+                        dropdownColor: const Color(0xFF0F172A),
+                        decoration: InputDecoration(
+                          labelText: 'Issue Reason',
+                          filled: true,
+                          fillColor: const Color(0xFF070D1A),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        items: _kPaymentComplaintReasons
+                            .map((r) => DropdownMenuItem(value: r, child: Text(r, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))))
+                            .toList(),
+                        onChanged: (v) => setState(() => _cmpReason = v ?? _kPaymentComplaintReasons.first),
+                      ),
+                      if (_cmpReason == 'Other') ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _cmpOtherCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Explain Other Reason *',
+                            filled: true,
+                            fillColor: const Color(0xFF070D1A),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _cmpMsgCtrl,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          labelText: 'Explain Problem (Amount, Bank, Time, UTR) *',
+                          filled: true,
+                          fillColor: const Color(0xFF070D1A),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _pickComplaintProof,
+                              icon: const Icon(Icons.upload_file, size: 17),
+                              label: Text(_cmpProofB64.isEmpty ? 'Attach Screenshot Proof' : 'Proof Attached ✅'),
+                            ),
+                          ),
+                          if (_cmpProofB64.isNotEmpty)
+                            IconButton(
+                              onPressed: () => setState(() => _cmpProofB64 = ''),
+                              icon: const Icon(Icons.close, color: Color(0xFFF43F5E)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF59E0B), foregroundColor: const Color(0xFF070D1A)),
+                          onPressed: _cmpBusy ? null : () => _submitPaymentComplaint(txList),
+                          child: Text(_cmpBusy ? 'Submitting...' : 'Submit Payment Complaint', style: const TextStyle(fontWeight: FontWeight.w900)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text('My Complaints Status', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF38BDF8))),
+                const SizedBox(height: 6),
+                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirebaseFirestore.instance.collection('complaints').where('userId', isEqualTo: widget.uid).snapshots(),
+                  builder: (_, cSnap) {
+                    final list = (cSnap.data?.docs ?? []).map((d) => {...d.data(), 'id': d.id}).toList()
+                      ..sort((a, b) => b['id'].toString().compareTo(a['id'].toString()));
+                    if (list.isEmpty) {
+                      return const Text('Abhi koi payment complaint submit nahi hui.', style: TextStyle(color: Colors.white54, fontSize: 12));
+                    }
+                    return Column(
+                      children: list.map((c) {
+                        final st = (c['status'] ?? 'Open').toString();
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(color: const Color(0xFF131C31), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFF22304D))),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(child: Text((c['subject'] ?? c['category'] ?? 'Complaint').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5))),
+                                  Text(st, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11, color: st == 'Resolved' ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                              if ((c['reply'] ?? '').toString().isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text('Admin Reply: ${c['reply']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF6EE7B7))),
+                              ],
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -935,9 +1296,14 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.vpn_key), label: 'My Vault'),
           BottomNavigationBarItem(icon: Icon(Icons.shopping_bag), label: 'Buy Gmails (₹25)'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Payments & Help'),
         ],
       ),
-      body: _tabIndex == 1 ? _buildBuyGmailsTab() : Column(
+      body: _tabIndex == 1
+          ? _buildBuyGmailsTab()
+          : _tabIndex == 2
+              ? _buildPaymentsAndComplaintsTab()
+              : Column(
         children: [
           Container(
             width: double.infinity,

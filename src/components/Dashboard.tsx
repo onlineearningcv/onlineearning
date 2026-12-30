@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CheckSquare,
   Copy,
+  CreditCard,
   History,
   Home,
   LogOut,
@@ -34,6 +35,7 @@ import type {
   BuyerStoreConfig,
   ComplaintTicket,
   DashboardTab,
+  PaymentTransactionRecord,
   ReferralEntry,
   SavedPaymentDetails,
   SpecialTaskConfig,
@@ -48,6 +50,7 @@ import { stripIndianPrefix } from './AuthPortal';
 import { BrandMark } from './BrandMark';
 import { BuyerDesk } from './BuyerDesk';
 import { AffiliateSection, ReferSection, SupportSection } from './CommunitySections';
+import { PaymentUserPortal } from './PaymentUserPortal';
 import { SpecialLoginUserView } from './SpecialLoginUserView';
 import { TaskWorkspace } from './TaskWorkspace';
 import { WalletSection, type MethodAvailability } from './WalletSection';
@@ -66,6 +69,7 @@ interface DashboardProps {
   buyerGmails?: BuyerGmailRecord[];
   buyerStoreConfig?: BuyerStoreConfig;
   buyerOrders?: BuyerOrderRecord[];
+  paymentTransactions?: PaymentTransactionRecord[];
   specialConfig: SpecialTaskConfig;
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
@@ -119,14 +123,42 @@ interface DashboardProps {
     views: number;
   }) => void;
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
-  onRequestBuyerUpgrade?: (pin12: string, note: string) => Promise<string | null>;
+  onRequestBuyerUpgrade?: (
+    pin12: string,
+    note: string,
+    feePayment?: {
+      feeAmount: number;
+      utrNumber: string;
+      screenshotDataUrl?: string;
+      gatewayOrderId?: string;
+      gatewayTxId?: string;
+      gatewayPaid?: boolean;
+    }
+  ) => Promise<string | null>;
   onSetupBuyerPinFirstTime?: (pin12: string) => Promise<string | null>;
   onSubmitBuyerOrder?: (payload: {
     qtyRequested: number;
     utrNumber: string;
     screenshotDataUrl: string;
+    gatewayOrderId?: string;
+    gatewayTxId?: string;
+    gatewayPaid?: boolean;
     note?: string;
   }) => Promise<string | null>;
+  onRecordPaymentTxn?: (
+    tx: Omit<PaymentTransactionRecord, 'createdAt' | 'updatedAtMs'>
+  ) => Promise<void>;
+  onSubmitPaymentComplaint?: (payload: {
+    paymentTxnId: string;
+    paymentOrderId?: string;
+    paymentAmount: number;
+    paymentStatus: string;
+    paymentReason: string;
+    otherReasonText?: string;
+    paymentUtr?: string;
+    message: string;
+    proofImage?: string;
+  }) => Promise<void>;
   onVerifyBuyerAdminOtp?: (enteredCode: string) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
@@ -146,6 +178,7 @@ const SIDEBAR_ITEMS: {
   { key: 'affiliate', label: 'Creator Affiliate', icon: Video },
   { key: 'refer', label: 'Refer & Earn', icon: Users },
   { key: 'buyer_desk', label: 'Buy Gmail (Buyer)', icon: ShoppingBag },
+  { key: 'payments', label: 'Payments & Complaints', icon: CreditCard },
   { key: 'verify_mobile', label: 'Verify Mobile (OTP)', icon: Smartphone },
   { key: 'history', label: 'History', icon: History },
   { key: 'support', label: 'Support Desk', icon: MessageSquare },
@@ -921,7 +954,22 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 props.onSetupBuyerPinFirstTime || (async () => 'PIN setup handler not ready')
               }
               onSubmitBuyerOrder={props.onSubmitBuyerOrder}
-              onVerifyAdminOtp={props.onVerifyBuyerAdminOtp}
+              onRecordPaymentTxn={props.onRecordPaymentTxn}
+              onOpenPaymentsTab={() => setTab('payments')}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'payments' && (
+            <PaymentUserPortal
+              user={user}
+              buyerProfile={props.buyerProfile ?? null}
+              buyerOrders={props.buyerOrders ?? []}
+              paymentTransactions={props.paymentTransactions ?? []}
+              complaints={props.complaints}
+              onSubmitPaymentComplaint={
+                props.onSubmitPaymentComplaint || (async () => {})
+              }
               onToast={onToast}
             />
           )}

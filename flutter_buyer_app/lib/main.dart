@@ -530,7 +530,7 @@ class _BuyerAccessGateState extends State<_BuyerAccessGate> {
                     const SizedBox(height: 8),
                     Text(
                       data == null
-                          ? 'Pehle Web Dashboard -> "Upgrade to Buyer" par 12-digit code set karke Admin se approve karwayein.'
+                          ? 'Pehle Web Dashboard -> "Upgrade to Buyer" par ₹15 One-Time Fee pay aur 12-digit code set karke Admin se approve karwayein.'
                           : status == 'Pending'
                               ? 'Aapka Buyer Upgrade Request abhi Admin review me hai.'
                               : 'Aapka Buyer access $status hai. Admin se sampark karein.',
@@ -587,20 +587,6 @@ class _BuyerAccessGateState extends State<_BuyerAccessGate> {
                 ),
               ),
             ),
-          );
-        }
-
-        // Gate 1C: One-Time Admin Verification Code
-        final needsAdminOtp = data['adminOtpVerified'] != true &&
-            (data['adminOtpRequired'] != false ||
-                (data['adminOtpHash'] ?? '').toString().isNotEmpty ||
-                (data['adminOtpCode'] ?? '').toString().isNotEmpty);
-        if (needsAdminOtp) {
-          return BuyerAdminOtpGate(
-            uid: widget.user.uid,
-            profile: data,
-            onVerified: () => setState(() {}),
-            onLogout: () => FirebaseAuth.instance.signOut(),
           );
         }
 

@@ -48,6 +48,9 @@ import type {
   Mfs100FingerSample,
   NoticeCategory,
   NoticeItem,
+  PaymentTransactionRecord,
+  PaymentTxnPurpose,
+  PaymentTxnStatus,
   RecycleItem,
   ReferralEntry,
   RegisteredMfs100Finger,
@@ -1434,32 +1437,77 @@ export function subscribeComplaints(
   isAdmin: boolean,
   onData: (items: ComplaintTicket[]) => void
 ) {
-  const q = isAdmin
-    ? query(collection(db, 'complaints'), limit(100))
-    : query(collection(db, 'complaints'), where('userId', '==', uid), limit(50));
+  let active = true;
+  let fsMap: Record<string, Record<string, unknown>> = {};
+  let rtMap: Record<string, Record<string, unknown>> = {};
 
-  return onSnapshot(
+  const mapRow = (id: string, x: Record<string, unknown>): ComplaintTicket => ({
+    id,
+    userId: String(x.userId || ''),
+    userName: String(x.userName || ''),
+    category: String(x.category || ''),
+    subject: String(x.subject || ''),
+    message: String(x.message || ''),
+    status: (x.status === 'Resolved' ? 'Resolved' : 'Open') as ComplaintTicket['status'],
+    reply: x.reply ? String(x.reply) : undefined,
+    createdAt: String(x.createdLabel || x.createdAt || ''),
+    complaintKind: x.complaintKind === 'payment' ? 'payment' : 'general',
+    paymentTxnId: x.paymentTxnId ? String(x.paymentTxnId) : undefined,
+    paymentOrderId: x.paymentOrderId ? String(x.paymentOrderId) : undefined,
+    paymentAmount: x.paymentAmount !== undefined ? Number(x.paymentAmount) : undefined,
+    paymentStatus: x.paymentStatus ? String(x.paymentStatus) : undefined,
+    paymentReason: x.paymentReason ? String(x.paymentReason) : undefined,
+    otherReasonText: x.otherReasonText ? String(x.otherReasonText) : undefined,
+    paymentUtr: x.paymentUtr ? String(x.paymentUtr) : undefined,
+    proofImage: x.proofImage ? String(x.proofImage) : undefined,
+    resolutionAction: x.resolutionAction ? String(x.resolutionAction) : undefined,
+  });
+
+  const emit = () => {
+    if (!active) return;
+    const merged: Record<string, Record<string, unknown>> = { ...rtMap, ...fsMap };
+    const items = Object.entries(merged)
+      .map(([id, x]) => mapRow(id, x))
+      .filter((c) => isAdmin || c.userId === uid)
+      .sort((a, b) => b.id.localeCompare(a.id));
+    onData(items);
+  };
+
+  const pullRtdb = () => {
+    const suffix = isAdmin
+      ? 'complaints'
+      : `complaints?orderBy="userId"&equalTo="${encodeURIComponent(uid)}"`;
+    rtdbFetchJson<Record<string, Record<string, unknown>>>(suffix).then((d) => {
+      if (!active || !d || typeof d !== 'object') return;
+      rtMap = d;
+      emit();
+    });
+  };
+  pullRtdb();
+
+  const q = isAdmin
+    ? query(collection(db, 'complaints'), limit(200))
+    : query(collection(db, 'complaints'), where('userId', '==', uid), limit(80));
+
+  const unsub = onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs.map((d) => {
-        const x = d.data();
-        return {
-          id: d.id,
-          userId: String(x.userId || ''),
-          userName: String(x.userName || ''),
-          category: String(x.category || ''),
-          subject: String(x.subject || ''),
-          message: String(x.message || ''),
-          status: x.status as ComplaintTicket['status'],
-          reply: x.reply ? String(x.reply) : undefined,
-          createdAt: String(x.createdLabel || ''),
-        };
-      });
-      items.sort((a, b) => b.id.localeCompare(a.id));
-      onData(items);
+      const next: Record<string, Record<string, unknown>> = {};
+      for (const d of snap.docs) next[d.id] = d.data() as Record<string, unknown>;
+      fsMap = next;
+      emit();
     },
-    (err) => warnFirestoreListenerError(err, OperationType.LIST, 'complaints')
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.LIST, 'complaints');
+      pullRtdb();
+    }
   );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    buyerListeners.delete(pullRtdb);
+    unsub();
+  };
 }
 
 export function subscribeReferrals(
@@ -2081,26 +2129,58 @@ export async function createWithdrawalBatch(
 
 export async function createComplaintDoc(
   user: UserAccount,
-  payload: { category: string; subject: string; message: string }
+  payload: {
+    category: string;
+    subject: string;
+    message: string;
+    complaintKind?: 'general' | 'payment';
+    paymentTxnId?: string;
+    paymentOrderId?: string;
+    paymentAmount?: number;
+    paymentStatus?: string;
+    paymentReason?: string;
+    otherReasonText?: string;
+    paymentUtr?: string;
+    proofImage?: string;
+  }
 ): Promise<string> {
-  const id = sanitizeId(`TKT-${Date.now()}`);
-  try {
-    await setDoc(doc(db, 'complaints', id), {
-      id,
-      userId: user.id,
-      userName: clampStr(user.name, 80),
-      category: clampStr(payload.category, 100),
-      subject: clampStr(payload.subject, 120),
-      message: clampStr(payload.message, 1000),
-      status: 'Open',
-      createdLabel: nowLabel(),
+  const id = sanitizeId(
+    payload.complaintKind === 'payment' ? `PAYCMP-${Date.now()}` : `TKT-${Date.now()}`
+  );
+  const body = {
+    id,
+    userId: user.id,
+    userName: clampStr(user.name, 80),
+    category: clampStr(payload.category, 100),
+    subject: clampStr(payload.subject, 120),
+    message: clampStr(payload.message, 1200),
+    status: 'Open',
+    createdLabel: nowLabel(),
+    complaintKind: payload.complaintKind || 'general',
+    ...(payload.paymentTxnId ? { paymentTxnId: clampStr(payload.paymentTxnId, 80) } : {}),
+    ...(payload.paymentOrderId ? { paymentOrderId: clampStr(payload.paymentOrderId, 80) } : {}),
+    ...(payload.paymentAmount !== undefined ? { paymentAmount: Number(payload.paymentAmount) || 0 } : {}),
+    ...(payload.paymentStatus ? { paymentStatus: clampStr(payload.paymentStatus, 40) } : {}),
+    ...(payload.paymentReason ? { paymentReason: clampStr(payload.paymentReason, 120) } : {}),
+    ...(payload.otherReasonText ? { otherReasonText: clampStr(payload.otherReasonText, 240) } : {}),
+    ...(payload.paymentUtr ? { paymentUtr: clampStr(payload.paymentUtr, 80) } : {}),
+    ...(payload.proofImage ? { proofImage: String(payload.proofImage).slice(0, 160000) } : {}),
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`complaints/${id}`, 'PUT', body),
+    setDoc(doc(db, 'complaints', id), {
+      ...body,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
-    return id;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `complaints/${id}`);
+    })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) {
+    throw new Error('Could not submit complaint ticket.');
   }
+  notifyBuyerSyncListeners();
+  return id;
 }
 
 export async function createAffiliateVideoDoc(
@@ -2710,16 +2790,29 @@ export async function adminSyncOldRtdbPendingToFirestore(): Promise<{
   return { submissions: syncedSubs, withdrawals: syncedWds };
 }
 
-export async function adminResolveComplaint(ticketId: string, reply: string) {
-  try {
-    await updateDoc(doc(db, 'complaints', ticketId), {
-      status: 'Resolved',
-      reply: clampStr(reply, 1000),
+export async function adminResolveComplaint(
+  ticketId: string,
+  reply: string,
+  resolutionAction?: string
+) {
+  const patch = {
+    status: 'Resolved',
+    reply: clampStr(reply, 1000),
+    ...(resolutionAction ? { resolutionAction: clampStr(resolutionAction, 60) } : {}),
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`complaints/${ticketId}`, 'PATCH', patch),
+    updateDoc(doc(db, 'complaints', ticketId), {
+      ...patch,
       updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `complaints/${ticketId}`);
+    })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) {
+    throw new Error('Could not update complaint ticket.');
   }
+  notifyBuyerSyncListeners();
 }
 
 export async function adminApproveAffiliateBatch(vid: AffiliateVideo) {
@@ -3435,8 +3528,13 @@ function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfi
     buyerFacePreview: x.buyerFacePreview ? String(x.buyerFacePreview) : undefined,
     buyerFaceSig: Array.isArray(x.buyerFaceSig) ? x.buyerFaceSig.map((n) => Number(n) || 0) : undefined,
     buyerFaceRegisteredAt: x.buyerFaceRegisteredAt ? String(x.buyerFaceRegisteredAt) : undefined,
-    adminOtpRequired: x.adminOtpRequired !== undefined ? Boolean(x.adminOtpRequired) : true,
-    adminOtpVerified: Boolean(x.adminOtpVerified),
+    upgradeFeePaid: x.upgradeFeePaid !== undefined ? Boolean(x.upgradeFeePaid) : undefined,
+    upgradeFeeAmount: x.upgradeFeeAmount !== undefined ? Number(x.upgradeFeeAmount) : undefined,
+    upgradeGatewayOrderId: x.upgradeGatewayOrderId ? String(x.upgradeGatewayOrderId) : undefined,
+    upgradeUtr: x.upgradeUtr ? String(x.upgradeUtr) : undefined,
+    upgradeScreenshotUrl: x.upgradeScreenshotUrl ? String(x.upgradeScreenshotUrl) : undefined,
+    adminOtpRequired: false,
+    adminOtpVerified: true,
     adminOtpVerifiedAt: x.adminOtpVerifiedAt ? String(x.adminOtpVerifiedAt) : undefined,
     adminOtpCode: x.adminOtpCode ? String(x.adminOtpCode) : undefined,
     adminOtpHash: x.adminOtpHash ? String(x.adminOtpHash) : undefined,
@@ -3693,10 +3791,19 @@ export function subscribeBuyerGmails(
 export async function requestBuyerUpgradeDoc(
   user: UserAccount,
   pin12: string,
-  note: string
+  note: string,
+  feePayment?: {
+    feeAmount: number;
+    utrNumber: string;
+    screenshotDataUrl?: string;
+    gatewayOrderId?: string;
+    gatewayTxId?: string;
+    gatewayPaid?: boolean;
+  }
 ): Promise<void> {
   const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
   const ms = Date.now();
+  const feeAmount = Math.max(1, Number(feePayment?.feeAmount ?? 15));
   const rtdbBody = {
     uid: user.id,
     userName: clampStr(user.name, 80),
@@ -3706,6 +3813,13 @@ export async function requestBuyerUpgradeDoc(
     pinConfigured: true,
     pinSalt,
     pinHash,
+    upgradeFeePaid: Boolean(feePayment?.gatewayPaid || feePayment?.utrNumber),
+    upgradeFeeAmount: feeAmount,
+    upgradeGatewayOrderId: clampStr(feePayment?.gatewayOrderId || '', 64),
+    upgradeUtr: clampStr(feePayment?.utrNumber || '', 64),
+    upgradeScreenshotUrl: String(feePayment?.screenshotDataUrl || '').slice(0, 150000),
+    adminOtpRequired: false,
+    adminOtpVerified: true,
     requestedAt: nowLabel(),
     note: clampStr(note, 200),
     assignedCount: 0,
@@ -3769,20 +3883,10 @@ export async function adminReviewOrPromoteBuyerDoc(payload: {
     }
   }
 
-  const needsOtp =
-    payload.status === 'Approved' && existingData?.adminOtpVerified !== true;
-  let otpPatch: Record<string, unknown> = {};
-  if (needsOtp && !existingData?.adminOtpHash) {
-    const code6 = String(Math.floor(100000 + Math.random() * 900000));
-    const { pinSalt, pinHash } = await createSalted12DigitPinHash(code6);
-    otpPatch = {
-      adminOtpRequired: true,
-      adminOtpVerified: false,
-      adminOtpCode: code6,
-      adminOtpSalt: pinSalt,
-      adminOtpHash: pinHash,
-    };
-  }
+  const otpPatch: Record<string, unknown> = {
+    adminOtpRequired: false,
+    adminOtpVerified: true,
+  };
 
   const nextObj: Record<string, unknown> = existingData
     ? {
@@ -4321,6 +4425,7 @@ const LS_BUYER_ORDERS_DELETED = 'oe_buyer_orders_deleted_v1';
 
 export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   unitPriceInr: 25,
+  upgradeFeeInr: 15,
   minOrderQty: 5,
   maxOrderQty: 500,
   upiId: '8544253547@fam',
@@ -4340,6 +4445,7 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
       : rawGw;
   return {
     unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? DEFAULT_BUYER_STORE_CONFIG.unitPriceInr)),
+    upgradeFeeInr: Math.max(1, Number(x.upgradeFeeInr ?? DEFAULT_BUYER_STORE_CONFIG.upgradeFeeInr ?? 15)),
     minOrderQty: Math.max(1, Number(x.minOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.minOrderQty)),
     maxOrderQty: Math.max(1, Number(x.maxOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.maxOrderQty)),
     upiId: String(x.upiId ?? DEFAULT_BUYER_STORE_CONFIG.upiId),
@@ -4438,6 +4544,7 @@ export function subscribeBuyerStoreConfig(onData: (cfg: BuyerStoreConfig) => voi
 export async function adminSaveBuyerStoreConfig(cfg: BuyerStoreConfig): Promise<void> {
   const payload = {
     unitPriceInr: Math.max(1, Math.round(Number(cfg.unitPriceInr) || 25)),
+    upgradeFeeInr: Math.max(1, Math.round(Number(cfg.upgradeFeeInr) || 15)),
     minOrderQty: Math.max(1, Math.floor(Number(cfg.minOrderQty) || 1)),
     maxOrderQty: Math.max(1, Math.floor(Number(cfg.maxOrderQty) || 500)),
     upiId: clampStr(cfg.upiId, 120),
@@ -4688,4 +4795,234 @@ export async function adminDeleteBuyerOrderDoc(orderId: string): Promise<void> {
   delete cache[orderId];
   writeLocalCacheMap(LS_BUYER_ORDERS, cache);
   notifyBuyerSyncListeners();
+}
+
+// ----------------------------------------------------------------------------
+// Unified Payment Transactions Ledger (Records ALL attempts: Paid, Failed,
+// Expired, Cancelled, Pending, Refunded — visible on User & Admin sides!)
+// Uses existing user-writable paths:
+//   RTDB: earningPlatform/users/{uid}/paymentTxns/{txId}
+//   Firestore: users/{uid}/private/paymentTxns (items map)
+// ----------------------------------------------------------------------------
+const LS_PAYMENT_TXNS = 'oe_payment_txns_v1';
+const LS_PAYMENT_TXNS_DELETED = 'oe_payment_txns_del_v1';
+const paymentTxnListeners = new Set<() => void>();
+export function notifyPaymentTxnListeners() {
+  paymentTxnListeners.forEach((fn) => fn());
+}
+
+function mapPaymentTxnRecord(id: string, x: Record<string, unknown>): PaymentTransactionRecord {
+  const st = String(x.status || 'Pending');
+  const status: PaymentTxnStatus =
+    st === 'Paid' || st === 'Failed' || st === 'Expired' || st === 'Cancelled' || st === 'Refunded'
+      ? st
+      : 'Pending';
+  const pur = String(x.purpose || 'other');
+  const purpose: PaymentTxnPurpose =
+    pur === 'buyer_upgrade' || pur === 'gmail_order' || pur === 'gateway_test' ? pur : 'other';
+  return {
+    id,
+    userId: String(x.userId || ''),
+    userName: String(x.userName || 'Member'),
+    userEmail: String(x.userEmail || ''),
+    purpose,
+    purposeLabel: String(x.purposeLabel || 'Payment'),
+    amount: Number(x.amount ?? 0),
+    status,
+    method: String(x.method || 'FamApp UPI'),
+    gatewayOrderId: x.gatewayOrderId ? String(x.gatewayOrderId) : undefined,
+    gatewayTxId: x.gatewayTxId ? String(x.gatewayTxId) : undefined,
+    utrNumber: x.utrNumber ? String(x.utrNumber) : undefined,
+    screenshotDataUrl: x.screenshotDataUrl ? String(x.screenshotDataUrl) : undefined,
+    note: x.note ? String(x.note) : undefined,
+    createdAt: String(x.createdAt || ''),
+    paidAt: x.paidAt ? String(x.paidAt) : undefined,
+    updatedAtMs: Number(x.updatedAtMs || 0),
+  };
+}
+
+export async function upsertPaymentTransactionDoc(
+  tx: Omit<PaymentTransactionRecord, 'createdAt' | 'updatedAtMs'> & {
+    createdAt?: string;
+    updatedAtMs?: number;
+  }
+): Promise<PaymentTransactionRecord> {
+  const id = sanitizeId(tx.id);
+  const ms = tx.updatedAtMs || Date.now();
+  const createdAt = tx.createdAt || nowLabel();
+  const record: PaymentTransactionRecord = {
+    id,
+    userId: tx.userId,
+    userName: clampStr(tx.userName, 80),
+    userEmail: clampStr(tx.userEmail, 160),
+    purpose: tx.purpose,
+    purposeLabel: clampStr(tx.purposeLabel, 100),
+    amount: Math.round((Number(tx.amount) || 0) * 100) / 100,
+    status: tx.status,
+    method: clampStr(tx.method, 60),
+    ...(tx.gatewayOrderId ? { gatewayOrderId: clampStr(tx.gatewayOrderId, 64) } : {}),
+    ...(tx.gatewayTxId ? { gatewayTxId: clampStr(tx.gatewayTxId, 64) } : {}),
+    ...(tx.utrNumber ? { utrNumber: clampStr(tx.utrNumber, 64) } : {}),
+    ...(tx.screenshotDataUrl ? { screenshotDataUrl: String(tx.screenshotDataUrl).slice(0, 140000) } : {}),
+    ...(tx.note ? { note: clampStr(tx.note, 220) } : {}),
+    createdAt,
+    ...(tx.paidAt ? { paidAt: clampStr(tx.paidAt, 60) } : {}),
+    updatedAtMs: ms,
+  };
+
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
+  cache[id] = record as unknown as Record<string, unknown>;
+  writeLocalCacheMap(LS_PAYMENT_TXNS, cache);
+  notifyPaymentTxnListeners();
+
+  await Promise.all([
+    rtdbRequestJson(`users/${tx.userId}/paymentTxns/${id}`, 'PUT', record),
+    setDoc(
+      doc(db, 'users', tx.userId, 'private', 'paymentTxns'),
+      {
+        items: { [id]: record },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
+  return record;
+}
+
+export async function adminUpdatePaymentTransactionDoc(
+  userId: string,
+  txId: string,
+  patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+): Promise<void> {
+  const ms = Date.now();
+  const payload: Record<string, unknown> = {
+    ...patch,
+    updatedAtMs: ms,
+  };
+  if (patch.status === 'Paid' && !patch.paidAt) {
+    payload.paidAt = nowLabel();
+  }
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
+  const next = { ...(cache[txId] || { id: txId, userId }), ...payload };
+  cache[txId] = next;
+  writeLocalCacheMap(LS_PAYMENT_TXNS, cache);
+  notifyPaymentTxnListeners();
+
+  await Promise.all([
+    rtdbRequestJson(`users/${userId}/paymentTxns/${txId}`, 'PATCH', payload),
+    setDoc(
+      doc(db, 'users', userId, 'private', 'paymentTxns'),
+      {
+        items: { [txId]: next },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
+}
+
+export async function adminDeletePaymentTransactionDoc(userId: string, txId: string): Promise<void> {
+  const ms = Date.now();
+  const delCache = readLocalCacheMap<number>(LS_PAYMENT_TXNS_DELETED);
+  delCache[txId] = ms;
+  writeLocalCacheMap(LS_PAYMENT_TXNS_DELETED, delCache);
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
+  delete cache[txId];
+  writeLocalCacheMap(LS_PAYMENT_TXNS, cache);
+  notifyPaymentTxnListeners();
+
+  await rtdbRequestJson(`users/${userId}/paymentTxns/${txId}`, 'DELETE');
+}
+
+export function subscribePaymentTransactions(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: PaymentTransactionRecord[]) => void
+) {
+  let active = true;
+  let fsMap: Record<string, Record<string, unknown>> = {};
+  let rtdbMap: Record<string, Record<string, unknown>> = {};
+
+  const emit = () => {
+    if (!active) return;
+    const delMap = readLocalCacheMap<number>(LS_PAYMENT_TXNS_DELETED);
+    const merged: Record<string, Record<string, unknown>> = {};
+    const localCache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
+
+    for (const [id, v] of Object.entries(localCache)) {
+      if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
+      if (isAdmin || String(v.userId || '') === uid) merged[id] = v;
+    }
+    for (const [id, v] of Object.entries(rtdbMap)) {
+      if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
+      const curMs = Number(merged[id]?.updatedAtMs || 0);
+      if (!merged[id] || Number(v.updatedAtMs || 0) >= curMs) merged[id] = v;
+    }
+    for (const [id, v] of Object.entries(fsMap)) {
+      if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
+      const curMs = Number(merged[id]?.updatedAtMs || 0);
+      if (!merged[id] || Number(v.updatedAtMs || 0) >= curMs) merged[id] = v;
+    }
+    writeLocalCacheMap(LS_PAYMENT_TXNS, merged);
+    const list = Object.entries(merged)
+      .map(([id, v]) => mapPaymentTxnRecord(id, v))
+      .filter((t) => isAdmin || t.userId === uid)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    onData(list);
+  };
+
+  const pullRtdb = () => {
+    const run = async () => {
+      try {
+        if (isAdmin) {
+          const allUsers = await rtdbFetchJson<Record<string, Record<string, unknown>>>('users');
+          if (!active || !allUsers) return;
+          const flat: Record<string, Record<string, unknown>> = {};
+          for (const [uId, uData] of Object.entries(allUsers)) {
+            const pMap = uData?.paymentTxns as Record<string, Record<string, unknown>> | undefined;
+            if (!pMap || typeof pMap !== 'object') continue;
+            for (const [txId, txVal] of Object.entries(pMap)) {
+              if (txVal && typeof txVal === 'object') {
+                flat[txId] = { ...txVal, userId: txVal.userId || uId };
+              }
+            }
+          }
+          rtdbMap = flat;
+          emit();
+        } else {
+          const pMap = await rtdbFetchJson<Record<string, Record<string, unknown>>>(`users/${uid}/paymentTxns`);
+          if (!active || !pMap) return;
+          rtdbMap = pMap;
+          emit();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void run();
+  };
+
+  emit();
+  pullRtdb();
+  const poll = window.setInterval(pullRtdb, 15000);
+
+  let unsubFs = () => {};
+  if (!isAdmin) {
+    unsubFs = onSnapshot(
+      doc(db, 'users', uid, 'private', 'paymentTxns'),
+      (snap) => {
+        const data = snap.exists() ? (snap.data()?.items as Record<string, Record<string, unknown>> | undefined) : undefined;
+        fsMap = data && typeof data === 'object' ? data : {};
+        emit();
+      },
+      () => pullRtdb()
+    );
+  }
+  paymentTxnListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    window.clearInterval(poll);
+    paymentTxnListeners.delete(pullRtdb);
+    unsubFs();
+  };
 }

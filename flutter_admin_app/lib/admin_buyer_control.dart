@@ -1,13 +1,9 @@
 import 'dart:convert';
-import 'dart:math';
-import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
-import 'admin_vault_and_bonus.dart';
 import 'firebase_options.dart';
 
 const Color _kBg = Color(0xFF030A17);
@@ -80,22 +76,6 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
     }
   }
 
-  Map<String, dynamic> _generateAdminOtpFields() {
-    final rng = Random.secure();
-    final code6 = (100000 + rng.nextInt(900000)).toString();
-    final saltBytes = Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
-    final salt = base64Encode(saltBytes);
-    final hash = sha256HexSync('$salt:OE-ADMIN-VAULT-2026-SEC-V3:$code6');
-    return {
-      'adminOtpRequired': true,
-      'adminOtpVerified': false,
-      'adminOtpVerifiedAt': '',
-      'adminOtpCode': code6,
-      'adminOtpSalt': salt,
-      'adminOtpHash': hash,
-    };
-  }
-
   Future<void> _reviewOrPromoteBuyer({
     required String uid,
     required String name,
@@ -109,15 +89,14 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
       final stamp = _nowStamp();
       final ms = DateTime.now().millisecondsSinceEpoch;
       final existing = widget.buyerProfiles.where((b) => (b['uid'] ?? b['id']) == uid).firstOrNull;
-      final needOtp = status == 'Approved' && existing?['adminOtpVerified'] != true && (existing?['adminOtpHash'] ?? '').toString().isEmpty;
-      final otpFields = needOtp ? _generateAdminOtpFields() : <String, dynamic>{};
       final payload = <String, dynamic>{
-        ...otpFields,
         'uid': uid,
         'userName': (existing?['userName'] ?? name).toString(),
         'userEmail': (existing?['userEmail'] ?? email).toString(),
         'userPhone': (existing?['userPhone'] ?? phone).toString(),
         'status': status,
+        'adminOtpRequired': false,
+        'adminOtpVerified': true,
         if (existing == null) 'pinConfigured': false,
         if (existing == null) 'requestedAt': stamp,
         if (existing == null) 'assignedCount': 0,
@@ -699,6 +678,13 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('${b['userName'] ?? 'User'} (${b['userEmail'] ?? ''})', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    if (b['upgradeFeePaid'] == true)
+                      Text(
+                        '₹${b['upgradeFeeAmount'] ?? 15} Fee Paid ✅ • UTR: ${(b['upgradeUtr'] ?? b['upgradeGatewayOrderId'] ?? 'Gateway').toString()}',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: _kEmerald),
+                      )
+                    else
+                      const Text('Upgrade Fee (₹15): Pending / Legacy', style: TextStyle(fontSize: 11, color: _kAmber)),
                     if ((b['note'] ?? '').toString().isNotEmpty)
                       Text('Note: ${b['note']}', style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
                     const SizedBox(height: 8),
@@ -769,8 +755,8 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
               final paused = b['vaultPaused'] == true;
               final cnt = widget.buyerGmails.where((g) => (g['buyerUid'] ?? '').toString() == uid).length;
               final cap = (b['maxQuota'] as num?)?.toInt() ?? 0;
-              final otpVerified = b['adminOtpVerified'] == true;
-              final otpCode = (b['adminOtpCode'] ?? '').toString();
+              final feePaid = b['upgradeFeePaid'] == true;
+              final feeUtr = (b['upgradeUtr'] ?? b['upgradeGatewayOrderId'] ?? '').toString();
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -805,36 +791,11 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                       style: const TextStyle(fontSize: 11, color: Colors.white70),
                     ),
                     const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            otpVerified
-                                ? '1-Time Admin Code: Verified ✅'
-                                : otpCode.isNotEmpty
-                                    ? '1-Time Admin Code: $otpCode'
-                                    : '1-Time Admin Code: Not Generated',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: otpVerified ? _kEmerald : _kAmber),
-                          ),
-                        ),
-                        if (!otpVerified && otpCode.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.copy, size: 16, color: _kSky),
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: otpCode));
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied Code: $otpCode')));
-                            },
-                          ),
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () {
-                                  final f = _generateAdminOtpFields();
-                                  _updateControls(uid, f, 'New 1-Time Code: ${f['adminOtpCode']}');
-                                },
-                          child: Text(otpCode.isNotEmpty ? 'New OTP' : 'Gen OTP', style: const TextStyle(fontSize: 11)),
-                        ),
-                      ],
+                    Text(
+                      feePaid
+                          ? '₹${b['upgradeFeeAmount'] ?? 15} Upgrade Fee Paid ✅${feeUtr.isNotEmpty ? ' • UTR: $feeUtr' : ''}'
+                          : 'Upgrade Fee (₹15): Admin Promoted / Unpaid',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: feePaid ? _kEmerald : _kAmber),
                     ),
                     const SizedBox(height: 6),
                     Wrap(

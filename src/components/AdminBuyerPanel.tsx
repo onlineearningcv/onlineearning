@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
-  Copy,
   Eye,
   IndianRupee,
   KeyRound,
@@ -71,7 +70,6 @@ interface AdminBuyerPanelProps {
   ) => Promise<void>;
   onDeleteBuyerProfile: (uid: string) => Promise<void>;
   onDeleteAllBuyers?: (targets: BuyerProfile[]) => Promise<void>;
-  onRegenerateBuyerOtp?: (uid: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -94,7 +92,6 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   onUpdateBuyerControls,
   onDeleteBuyerProfile,
   onDeleteAllBuyers,
-  onRegenerateBuyerOtp,
   onToast,
 }) => {
   const [promoteUid, setPromoteUid] = useState('');
@@ -708,6 +705,38 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                     {b.userEmail} {b.userPhone ? `• ${b.userPhone}` : ''}
                   </div>
                   {b.note && <div className="text-[11px] text-slate-300">Note: {b.note}</div>}
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold ${
+                        b.upgradeFeePaid
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-rose-500/20 text-rose-300'
+                      }`}
+                    >
+                      {b.upgradeFeePaid
+                        ? `₹${b.upgradeFeeAmount ?? 15} Fee Paid ✅`
+                        : `₹${b.upgradeFeeAmount ?? 15} Fee Pending`}
+                    </span>
+                    {b.upgradeUtr && (
+                      <span className="font-mono text-sky-300">UTR: {b.upgradeUtr}</span>
+                    )}
+                    {b.upgradeScreenshotUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFacePreviewModal({
+                            name: `${b.userName} — ₹${b.upgradeFeeAmount ?? 15} Fee Proof`,
+                            email: b.upgradeUtr || b.userEmail,
+                            img: b.upgradeScreenshotUrl!,
+                            at: b.requestedAt,
+                          })
+                        }
+                        className="px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Proof
+                      </button>
+                    )}
+                  </div>
                   <div className="text-[10px] text-slate-400">Requested: {b.requestedAt}</div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -790,7 +819,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
                   <tr>
                     <th className="p-2.5">Buyer</th>
-                    <th className="p-2.5">1-Time Admin Code &amp; Face</th>
+                    <th className="p-2.5">₹15 Fee &amp; Security</th>
                     <th className="p-2.5 text-right">Assigned / Quota</th>
                     <th className="p-2.5">Status &amp; Access</th>
                     <th className="p-2.5 text-right">Full Controls</th>
@@ -836,35 +865,16 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                       </td>
                       <td className="p-2.5 space-y-1">
                         <div>
-                          {b.adminOtpVerified ? (
-                            <span className="text-emerald-400 font-bold">1-Time Code Verified ✅</span>
-                          ) : b.adminOtpCode ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-mono font-bold">
-                              OTP: {b.adminOtpCode}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(b.adminOtpCode || '');
-                                  onToast(`Copied 1-Time Code: ${b.adminOtpCode}`);
-                                }}
-                                title="Copy 1-Time Code"
-                                className="text-sky-300 hover:text-white cursor-pointer"
-                              >
-                                <Copy className="w-3 h-3" />
-                              </button>
+                          {b.upgradeFeePaid ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10.5px] font-bold">
+                              ₹{b.upgradeFeeAmount ?? 15} Fee Paid ✅
                             </span>
                           ) : (
-                            <span className="text-amber-300 font-semibold">Needs 1-Time Code</span>
+                            <span className="text-slate-400 text-[10.5px]">Direct / Legacy Buyer</span>
                           )}
-                          {onRegenerateBuyerOtp && (
-                            <button
-                              type="button"
-                              onClick={() => onRegenerateBuyerOtp(b.uid)}
-                              className="ml-1.5 text-[10px] underline text-sky-300 hover:text-white cursor-pointer"
-                            >
-                              {b.adminOtpCode ? 'New OTP' : 'Generate OTP'}
-                            </button>
-                          )}
+                          {b.upgradeUtr ? (
+                            <span className="ml-1.5 text-[10px] font-mono text-sky-300">UTR: {b.upgradeUtr}</span>
+                          ) : null}
                         </div>
                         <div>
                           {b.pinConfigured ? (

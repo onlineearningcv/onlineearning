@@ -68,7 +68,6 @@ import {
   adminDeleteBuyerOrderDoc,
   adminDeleteBuyerProfileDoc,
   adminDeleteMultipleBuyersDoc,
-  adminRegenerateBuyerOtpDoc,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
   adminDeleteTaskDoc,
@@ -95,10 +94,11 @@ import {
   adminTransferBuyerGmailsBatch,
   adminUnassignBuyerGmailBatch,
   adminUpdateBuyerControlsDoc,
+  adminUpdatePaymentTransactionDoc,
+  adminDeletePaymentTransactionDoc,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminVerifyReferralBonusBatch,
-  verifyBuyerOneTimeAdminCodeDoc,
   adminWarnUserDoc,
   createAffiliateVideoDoc,
   createComplaintDoc,
@@ -133,7 +133,9 @@ import {
   subscribeContactMessagesAdmin,
   subscribeCurrentUser,
   subscribeNoticesPublic,
+  subscribePaymentTransactions,
   subscribePrivateInfo,
+  upsertPaymentTransactionDoc,
   subscribeRecycleBinAdmin,
   subscribeReferrals,
   subscribeSettingsPublic,
@@ -165,6 +167,7 @@ import type {
   ContactMessage,
   NoticeCategory,
   NoticeItem,
+  PaymentTransactionRecord,
   PortalState,
   RecycleItem,
   ReferralEntry,
@@ -274,6 +277,7 @@ export default function App() {
   const [buyerGmails, setBuyerGmails] = useState<BuyerGmailRecord[]>([]);
   const [buyerOrders, setBuyerOrders] = useState<BuyerOrderRecord[]>([]);
   const [buyerStoreConfig, setBuyerStoreConfig] = useState<BuyerStoreConfig>(DEFAULT_BUYER_STORE_CONFIG);
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransactionRecord[]>([]);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
   const [specialRequest, setSpecialRequest] = useState<SpecialTaskRequest | null>(null);
@@ -530,6 +534,7 @@ export default function App() {
       subscribeBuyerProfile(uid, setBuyerProfile),
       subscribeBuyerOrders(uid, isAdmin, setBuyerOrders),
       subscribeBuyerStoreConfig(setBuyerStoreConfig),
+      subscribePaymentTransactions(uid, isAdmin, setPaymentTransactions),
       subscribeSpecialRequestForUser(uid, setSpecialRequest),
     ];
 
@@ -1029,6 +1034,35 @@ export default function App() {
     showToast(`Ticket ${id} saved to Firebase`);
   };
 
+  const handleSubmitPaymentComplaint = async (payload: {
+    paymentTxnId: string;
+    paymentOrderId?: string;
+    paymentAmount: number;
+    paymentStatus: string;
+    paymentReason: string;
+    otherReasonText?: string;
+    paymentUtr?: string;
+    message: string;
+    proofImage?: string;
+  }) => {
+    if (!hydratedUser) return;
+    const id = await createComplaintDoc(hydratedUser, {
+      category: 'Payment Dispute',
+      subject: payload.paymentReason,
+      message: payload.message,
+      complaintKind: 'payment',
+      paymentTxnId: payload.paymentTxnId,
+      paymentOrderId: payload.paymentOrderId,
+      paymentAmount: payload.paymentAmount,
+      paymentStatus: payload.paymentStatus,
+      paymentReason: payload.paymentReason,
+      otherReasonText: payload.otherReasonText,
+      paymentUtr: payload.paymentUtr,
+      proofImage: payload.proofImage,
+    });
+    showToast(`Payment Complaint ${id} submitted to Admin!`);
+  };
+
   const handleSubmitAffiliateVideo = async (payload: {
     platform: 'YouTube Shorts' | 'Instagram Reels';
     url: string;
@@ -1259,11 +1293,22 @@ export default function App() {
     showToast(`₹${payload.amount} bonus credited to ${payload.targetUser.name}!`);
   };
 
-  const handleRequestBuyerUpgrade = async (pin12: string, note: string): Promise<string | null> => {
+  const handleRequestBuyerUpgrade = async (
+    pin12: string,
+    note: string,
+    feePayment?: {
+      feeAmount: number;
+      utrNumber: string;
+      screenshotDataUrl?: string;
+      gatewayOrderId?: string;
+      gatewayTxId?: string;
+      gatewayPaid?: boolean;
+    }
+  ): Promise<string | null> => {
     if (!hydratedUser) return 'Not signed in.';
     try {
-      await requestBuyerUpgradeDoc(hydratedUser, pin12, note);
-      showToast('Buyer Upgrade request & 12-Digit Auth submitted! Waiting for Admin approval.');
+      await requestBuyerUpgradeDoc(hydratedUser, pin12, note, feePayment);
+      showToast('Buyer Upgrade request & ₹15 fee submitted! Waiting for Admin approval.');
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Could not submit buyer upgrade request.';
@@ -1379,25 +1424,33 @@ export default function App() {
     }
   };
 
-  const handleAdminRegenerateBuyerOtp = async (uid: string) => {
-    try {
-      const code6 = await adminRegenerateBuyerOtpDoc(uid);
-      showToast(`Fresh 1-Time Admin Verification Code: ${code6}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not generate 1-time code.');
-    }
+  const handleRecordPaymentTxn = async (
+    tx: Omit<PaymentTransactionRecord, 'createdAt' | 'updatedAtMs'>
+  ) => {
+    await upsertPaymentTransactionDoc(tx);
   };
 
-  const handleVerifyBuyerOneTimeOtp = async (enteredCode: string): Promise<string | null> => {
-    if (!hydratedUser || !buyerProfile) return 'Buyer profile not loaded.';
-    try {
-      const ok = await verifyBuyerOneTimeAdminCodeDoc(hydratedUser.id, enteredCode, buyerProfile);
-      if (!ok) return '❌ Invalid One-Time Admin Verification Code. Check with Admin.';
-      showToast('🔐 One-Time Admin Verification Code verified!');
-      return null;
-    } catch (err) {
-      return err instanceof Error ? err.message : 'Verification failed.';
-    }
+  const handleUpdatePaymentTxnAdmin = async (
+    userId: string,
+    txId: string,
+    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+  ) => {
+    await adminUpdatePaymentTransactionDoc(userId, txId, patch);
+    showToast(`Transaction ${txId} updated (${patch.status || 'Saved'})!`);
+  };
+
+  const handleDeletePaymentTxnAdmin = async (userId: string, txId: string) => {
+    await adminDeletePaymentTransactionDoc(userId, txId);
+    showToast(`Transaction ${txId} deleted`);
+  };
+
+  const handleResolvePaymentComplaintAdmin = async (
+    ticketId: string,
+    reply: string,
+    resolutionAction?: string
+  ) => {
+    await adminResolveComplaint(ticketId, reply, resolutionAction);
+    showToast(`Payment complaint ${ticketId} marked ${resolutionAction || 'Resolved'}`);
   };
 
   const handleSubmitBuyerOrder = async (payload: {
@@ -1645,6 +1698,7 @@ export default function App() {
           buyerGmails={buyerGmails}
           buyerStoreConfig={buyerStoreConfig}
           buyerOrders={buyerOrders}
+          paymentTransactions={paymentTransactions}
           specialConfig={specialConfig}
           specialRequest={specialRequest}
           isDark={isDark}
@@ -1674,7 +1728,8 @@ export default function App() {
           onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
           onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
           onSubmitBuyerOrder={handleSubmitBuyerOrder}
-          onVerifyBuyerAdminOtp={handleVerifyBuyerOneTimeOtp}
+          onRecordPaymentTxn={handleRecordPaymentTxn}
+          onSubmitPaymentComplaint={handleSubmitPaymentComplaint}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
           onMarkMobileVerified={handleMarkMobileVerified}
@@ -1787,12 +1842,15 @@ export default function App() {
           onUpdateBuyerControls={handleAdminUpdateBuyerControls}
           onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
           onDeleteAllBuyers={handleAdminDeleteAllBuyers}
-          onRegenerateBuyerOtp={handleAdminRegenerateBuyerOtp}
           onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
           onApproveBuyerOrder={handleAdminApproveBuyerOrder}
           onCreateGatewayBuyerOrder={handleCreateGatewayBuyerOrderFromAdmin}
           onRejectBuyerOrder={handleAdminRejectBuyerOrder}
           onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
+          paymentTransactions={paymentTransactions}
+          onUpdatePaymentTxn={handleUpdatePaymentTxnAdmin}
+          onDeletePaymentTxn={handleDeletePaymentTxnAdmin}
+          onResolvePaymentComplaint={handleResolvePaymentComplaintAdmin}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
           onDeleteTask={handleDeleteTask}

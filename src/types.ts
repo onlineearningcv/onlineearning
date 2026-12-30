@@ -22,6 +22,7 @@ export type DashboardTab =
   | 'refer'
   | 'affiliate'
   | 'buyer_desk'
+  | 'payments'
   | 'verify_mobile'
   | 'support'
   | 'settings';
@@ -150,6 +151,40 @@ export interface WithdrawalRecord {
 
 export type ComplaintStatus = 'Open' | 'Resolved';
 
+export type PaymentTxnStatus =
+  | 'Pending'
+  | 'Paid'
+  | 'Failed'
+  | 'Expired'
+  | 'Cancelled'
+  | 'Refunded';
+
+export type PaymentTxnPurpose =
+  | 'buyer_upgrade'
+  | 'gmail_order'
+  | 'gateway_test'
+  | 'other';
+
+export interface PaymentTransactionRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  purpose: PaymentTxnPurpose;
+  purposeLabel: string;
+  amount: number;
+  status: PaymentTxnStatus;
+  method: string;
+  gatewayOrderId?: string;
+  gatewayTxId?: string;
+  utrNumber?: string;
+  screenshotDataUrl?: string;
+  note?: string;
+  createdAt: string;
+  paidAt?: string;
+  updatedAtMs: number;
+}
+
 export interface ComplaintTicket {
   id: string;
   userId: string;
@@ -160,6 +195,16 @@ export interface ComplaintTicket {
   status: ComplaintStatus;
   reply?: string;
   createdAt: string;
+  complaintKind?: 'general' | 'payment';
+  paymentTxnId?: string;
+  paymentOrderId?: string;
+  paymentAmount?: number;
+  paymentStatus?: string;
+  paymentReason?: string;
+  otherReasonText?: string;
+  paymentUtr?: string;
+  proofImage?: string;
+  resolutionAction?: string;
 }
 
 export interface ReferralEntry {
@@ -392,6 +437,11 @@ export interface BuyerProfile {
   buyerFacePreview?: string;
   buyerFaceSig?: number[];
   buyerFaceRegisteredAt?: string;
+  upgradeFeePaid?: boolean;
+  upgradeFeeAmount?: number;
+  upgradeGatewayOrderId?: string;
+  upgradeUtr?: string;
+  upgradeScreenshotUrl?: string;
   adminOtpRequired?: boolean;
   adminOtpVerified?: boolean;
   adminOtpVerifiedAt?: string;
@@ -412,6 +462,7 @@ export interface BuyerGmailRecord {
 
 export interface BuyerStoreConfig {
   unitPriceInr: number;
+  upgradeFeeInr?: number;
   minOrderQty: number;
   maxOrderQty: number;
   upiId: string;

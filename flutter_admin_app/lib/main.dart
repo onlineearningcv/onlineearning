@@ -4111,9 +4111,17 @@ class _TicketsAdminTab extends StatelessWidget {
       itemBuilder: (ctx, i) {
         final c = complaints[i];
         final resolved = (c['status'] ?? 'Open').toString().toLowerCase() == 'resolved';
+        final isPay = (c['complaintKind'] ?? '').toString() == 'payment' || (c['id'] ?? '').toString().startsWith('PAYCMP');
+        final proofB64 = (c['proofImage'] ?? '').toString();
+        Uint8List? proofBytes;
+        if (proofB64.contains('base64,')) {
+          try {
+            proofBytes = base64Decode(proofB64.split('base64,').last);
+          } catch (_) {}
+        }
         return Card(
           color: kCardDark,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: resolved ? kEmerald : kAmber)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: resolved ? kEmerald : (isPay ? kRose : kAmber))),
           margin: const EdgeInsets.only(bottom: 10),
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -4122,13 +4130,35 @@ class _TicketsAdminTab extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    if (isPay) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(color: kAmber.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(6)),
+                        child: const Text('PAYMENT', style: TextStyle(color: kAmber, fontSize: 10, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
                     Expanded(child: Text((c['subject'] ?? 'Ticket').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
-                    Text(resolved ? 'Resolved' : 'Open', style: TextStyle(color: resolved ? kEmerald : kAmber, fontWeight: FontWeight.w800, fontSize: 12)),
+                    Text((c['status'] ?? (resolved ? 'Resolved' : 'Open')).toString(), style: TextStyle(color: resolved ? kEmerald : kAmber, fontWeight: FontWeight.w800, fontSize: 12)),
                   ],
                 ),
                 Text('${c['userName'] ?? 'User'} • ${c['category'] ?? ''}', style: const TextStyle(fontSize: 11.5, color: kSky)),
+                if (isPay) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Txn: ${c['paymentTxnId'] ?? '-'} • Amount: ₹${c['paymentAmount'] ?? '-'} • Status: ${c['paymentStatus'] ?? '-'}${(c['paymentUtr'] ?? '').toString().isNotEmpty ? ' • UTR: ${c['paymentUtr']}' : ''}',
+                    style: const TextStyle(fontSize: 11, color: kAmber, fontWeight: FontWeight.w700),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Text((c['message'] ?? '').toString(), style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+                if (proofBytes != null) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(proofBytes, height: 140, fit: BoxFit.contain),
+                  ),
+                ],
                 if ((c['reply'] ?? '').toString().isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text('Reply: ${c['reply']}', style: const TextStyle(fontSize: 12, color: kEmerald)),

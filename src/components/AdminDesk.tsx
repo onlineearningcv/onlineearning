@@ -62,6 +62,7 @@ import type {
   BuyerStatus,
   BuyerStoreConfig,
   NoticeCategory,
+  PaymentTransactionRecord,
   PortalState,
   RecycleItem,
   ReferralEntry,
@@ -135,7 +136,6 @@ interface AdminDeskProps {
   ) => Promise<void>;
   onDeleteBuyerProfile?: (uid: string) => Promise<void>;
   onDeleteAllBuyers?: (targets: BuyerProfile[]) => Promise<void>;
-  onRegenerateBuyerOtp?: (uid: string) => Promise<void>;
   onSaveBuyerStoreConfig?: (cfg: BuyerStoreConfig) => Promise<void>;
   onApproveBuyerOrder?: (
     order: BuyerOrderRecord,
@@ -154,6 +154,18 @@ interface AdminDeskProps {
   }) => Promise<void>;
   onRejectBuyerOrder?: (orderId: string, remark: string) => Promise<void>;
   onDeleteBuyerOrder?: (orderId: string) => Promise<void>;
+  paymentTransactions?: PaymentTransactionRecord[];
+  onUpdatePaymentTxn?: (
+    userId: string,
+    txId: string,
+    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+  ) => Promise<void>;
+  onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
+  onResolvePaymentComplaint?: (
+    ticketId: string,
+    reply: string,
+    resolutionAction?: string
+  ) => Promise<void>;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
@@ -244,12 +256,15 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onUpdateBuyerControls,
     onDeleteBuyerProfile,
     onDeleteAllBuyers,
-    onRegenerateBuyerOtp,
     onSaveBuyerStoreConfig,
     onApproveBuyerOrder,
     onCreateGatewayBuyerOrder,
     onRejectBuyerOrder,
     onDeleteBuyerOrder,
+    paymentTransactions = [],
+    onUpdatePaymentTxn,
+    onDeletePaymentTxn,
+    onResolvePaymentComplaint,
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
@@ -3459,9 +3474,6 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               onDeleteAllBuyers={
                 onDeleteAllBuyers || (async () => {})
               }
-              onRegenerateBuyerOtp={
-                onRegenerateBuyerOtp || (async () => {})
-              }
               onToast={onToast}
             />
           )}
@@ -5044,11 +5056,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 buyerProfiles={buyerProfilesList}
                 buyerOrders={state.buyerOrders || []}
                 availableApprovedGmails={availPool}
+                paymentTransactions={paymentTransactions}
+                complaints={state.complaints}
                 buyerStoreConfig={state.buyerStoreConfig}
                 onSaveBuyerStoreConfig={onSaveBuyerStoreConfig || (async () => {})}
                 onCreateGatewayBuyerOrder={onCreateGatewayBuyerOrder || (async () => {})}
                 onApproveBuyerOrder={onApproveBuyerOrder || (async () => {})}
                 onRejectBuyerOrder={onRejectBuyerOrder || (async () => {})}
+                onUpdatePaymentTxn={onUpdatePaymentTxn}
+                onDeletePaymentTxn={onDeletePaymentTxn}
+                onResolvePaymentComplaint={onResolvePaymentComplaint}
                 onOpenGatewayLab={() => navigate('payment_testing')}
                 onToast={onToast}
               />
