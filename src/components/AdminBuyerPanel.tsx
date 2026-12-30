@@ -111,16 +111,15 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     return users.filter((u) => u.role !== 'admin' && !approvedSet.has(u.id));
   }, [users, approvedBuyers]);
 
+  // Live buyerGmails is the single source of truth so Unassigned Gmails immediately return to the pool
+  // even when Firestore quota prevents clearing stale soldToBuyerUid on old submissions.
   const soldSubIds = useMemo(() => {
     const set = new Set<string>();
     for (const bg of buyerGmails) {
       if (bg.submissionId) set.add(bg.submissionId);
     }
-    for (const s of submissions) {
-      if (s.soldToBuyerUid) set.add(s.id);
-    }
     return set;
-  }, [buyerGmails, submissions]);
+  }, [buyerGmails]);
 
   const availableApprovedGmails = useMemo(
     () =>
@@ -979,7 +978,20 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20 sticky top-0">
               <tr>
-                <th className="p-2.5 w-8">Pick</th>
+                <th className="p-2.5 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible delivered Gmails"
+                    checked={auditList.length > 0 && selectedLedgerIds.length === auditList.length}
+                    onChange={() =>
+                      setSelectedLedgerIds(
+                        selectedLedgerIds.length === auditList.length
+                          ? []
+                          : auditList.map((g) => g.id)
+                      )
+                    }
+                  />
+                </th>
                 <th className="p-2.5">#</th>
                 <th className="p-2.5">Buyer</th>
                 <th className="p-2.5">Approved Email</th>
@@ -1020,11 +1032,18 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                       <td className="p-2.5 text-right">
                         <button
                           type="button"
-                          onClick={(e) => {
+                          disabled={ledgerBusy}
+                          onClick={async (e) => {
                             e.stopPropagation();
-                            onUnassignBuyerGmail(g);
+                            setLedgerBusy(true);
+                            try {
+                              await onUnassignBuyerGmail(g);
+                              setSelectedLedgerIds((prev) => prev.filter((id) => id !== g.id));
+                            } finally {
+                              setLedgerBusy(false);
+                            }
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 disabled:opacity-40 text-white font-bold cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Unassign
                         </button>

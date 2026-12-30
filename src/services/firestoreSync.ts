@@ -3329,6 +3329,8 @@ const RTDB_PLATFORM_BASE =
   'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
 const LS_BUYER_PROFILES = 'oe_admin_buyer_profiles_v1';
 const LS_BUYER_GMAILS = 'oe_admin_buyer_gmails_v1';
+const LS_BUYER_UNASSIGNED = 'oe_buyer_unassigned_v1';
+const LS_BUYER_DELETED = 'oe_buyer_deleted_v1';
 
 const buyerListeners = new Set<() => void>();
 function notifyBuyerSyncListeners() {
@@ -3486,20 +3488,24 @@ export function subscribeAllBuyerProfilesAdmin(onData: (items: BuyerProfile[]) =
   let active = true;
   let fsMap: Record<string, Record<string, unknown>> = {};
   let rtdbMap: Record<string, Record<string, unknown>> = {};
+  let deletedMap: Record<string, number> = readLocalCacheMap<number>(LS_BUYER_DELETED);
 
   const emit = () => {
     if (!active) return;
     const merged: Record<string, Record<string, unknown>> = {};
     const cached = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
-    // Use cache only if neither remote source has populated yet
     if (Object.keys(fsMap).length === 0 && Object.keys(rtdbMap).length === 0) {
-      const list = Object.entries(cached).map(([id, v]) => mapBuyerProfileDoc(id, v));
+      const list = Object.entries(cached)
+        .filter(([id, v]) => !(deletedMap[id] && deletedMap[id] >= Number(v.updatedAtMs || 0)))
+        .map(([id, v]) => mapBuyerProfileDoc(id, v));
       if (list.length > 0) onData(list);
     }
     for (const [id, v] of Object.entries(rtdbMap)) merged[id] = v;
     for (const [id, v] of Object.entries(fsMap)) {
-      const prev = merged[id];
+      const delMs = Number(deletedMap[id] || 0);
       const fsMs = Number(v.updatedAtMs || 0);
+      if (delMs > 0 && delMs >= fsMs) continue;
+      const prev = merged[id];
       const rtMs = Number(prev?.updatedAtMs || 0);
       if (!prev || fsMs >= rtMs) merged[id] = v;
     }
@@ -3508,12 +3514,20 @@ export function subscribeAllBuyerProfilesAdmin(onData: (items: BuyerProfile[]) =
   };
 
   const pullRtdb = () => {
-    rtdbFetchJson<Record<string, Record<string, unknown>>>('buyerProfiles').then((d) => {
+    Promise.all([
+      rtdbFetchJson<Record<string, Record<string, unknown>>>('buyerProfiles'),
+      rtdbFetchJson<Record<string, number>>('buyerProfilesDeleted'),
+    ]).then(([d, del]) => {
       if (!active) return;
-      if (d && typeof d === 'object') {
-        rtdbMap = d;
+      if (del && typeof del === 'object') {
+        deletedMap = { ...deletedMap, ...del };
+        writeLocalCacheMap(LS_BUYER_DELETED, deletedMap);
+      }
+      if (d === null) {
+        rtdbMap = {};
         emit();
-      } else if (d === null && Object.keys(fsMap).length === 0) {
+      } else if (typeof d === 'object') {
+        rtdbMap = d;
         emit();
       }
     });
@@ -3551,6 +3565,7 @@ export function subscribeBuyerGmails(
   let active = true;
   let fsMap: Record<string, Record<string, unknown>> = {};
   let rtdbMap: Record<string, Record<string, unknown>> = {};
+  let unassignedMap: Record<string, number> = readLocalCacheMap<number>(LS_BUYER_UNASSIGNED);
 
   const toRecord = (id: string, x: Record<string, unknown>): BuyerGmailRecord => ({
     id,
@@ -3565,10 +3580,24 @@ export function subscribeBuyerGmails(
   const emit = () => {
     if (!active) return;
     const merged: Record<string, Record<string, unknown>> = {};
-    for (const [id, v] of Object.entries(rtdbMap)) merged[id] = v;
+    if (isAdmin && Object.keys(fsMap).length === 0 && Object.keys(rtdbMap).length === 0) {
+      const cached = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+      for (const [id, v] of Object.entries(cached)) {
+        const uMs = Number(unassignedMap[id] || 0);
+        if (uMs > 0 && uMs >= Number(v.updatedAtMs || 0)) continue;
+        merged[id] = v;
+      }
+    }
+    for (const [id, v] of Object.entries(rtdbMap)) {
+      const uMs = Number(unassignedMap[id] || 0);
+      if (uMs > 0 && uMs >= Number(v.updatedAtMs || 0)) continue;
+      merged[id] = v;
+    }
     for (const [id, v] of Object.entries(fsMap)) {
-      const prev = merged[id];
+      const uMs = Number(unassignedMap[id] || 0);
       const fsMs = Number(v.updatedAtMs || 0);
+      if (uMs > 0 && uMs >= fsMs) continue;
+      const prev = merged[id];
       const rtMs = Number(prev?.updatedAtMs || 0);
       if (!prev || fsMs >= rtMs) merged[id] = v;
     }
@@ -3589,12 +3618,28 @@ export function subscribeBuyerGmails(
         const token = await auth.currentUser?.getIdToken();
         const sep = suffix.includes('?') ? '&' : '?';
         const q = token ? `${sep}auth=${encodeURIComponent(token)}` : '';
-        const res = await fetch(`${RTDB_PLATFORM_BASE}/${suffix}.json${q}`);
-        if (!res.ok || !active) return;
-        const d = await res.json();
-        if (d && typeof d === 'object' && !('error' in d)) {
-          rtdbMap = d as Record<string, Record<string, unknown>>;
-          emit();
+        const qPlain = token ? `?auth=${encodeURIComponent(token)}` : '';
+        const [resG, resU] = await Promise.all([
+          fetch(`${RTDB_PLATFORM_BASE}/${suffix}.json${q}`),
+          isAdmin ? fetch(`${RTDB_PLATFORM_BASE}/buyerUnassigned.json${qPlain}`) : Promise.resolve(null),
+        ]);
+        if (!active) return;
+        if (resU && resU.ok) {
+          const ud = await resU.json();
+          if (ud && typeof ud === 'object' && !('error' in ud)) {
+            unassignedMap = { ...unassignedMap, ...(ud as Record<string, number>) };
+            writeLocalCacheMap(LS_BUYER_UNASSIGNED, unassignedMap);
+          }
+        }
+        if (resG.ok) {
+          const d = await resG.json();
+          if (d === null) {
+            rtdbMap = {};
+            emit();
+          } else if (typeof d === 'object' && !('error' in d)) {
+            rtdbMap = d as Record<string, Record<string, unknown>>;
+            emit();
+          }
         }
       } catch {
         // ignore
@@ -3765,6 +3810,7 @@ export async function adminAssignGmailsToBuyerBatch(
   let seq = startSeq;
   const rtdbPatch: Record<string, unknown> = {};
   const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  const unassignedCache = readLocalCacheMap<number>(LS_BUYER_UNASSIGNED);
 
   const CHUNK_SIZE = 200;
   let fsOk = true;
@@ -3784,6 +3830,8 @@ export async function adminAssignGmailsToBuyerBatch(
         updatedAtMs: ms,
       };
       rtdbPatch[`buyerGmails/${itemId}`] = record;
+      rtdbPatch[`buyerUnassigned/${itemId}`] = null;
+      delete unassignedCache[itemId];
       rtdbPatch[`submissions/${sub.id}/soldToBuyerUid`] = buyer.uid;
       rtdbPatch[`submissions/${sub.id}/soldToBuyerName`] = clampStr(buyer.userName, 80);
       rtdbPatch[`submissions/${sub.id}/soldAt`] = stamp;
@@ -3818,6 +3866,7 @@ export async function adminAssignGmailsToBuyerBatch(
   if (!rtOk && !fsOk) {
     throw new Error('Could not assign Gmails (Firestore quota & RTDB rules blocked).');
   }
+  writeLocalCacheMap(LS_BUYER_UNASSIGNED, unassignedCache);
   writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   const cacheProfiles = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
   if (cacheProfiles[buyer.uid]) {
@@ -3872,8 +3921,10 @@ async function recalcBuyerAssignedCount(buyerUid: string): Promise<void> {
 }
 
 export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Promise<void> {
+  const ms = Date.now();
   const rtdbPatch: Record<string, unknown> = {};
   rtdbPatch[`buyerGmails/${item.id}`] = null;
+  rtdbPatch[`buyerUnassigned/${item.id}`] = ms;
   if (item.submissionId) {
     rtdbPatch[`submissions/${item.submissionId}/soldToBuyerUid`] = '';
     rtdbPatch[`submissions/${item.submissionId}/soldToBuyerName`] = '';
@@ -3899,6 +3950,9 @@ export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Prom
     batch.commit().then(() => true).catch(() => false),
   ]);
   if (!rtOk && !fsOk) throw new Error('Could not unassign Gmail.');
+  const unassignedCache = readLocalCacheMap<number>(LS_BUYER_UNASSIGNED);
+  unassignedCache[item.id] = ms;
+  writeLocalCacheMap(LS_BUYER_UNASSIGNED, unassignedCache);
   const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
   delete cacheGmails[item.id];
   writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
@@ -3912,10 +3966,12 @@ export async function adminBulkUnassignBuyerGmailsBatch(
   items: BuyerGmailRecord[]
 ): Promise<number> {
   if (!items.length) return 0;
+  const ms = Date.now();
   const CHUNK_SIZE = 200;
   const touchedBuyers = new Set<string>();
   const rtdbPatch: Record<string, unknown> = {};
   const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  const unassignedCache = readLocalCacheMap<number>(LS_BUYER_UNASSIGNED);
   let fsOk = true;
 
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
@@ -3924,6 +3980,8 @@ export async function adminBulkUnassignBuyerGmailsBatch(
     for (const item of chunk) {
       if (item.buyerUid) touchedBuyers.add(item.buyerUid);
       rtdbPatch[`buyerGmails/${item.id}`] = null;
+      rtdbPatch[`buyerUnassigned/${item.id}`] = ms;
+      unassignedCache[item.id] = ms;
       delete cacheGmails[item.id];
       batch.delete(doc(db, 'buyerGmails', item.id));
       if (item.submissionId) {
@@ -3948,6 +4006,7 @@ export async function adminBulkUnassignBuyerGmailsBatch(
   }
   const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
   if (!rtOk && !fsOk) throw new Error('Bulk unassign failed.');
+  writeLocalCacheMap(LS_BUYER_UNASSIGNED, unassignedCache);
   writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   for (const uid of touchedBuyers) {
     await recalcBuyerAssignedCount(uid);
@@ -3969,6 +4028,7 @@ export async function adminTransferBuyerGmailsBatch(
   const sourceUids = new Set<string>();
   const rtdbPatch: Record<string, unknown> = {};
   const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  const unassignedCache = readLocalCacheMap<number>(LS_BUYER_UNASSIGNED);
   let fsOk = true;
 
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
@@ -3991,7 +4051,11 @@ export async function adminTransferBuyerGmailsBatch(
         updatedAtMs: ms,
       };
       rtdbPatch[`buyerGmails/${item.id}`] = null;
+      rtdbPatch[`buyerUnassigned/${item.id}`] = ms;
       rtdbPatch[`buyerGmails/${newItemId}`] = record;
+      rtdbPatch[`buyerUnassigned/${newItemId}`] = null;
+      unassignedCache[item.id] = ms;
+      delete unassignedCache[newItemId];
       delete cacheGmails[item.id];
       cacheGmails[newItemId] = record;
 
@@ -4019,6 +4083,7 @@ export async function adminTransferBuyerGmailsBatch(
   }
   const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
   if (!rtOk && !fsOk) throw new Error('Transfer failed.');
+  writeLocalCacheMap(LS_BUYER_UNASSIGNED, unassignedCache);
   writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   await recalcBuyerAssignedCount(toBuyer.uid);
   for (const uid of sourceUids) {
@@ -4087,15 +4152,22 @@ export async function adminDeleteBuyerProfileDoc(
   uid: string,
   assignedItems: BuyerGmailRecord[]
 ): Promise<void> {
+  const ms = Date.now();
   const ownItems = assignedItems.filter((g) => g.buyerUid === uid);
   if (ownItems.length > 0) {
     await adminBulkUnassignBuyerGmailsBatch(ownItems);
   }
   const [rtOk, fsOk] = await Promise.all([
-    rtdbRequestJson(`buyerProfiles/${uid}`, 'DELETE'),
+    rtdbRequestJson('', 'PATCH', {
+      [`buyerProfiles/${uid}`]: null,
+      [`buyerProfilesDeleted/${uid}`]: ms,
+    }),
     deleteDoc(doc(db, 'buyerProfiles', uid)).then(() => true).catch(() => false),
   ]);
   if (!rtOk && !fsOk) throw new Error('Could not delete buyer profile.');
+  const delCache = readLocalCacheMap<number>(LS_BUYER_DELETED);
+  delCache[uid] = ms;
+  writeLocalCacheMap(LS_BUYER_DELETED, delCache);
   const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
   delete cache[uid];
   writeLocalCacheMap(LS_BUYER_PROFILES, cache);
