@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: onlineearning-portal
+    runtime: node
+    plan: free
+    buildCommand: npm install --legacy-peer-deps && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: UPI_ID
+        value: 8544253547@fam
+      - key: MERCHANT_NAME
+        value: Sunny121521
+      - key: ORDER_EXPIRY_MINUTES
+        value: "5"
+      - key: API_KEY
+        value: oe-famapp-test-2026
+      - key: GMAIL_USER
+        value: sunnykumar121521@gmail.com
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: EMAIL_POLL_SECONDS
+        value: "10"

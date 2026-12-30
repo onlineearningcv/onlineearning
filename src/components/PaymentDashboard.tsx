@@ -87,11 +87,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   const [upiId, setUpiId] = useState(buyerStoreConfig?.upiId || '8544253547@fam');
   const [payeeName, setPayeeName] = useState(buyerStoreConfig?.payeeName || 'Sunny121521');
   const [gatewayUrl, setGatewayUrl] = useState(() => {
-    if (buyerStoreConfig?.gatewayUrl) return buyerStoreConfig.gatewayUrl;
+    if (buyerStoreConfig?.gatewayUrl && !buyerStoreConfig.gatewayUrl.includes('localhost')) {
+      return buyerStoreConfig.gatewayUrl;
+    }
     try {
-      return localStorage.getItem(LS_FAM_URL) || 'http://localhost:3100';
+      if (typeof window !== 'undefined' && window.location.hostname.endsWith('onrender.com')) {
+        return window.location.origin;
+      }
+      return localStorage.getItem(LS_FAM_URL) || buyerStoreConfig?.gatewayUrl || 'http://localhost:3100';
     } catch {
-      return 'http://localhost:3100';
+      return buyerStoreConfig?.gatewayUrl || 'http://localhost:3100';
     }
   });
   const [gatewayEnabled, setGatewayEnabled] = useState<boolean>(

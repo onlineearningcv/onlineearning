@@ -1,0 +1,258 @@
+import crypto from 'node:crypto';
+import { ImapFlow } from 'imapflow';
+import { parseFamNotification } from './parser.mjs';
+import { parseWithAI } from './aiParser.mjs';
+import { expireOldOrders, matchOrderForTransaction, readDb, writeDb } from './store.mjs';
+
+const FOLDERS_TO_CHECK = ['[Gmail]/Spam', 'INBOX'];
+
+const pollerState = {
+  enabled: false,
+  user: process.env.GMAIL_USER || '',
+  hasPassword: Boolean(process.env.GMAIL_APP_PASSWORD),
+  intervalSec: Number(process.env.EMAIL_POLL_SECONDS) || 10,
+  running: false,
+  lastPollAt: null,
+  lastError: null,
+  lastMatchedCount: 0,
+  lastEmailsScanned: 0,
+};
+
+let activeTimer = null;
+
+function decodeQuotedPrintable(input) {
+  const unfolded = input.replace(/=\r?\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    if (unfolded[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const chBuf = Buffer.from(unfolded[i], 'utf8');
+      for (const b of chBuf) bytes.push(b);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function stripHtml(html) {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#8377;|&#x20b9;|&rupee;/gi, '₹')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractReadableEmailText(rawSource) {
+  if (!rawSource) return '';
+  const headerSplit = rawSource.search(/\r?\n\r?\n/);
+  const fullBody = headerSplit >= 0 ? rawSource.slice(headerSplit + (rawSource[headerSplit] === '\r' ? 4 : 2)) : rawSource;
+
+  const chunks = [];
+  const boundaryMatch = rawSource.match(/boundary=["']?([^"';\r\n]+)["']?/i);
+
+  if (boundaryMatch) {
+    const boundary = boundaryMatch[1];
+    const parts = fullBody.split(`--${boundary}`);
+    for (const part of parts) {
+      const partSplit = part.search(/\r?\n\r?\n/);
+      if (partSplit < 0) continue;
+      const partHeaders = part.slice(0, partSplit).toLowerCase();
+      let partBody = part.slice(partSplit).trim();
+      if (!partHeaders.includes('text/plain') && !partHeaders.includes('text/html')) continue;
+
+      if (partHeaders.includes('content-transfer-encoding: base64')) {
+        try {
+          partBody = Buffer.from(partBody.replace(/\s+/g, ''), 'base64').toString('utf8');
+        } catch {
+          // keep raw
+        }
+      } else if (partHeaders.includes('content-transfer-encoding: quoted-printable')) {
+        partBody = decodeQuotedPrintable(partBody);
+      }
+      chunks.push(stripHtml(partBody));
+    }
+  }
+
+  if (chunks.length === 0) {
+    const topHeaders = headerSplit >= 0 ? rawSource.slice(0, headerSplit).toLowerCase() : '';
+    let bodyText = fullBody;
+    if (topHeaders.includes('content-transfer-encoding: base64')) {
+      try {
+        bodyText = Buffer.from(bodyText.replace(/\s+/g, ''), 'base64').toString('utf8');
+      } catch {
+        // ignore
+      }
+    } else if (topHeaders.includes('content-transfer-encoding: quoted-printable')) {
+      bodyText = decodeQuotedPrintable(bodyText);
+    }
+    chunks.push(stripHtml(bodyText));
+  }
+
+  return chunks.join(' ').replace(/\s+/g, ' ').trim().slice(0, 12000);
+}
+
+export async function testGmailImapLogin({ user, pass }) {
+  const client = new ImapFlow({
+    host: 'imap.gmail.com',
+    port: 993,
+    secure: true,
+    auth: { user, pass },
+    logger: false,
+  });
+  await client.connect();
+  await client.logout().catch(() => {});
+  return true;
+}
+
+export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceRescan = false }) {
+  const client = new ImapFlow({
+    host: 'imap.gmail.com',
+    port: 993,
+    secure: true,
+    auth: { user, pass },
+    logger: false,
+  });
+
+  await client.connect();
+  let matchedCount = 0;
+  let scannedCount = 0;
+
+  try {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const db = readDb();
+    let dbChanged = expireOldOrders(db, expiryMinutes);
+
+    const existingEmailTxIds = new Set(
+      (db.transactions || []).map((t) => t.emailMsgId).filter(Boolean)
+    );
+
+    for (const folder of FOLDERS_TO_CHECK) {
+      let lock;
+      try {
+        lock = await client.getMailboxLock(folder);
+      } catch {
+        continue;
+      }
+
+      try {
+        const uids = await client.search({ since });
+        const recentUids = uids.slice(-20);
+        if (recentUids.length === 0) continue;
+
+        for await (const msg of client.fetch(recentUids, { envelope: true, source: true })) {
+          const msgId = msg.envelope?.messageId || `${folder}:${msg.uid}`;
+          if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
+          if (existingEmailTxIds.has(msgId)) continue;
+
+          scannedCount++;
+          const subject = msg.envelope?.subject || '';
+          const rawSource = msg.source ? msg.source.toString('utf8') : '';
+          const cleanText = extractReadableEmailText(rawSource);
+
+          if (!db.processedEmailIds.includes(msgId)) {
+            db.processedEmailIds.push(msgId);
+            if (db.processedEmailIds.length > 500) {
+              db.processedEmailIds = db.processedEmailIds.slice(-300);
+            }
+            dbChanged = true;
+          }
+
+          let parsed = parseFamNotification({ title: subject, text: cleanText });
+          if (!parsed) {
+            parsed = await parseWithAI({ title: subject, text: cleanText });
+          }
+          if (!parsed) continue;
+
+          const txId = `TX_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+          const transaction = {
+            txId,
+            emailMsgId: msgId,
+            amount: parsed.amount,
+            sender: parsed.sender,
+            utr: parsed.utr,
+            source: `email:${folder}`,
+            raw: `${subject} | ${parsed.raw.slice(0, 220)}`,
+            receivedAt: new Date().toISOString(),
+            matchedOrderId: null,
+          };
+
+          const matchedOrder = matchOrderForTransaction(db, transaction);
+          if (matchedOrder) {
+            matchedCount++;
+          }
+
+          existingEmailTxIds.add(msgId);
+          db.transactions.unshift(transaction);
+          dbChanged = true;
+        }
+      } finally {
+        lock.release();
+      }
+    }
+
+    if (dbChanged) {
+      writeDb(db);
+    }
+  } finally {
+    await client.logout().catch(() => {});
+  }
+
+  pollerState.lastPollAt = new Date().toISOString();
+  pollerState.lastError = null;
+  pollerState.lastMatchedCount = matchedCount;
+  pollerState.lastEmailsScanned = scannedCount;
+
+  return { matchedCount, scannedCount };
+}
+
+export function getEmailPollerStatus() {
+  return { ...pollerState };
+}
+
+export function startEmailPoller({ expiryMinutes = 15 } = {}) {
+  if (activeTimer) {
+    clearInterval(activeTimer);
+    activeTimer = null;
+  }
+
+  const user = (process.env.GMAIL_USER || '').trim();
+  const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+  const intervalSec = Math.max(4, Number(process.env.EMAIL_POLL_SECONDS) || 10);
+
+  pollerState.user = user;
+  pollerState.hasPassword = Boolean(pass);
+  pollerState.intervalSec = intervalSec;
+
+  if (!user || !pass) {
+    pollerState.enabled = false;
+    pollerState.lastError = 'GMAIL_APP_PASSWORD not set in Render Environment Variables';
+    console.log('Email poller disabled (GMAIL_USER / GMAIL_APP_PASSWORD not set)');
+    return;
+  }
+
+  pollerState.enabled = true;
+  pollerState.lastError = null;
+  console.log(`Email poller enabled for ${user} (checking Spam & INBOX every ${intervalSec}s)`);
+
+  const run = async () => {
+    if (pollerState.running) return;
+    pollerState.running = true;
+    try {
+      await pollGmailOnce({ user, pass, expiryMinutes });
+    } catch (err) {
+      pollerState.lastPollAt = new Date().toISOString();
+      pollerState.lastError = err.message || 'IMAP poll error';
+      console.error('Email poller error:', err.message);
+    } finally {
+      pollerState.running = false;
+    }
+  };
+
+  void run();
+  activeTimer = setInterval(run, intervalSec * 1000);
+}

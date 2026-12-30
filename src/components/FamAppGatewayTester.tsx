@@ -55,7 +55,12 @@ const LS_FAM_KEY = 'oe_famapp_gateway_key_v1';
 export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToast }) => {
   const [gatewayUrl, setGatewayUrl] = useState<string>(() => {
     try {
-      return localStorage.getItem(LS_FAM_URL) || 'http://localhost:3100';
+      const saved = localStorage.getItem(LS_FAM_URL);
+      if (saved) return saved;
+      if (typeof window !== 'undefined' && window.location.hostname.endsWith('onrender.com')) {
+        return window.location.origin;
+      }
+      return 'http://localhost:3100';
     } catch {
       return 'http://localhost:3100';
     }
