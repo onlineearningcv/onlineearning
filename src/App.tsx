@@ -62,6 +62,8 @@ import {
   adminApproveSubmissionBatch,
   adminAssignGmailsToBuyerBatch,
   adminBulkMoveItemsToRecycleBin,
+  adminBulkUnassignBuyerGmailsBatch,
+  adminDeleteBuyerProfileDoc,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
   adminDeleteTaskDoc,
@@ -83,7 +85,9 @@ import {
   adminSaveWorkerDoc,
   adminSeedDefaultsToFirestore,
   adminSyncOldRtdbPendingToFirestore,
+  adminTransferBuyerGmailsBatch,
   adminUnassignBuyerGmailBatch,
+  adminUpdateBuyerControlsDoc,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminVerifyReferralBonusBatch,
@@ -1280,6 +1284,42 @@ export default function App() {
     showToast(`Removed ${item.email} from buyer vault`);
   };
 
+  const handleAdminBulkUnassignBuyerGmails = async (items: BuyerGmailRecord[]) => {
+    const count = await adminBulkUnassignBuyerGmailsBatch(items);
+    showToast(`${count} Gmail(s) unassigned back to Approved Pool`);
+  };
+
+  const handleAdminTransferBuyerGmails = async (
+    items: BuyerGmailRecord[],
+    toBuyer: BuyerProfile
+  ) => {
+    const startSeq = buyerGmails
+      .filter((g) => g.buyerUid === toBuyer.uid)
+      .reduce((m, g) => Math.max(m, g.seqNo), 0);
+    const count = await adminTransferBuyerGmailsBatch(items, toBuyer, startSeq);
+    showToast(`${count} Gmail(s) transferred to ${toBuyer.userName}`);
+  };
+
+  const handleAdminUpdateBuyerControls = async (
+    uid: string,
+    patch: {
+      status?: BuyerStatus;
+      maxQuota?: number;
+      vaultPaused?: boolean;
+      adminNote?: string;
+      resetPin?: boolean;
+      resetFace?: boolean;
+    }
+  ) => {
+    await adminUpdateBuyerControlsDoc(uid, patch);
+    showToast('Buyer control settings updated!');
+  };
+
+  const handleAdminDeleteBuyerProfile = async (uid: string) => {
+    await adminDeleteBuyerProfileDoc(uid, buyerGmails);
+    showToast('Buyer profile deleted & assigned Gmails returned to pool');
+  };
+
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -1551,6 +1591,10 @@ export default function App() {
           onReviewOrPromoteBuyer={handleAdminReviewOrPromoteBuyer}
           onAssignGmailsToBuyer={handleAdminAssignGmailsToBuyer}
           onUnassignBuyerGmail={handleAdminUnassignBuyerGmail}
+          onBulkUnassignBuyerGmails={handleAdminBulkUnassignBuyerGmails}
+          onTransferBuyerGmails={handleAdminTransferBuyerGmails}
+          onUpdateBuyerControls={handleAdminUpdateBuyerControls}
+          onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
           onDeleteTask={handleDeleteTask}

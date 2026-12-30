@@ -1,13 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   CheckCircle2,
   KeyRound,
+  Lock,
   MailCheck,
+  PauseCircle,
+  PlayCircle,
   PlusCircle,
+  RotateCcw,
+  ScanFace,
+  Search,
+  Settings2,
   ShieldAlert,
   ShoppingBag,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type {
   BuyerGmailRecord,
@@ -29,6 +38,20 @@ interface AdminBuyerPanelProps {
   }) => Promise<void>;
   onAssignGmailsToBuyer: (buyer: BuyerProfile, selectedGmails: TaskSubmission[]) => Promise<void>;
   onUnassignBuyerGmail: (item: BuyerGmailRecord) => Promise<void>;
+  onBulkUnassignBuyerGmails: (items: BuyerGmailRecord[]) => Promise<void>;
+  onTransferBuyerGmails: (items: BuyerGmailRecord[], toBuyer: BuyerProfile) => Promise<void>;
+  onUpdateBuyerControls: (
+    uid: string,
+    patch: {
+      status?: BuyerStatus;
+      maxQuota?: number;
+      vaultPaused?: boolean;
+      adminNote?: string;
+      resetPin?: boolean;
+      resetFace?: boolean;
+    }
+  ) => Promise<void>;
+  onDeleteBuyerProfile: (uid: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -40,6 +63,10 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   onReviewOrPromoteBuyer,
   onAssignGmailsToBuyer,
   onUnassignBuyerGmail,
+  onBulkUnassignBuyerGmails,
+  onTransferBuyerGmails,
+  onUpdateBuyerControls,
+  onDeleteBuyerProfile,
   onToast,
 }) => {
   const [promoteUid, setPromoteUid] = useState('');
@@ -47,9 +74,28 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
 
   const [selectedBuyerUid, setSelectedBuyerUid] = useState('');
   const [qtyInput, setQtyInput] = useState('10');
+  const [poolSearch, setPoolSearch] = useState('');
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
   const [assignBusy, setAssignBusy] = useState(false);
+
+  // Full Buyer Controls Drawer / Modal State
+  const [controlBuyerUid, setControlBuyerUid] = useState<string | null>(null);
+  const [quotaDraft, setQuotaDraft] = useState('0');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [ctrlBusy, setCtrlBusy] = useState(false);
+  const [facePreviewModal, setFacePreviewModal] = useState<{
+    name: string;
+    email: string;
+    img: string;
+    at?: string;
+  } | null>(null);
+
+  // Delivered Ledger Controls (Search, Filter, Bulk Unassign, Transfer)
   const [auditBuyerUid, setAuditBuyerUid] = useState('all');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [selectedLedgerIds, setSelectedLedgerIds] = useState<string[]>([]);
+  const [transferTargetUid, setTransferTargetUid] = useState('');
+  const [ledgerBusy, setLedgerBusy] = useState(false);
 
   const pendingBuyers = useMemo(
     () => buyerProfiles.filter((b) => b.status === 'Pending'),
@@ -60,13 +106,11 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     [buyerProfiles]
   );
 
-  // Eligible users to make a buyer directly (not admin, not already Approved)
   const promotableUsers = useMemo(() => {
     const approvedSet = new Set(approvedBuyers.map((b) => b.uid));
     return users.filter((u) => u.role !== 'admin' && !approvedSet.has(u.id));
   }, [users, approvedBuyers]);
 
-  // Pool of unsold Approved Gmail submissions ONLY
   const soldSubIds = useMemo(() => {
     const set = new Set<string>();
     for (const bg of buyerGmails) {
@@ -90,14 +134,33 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     [submissions, soldSubIds]
   );
 
+  const filteredPoolGmails = useMemo(() => {
+    const q = poolSearch.trim().toLowerCase();
+    if (!q) return availableApprovedGmails;
+    return availableApprovedGmails.filter((s) =>
+      String(s.submittedEmail || '').toLowerCase().includes(q)
+    );
+  }, [availableApprovedGmails, poolSearch]);
+
   const activeBuyerObj = useMemo(
     () => approvedBuyers.find((b) => b.uid === selectedBuyerUid) || approvedBuyers[0] || null,
     [approvedBuyers, selectedBuyerUid]
   );
 
+  const controlBuyerObj = useMemo(
+    () => buyerProfiles.find((b) => b.uid === controlBuyerUid) || null,
+    [buyerProfiles, controlBuyerUid]
+  );
+
+  const openControls = (b: BuyerProfile) => {
+    setControlBuyerUid(b.uid);
+    setQuotaDraft(String(b.maxQuota ?? 0));
+    setNoteDraft(b.adminNote || '');
+  };
+
   const handleSelectQuantity = (n: number) => {
-    const cap = Math.max(0, Math.min(availableApprovedGmails.length, n));
-    setSelectedSubIds(availableApprovedGmails.slice(0, cap).map((s) => s.id));
+    const cap = Math.max(0, Math.min(filteredPoolGmails.length, n));
+    setSelectedSubIds(filteredPoolGmails.slice(0, cap).map((s) => s.id));
     onToast(`Selected ${cap} Approved Gmail(s)`);
   };
 
@@ -117,6 +180,14 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
       onToast('Kam se kam 1 Approved Gmail select karein.');
       return;
     }
+    const currentAssigned = buyerGmails.filter((g) => g.buyerUid === activeBuyerObj.uid).length;
+    const cap = Number(activeBuyerObj.maxQuota ?? 0);
+    if (cap > 0 && currentAssigned + chosen.length > cap) {
+      onToast(
+        `Quota exceeded: ${activeBuyerObj.userName} ki limit ${cap} hai (already ${currentAssigned}).`
+      );
+      return;
+    }
     setAssignBusy(true);
     try {
       await onAssignGmailsToBuyer(activeBuyerObj, chosen);
@@ -131,14 +202,67 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
       auditBuyerUid === 'all'
         ? buyerGmails
         : buyerGmails.filter((g) => g.buyerUid === auditBuyerUid);
-    return [...base].sort((a, b) => a.seqNo - b.seqNo);
-  }, [buyerGmails, auditBuyerUid]);
+    const q = auditSearch.trim().toLowerCase();
+    const filtered = q ? base.filter((g) => g.email.toLowerCase().includes(q)) : base;
+    return [...filtered].sort((a, b) => a.seqNo - b.seqNo);
+  }, [buyerGmails, auditBuyerUid, auditSearch]);
 
   const buyerNameByUid = useMemo(() => {
     const map = new Map<string, string>();
     for (const b of buyerProfiles) map.set(b.uid, b.userName);
     return map;
   }, [buyerProfiles]);
+
+  const toggleLedgerPick = (id: string) => {
+    setSelectedLedgerIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkUnassignSelected = async () => {
+    const items = auditList.filter((g) => selectedLedgerIds.includes(g.id));
+    if (!items.length) return;
+    setLedgerBusy(true);
+    try {
+      await onBulkUnassignBuyerGmails(items);
+      setSelectedLedgerIds([]);
+    } finally {
+      setLedgerBusy(false);
+    }
+  };
+
+  const handleUnassignAllForFilteredBuyer = async () => {
+    if (auditBuyerUid === 'all' || auditList.length === 0) return;
+    setLedgerBusy(true);
+    try {
+      await onBulkUnassignBuyerGmails(auditList);
+      setSelectedLedgerIds([]);
+    } finally {
+      setLedgerBusy(false);
+    }
+  };
+
+  const handleTransferSelected = async () => {
+    const targetBuyer = approvedBuyers.find((b) => b.uid === transferTargetUid);
+    if (!targetBuyer) {
+      onToast('Transfer ke liye target Approved Buyer select karein.');
+      return;
+    }
+    const items = auditList.filter(
+      (g) => selectedLedgerIds.includes(g.id) && g.buyerUid !== targetBuyer.uid
+    );
+    if (!items.length) {
+      onToast('Transfer ke liye alag buyer ki kam se kam 1 Gmail select karein.');
+      return;
+    }
+    setLedgerBusy(true);
+    try {
+      await onTransferBuyerGmails(items, targetBuyer);
+      setSelectedLedgerIds([]);
+    } finally {
+      setLedgerBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-5 text-xs">
@@ -162,16 +286,16 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
         </div>
       </div>
 
-      {/* 1. Make Existing User a Buyer + Pending Requests */}
+      {/* 1. Make Existing User a Buyer + Pending Requests + Full Buyer Directory */}
       <div className="oe-theme-card rounded-xl border border-emerald-400/30 bg-[#060d1b] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-base font-extrabold text-white flex items-center gap-2">
               <ShoppingBag className="w-5 h-5 text-emerald-400" />
-              Gmail Buyers &amp; Upgrade Approvals
+              Full Buyer Control System (Assign / Unassign / Lock / Reset)
             </h1>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Existing users ko directly Buyer banayein ya user ke &ldquo;Upgrade to Buyer&rdquo; request approve karein.
+              Users ko Buyer banayein, Gmails Assign/Unassign/Transfer karein, Quota set karein, Vault Pause ya Face/PIN Reset karein.
             </p>
           </div>
         </div>
@@ -237,7 +361,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                     {b.userName}
                     {b.pinConfigured && (
                       <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1">
-                        <KeyRound className="w-3 h-3" /> 12-Digit Auth Set ✅
+                        <KeyRound className="w-3 h-3" /> 12-Digit Auth Set
                       </span>
                     )}
                   </div>
@@ -297,52 +421,73 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 <tr>
                   <th className="p-2.5">Buyer</th>
                   <th className="p-2.5">12-Digit &amp; Face</th>
-                  <th className="p-2.5 text-right">Delivered Gmails</th>
-                  <th className="p-2.5">Status</th>
-                  <th className="p-2.5 text-right">Actions</th>
+                  <th className="p-2.5 text-right">Assigned / Quota</th>
+                  <th className="p-2.5">Status &amp; Access</th>
+                  <th className="p-2.5 text-right">Full Controls</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
                 {buyerProfiles.map((b) => {
                   const deliveredCount = buyerGmails.filter((g) => g.buyerUid === b.uid).length;
+                  const cap = Number(b.maxQuota ?? 0);
                   return (
-                    <tr key={b.uid}>
+                    <tr key={b.uid} className={b.vaultPaused ? 'bg-amber-950/15' : ''}>
                       <td className="p-2.5">
                         <div className="flex items-center gap-2">
                           {b.buyerFacePreview ? (
-                            <img
-                              src={b.buyerFacePreview}
-                              alt="Buyer Face"
-                              className="w-9 h-9 rounded-full object-cover border border-emerald-400/50 shrink-0"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFacePreviewModal({
+                                  name: b.userName,
+                                  email: b.userEmail,
+                                  img: b.buyerFacePreview!,
+                                  at: b.buyerFaceRegisteredAt,
+                                })
+                              }
+                              title="View Full Captured Face"
+                              className="cursor-pointer shrink-0"
+                            >
+                              <img
+                                src={b.buyerFacePreview}
+                                alt="Buyer Face"
+                                className="w-9 h-9 rounded-full object-cover border border-emerald-400/60"
+                              />
+                            </button>
                           ) : null}
                           <div>
                             <div className="font-bold text-white">{b.userName}</div>
                             <div className="text-[10px] text-sky-300 font-mono">{b.userEmail}</div>
+                            {b.adminNote && (
+                              <div className="text-[10px] text-amber-300 mt-0.5">Notice: {b.adminNote}</div>
+                            )}
                           </div>
                         </div>
                       </td>
                       <td className="p-2.5 space-y-0.5">
                         <div>
                           {b.pinConfigured ? (
-                            <span className="text-emerald-400 font-bold">PIN Set ✅</span>
+                            <span className="text-emerald-400 font-bold">PIN Set</span>
                           ) : (
                             <span className="text-amber-300">Needs 1st-Time PIN</span>
                           )}
                         </div>
                         <div className="text-[10px]">
                           {b.faceRegistered ? (
-                            <span className="text-sky-300">Face Verified ✅ ({b.buyerFaceRegisteredAt || ''})</span>
+                            <span className="text-sky-300">
+                              Face Verified ({b.buyerFaceRegisteredAt || 'Saved'})
+                            </span>
                           ) : (
-                            <span className="text-slate-400">Face pending 1st app login</span>
+                            <span className="text-slate-400">Face pending app login</span>
                           )}
                         </div>
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold text-white">
                         {deliveredCount}
+                        {cap > 0 ? <span className="text-slate-400 font-normal"> / {cap}</span> : <span className="text-slate-500 font-normal"> / ∞</span>}
                       </td>
-                      <td className="p-2.5 font-bold">
-                        <span
+                      <td className="p-2.5 font-bold space-y-0.5">
+                        <div
                           className={
                             b.status === 'Approved'
                               ? 'text-emerald-400'
@@ -352,18 +497,44 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                           }
                         >
                           {b.status}
-                        </span>
+                        </div>
+                        {b.vaultPaused && (
+                          <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                            <Lock className="w-2.5 h-2.5" /> Vault Paused
+                          </div>
+                        )}
                       </td>
-                      <td className="p-2.5 text-right space-x-1.5">
+                      <td className="p-2.5 text-right space-x-1 space-y-1">
                         {b.status === 'Approved' && (
                           <button
                             type="button"
                             onClick={() => setSelectedBuyerUid(b.uid)}
-                            className="px-2.5 py-1 rounded bg-sky-600 text-white font-bold cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
                           >
-                            Add Gmails
+                            + Assign
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateBuyerControls(b.uid, { vaultPaused: !b.vaultPaused })
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded font-bold cursor-pointer ${
+                            b.vaultPaused
+                              ? 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                              : 'bg-amber-600/90 hover:bg-amber-500 text-white'
+                          }`}
+                        >
+                          {b.vaultPaused ? <PlayCircle className="w-3 h-3" /> : <PauseCircle className="w-3 h-3" />}
+                          {b.vaultPaused ? 'Resume' : 'Pause'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openControls(b)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                        >
+                          <Settings2 className="w-3 h-3" /> Manage
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -379,8 +550,8 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                           }
                           className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
                             b.status === 'Approved'
-                              ? 'bg-rose-600/80 text-white'
-                              : 'bg-emerald-600 text-white'
+                              ? 'bg-rose-600/80 hover:bg-rose-500 text-white'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           }`}
                         >
                           {b.status === 'Approved' ? 'Revoke' : 'Approve'}
@@ -395,16 +566,143 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
         )}
       </div>
 
+      {/* Buyer Full Control Panel Drawer */}
+      {controlBuyerObj && (
+        <div className="oe-theme-card rounded-xl border-2 border-indigo-400/50 bg-[#081024] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 border-b border-indigo-400/25 pb-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Settings2 className="w-4 h-4 text-indigo-400" />
+                Buyer Control Panel — {controlBuyerObj.userName} ({controlBuyerObj.userEmail})
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Quota limit, Vault lock, Security PIN/Face Reset, ya complete Buyer Delete yahan se control karein.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setControlBuyerUid(null)}
+              className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="font-bold text-slate-200">
+                Max Assigned Gmails Quota Limit (0 = Unlimited)
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={quotaDraft}
+                onChange={(e) => setQuotaDraft(e.target.value)}
+                className="w-full px-3 py-2 rounded border border-indigo-400/35 bg-[#030a17] text-white font-mono"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-bold text-slate-200">Admin Notice / Message to Buyer</span>
+              <input
+                type="text"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="e.g. Payment settled, vault active till tonight..."
+                className="w-full px-3 py-2 rounded border border-indigo-400/35 bg-[#030a17] text-white"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={ctrlBusy}
+              onClick={async () => {
+                setCtrlBusy(true);
+                try {
+                  await onUpdateBuyerControls(controlBuyerObj.uid, {
+                    maxQuota: Math.max(0, Number(quotaDraft) || 0),
+                    adminNote: noteDraft.trim(),
+                  });
+                } finally {
+                  setCtrlBusy(false);
+                }
+              }}
+              className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+            >
+              Save Quota &amp; Notice
+            </button>
+
+            <button
+              type="button"
+              disabled={ctrlBusy}
+              onClick={async () => {
+                setCtrlBusy(true);
+                try {
+                  await onUpdateBuyerControls(controlBuyerObj.uid, { resetPin: true });
+                } finally {
+                  setCtrlBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset 12-Digit PIN
+            </button>
+
+            <button
+              type="button"
+              disabled={ctrlBusy}
+              onClick={async () => {
+                setCtrlBusy(true);
+                try {
+                  await onUpdateBuyerControls(controlBuyerObj.uid, { resetFace: true });
+                } finally {
+                  setCtrlBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
+            >
+              <ScanFace className="w-3.5 h-3.5" /> Reset Face Capture
+            </button>
+
+            <button
+              type="button"
+              disabled={ctrlBusy}
+              onClick={async () => {
+                const count = buyerGmails.filter((g) => g.buyerUid === controlBuyerObj.uid).length;
+                if (
+                  !window.confirm(
+                    `Delete Buyer "${controlBuyerObj.userName}"? Unke ${count} assigned Gmail(s) automatically Unassign hokar pool me wapas aa jayenge.`
+                  )
+                ) {
+                  return;
+                }
+                setCtrlBusy(true);
+                try {
+                  await onDeleteBuyerProfile(controlBuyerObj.uid);
+                  setControlBuyerUid(null);
+                } finally {
+                  setCtrlBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-rose-700 hover:bg-rose-600 text-white font-bold cursor-pointer ml-auto"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete Buyer + Unassign All
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 2. Select Quantity & Add Approved Gmails to Buyer */}
       <div className="oe-theme-card rounded-xl border border-sky-400/30 bg-[#060d1b] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-white flex items-center gap-2">
               <MailCheck className="w-5 h-5 text-sky-400" />
-              Select Approved Gmails &amp; Add to Buyer (Kitna Buy Karna Hai)
+              Assign Approved Gmails to Buyer (Available: {availableApprovedGmails.length})
             </h2>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Sirf <strong>Approved</strong> aur unsold Gmail submissions yahan dikhti hain. Buyer ke portal me numbering-wise Email &amp; Password show hoga.
+              Unlimited bulk assign (auto-chunked 200/batch). Sirf Approved aur unsold Gmails yahan dikhti hain.
             </p>
           </div>
         </div>
@@ -424,17 +722,22 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                   onChange={(e) => setSelectedBuyerUid(e.target.value)}
                   className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-white"
                 >
-                  {approvedBuyers.map((b) => (
-                    <option key={b.uid} value={b.uid}>
-                      {b.userName} ({b.userEmail}) — Assigned: {buyerGmails.filter((g) => g.buyerUid === b.uid).length}
-                    </option>
-                  ))}
+                  {approvedBuyers.map((b) => {
+                    const cnt = buyerGmails.filter((g) => g.buyerUid === b.uid).length;
+                    const cap = Number(b.maxQuota ?? 0);
+                    return (
+                      <option key={b.uid} value={b.uid}>
+                        {b.userName} ({b.userEmail}) — {cnt}
+                        {cap > 0 ? `/${cap}` : ''} Assigned
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
 
               <div className="space-y-1">
                 <span className="font-bold text-slate-200 block">
-                  Quick Quantity Select (Available Approved: {availableApprovedGmails.length})
+                  Quick Quantity Select &amp; Search
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[5, 10, 25, 50, 100].map((n) => (
@@ -447,10 +750,17 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                       {n}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectQuantity(filteredPoolGmails.length)}
+                    className="px-2.5 py-1.5 rounded bg-indigo-800 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                  >
+                    All ({filteredPoolGmails.length})
+                  </button>
                   <input
                     type="number"
                     min={1}
-                    max={Math.max(1, availableApprovedGmails.length)}
+                    max={Math.max(1, filteredPoolGmails.length)}
                     value={qtyInput}
                     onChange={(e) => setQtyInput(e.target.value)}
                     className="w-16 px-2 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
@@ -476,6 +786,16 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="relative min-w-[220px] flex-1 max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  value={poolSearch}
+                  onChange={(e) => setPoolSearch(e.target.value)}
+                  placeholder="Search pool Gmail..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded border border-sky-400/25 bg-[#030a17] text-white"
+                />
+              </div>
               <span className="text-emerald-300 font-bold">
                 Selected for {activeBuyerObj?.userName}: {selectedSubIds.length} Approved Gmail(s)
               </span>
@@ -488,7 +808,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 <PlusCircle className="w-4 h-4" />
                 {assignBusy
                   ? 'Assigning...'
-                  : `Add Selected (${selectedSubIds.length}) Approved Gmails to Buyer`}
+                  : `Assign (${selectedSubIds.length}) Gmails to Buyer`}
               </button>
             </div>
 
@@ -504,14 +824,14 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {availableApprovedGmails.length === 0 ? (
+                  {filteredPoolGmails.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-6 text-center text-slate-400">
-                        Koi unsold Approved Gmail abhi pool me available nahi hai.
+                        Koi matching unsold Approved Gmail pool me available nahi hai.
                       </td>
                     </tr>
                   ) : (
-                    availableApprovedGmails.map((s, idx) => {
+                    filteredPoolGmails.map((s, idx) => {
                       const picked = selectedSubIds.includes(s.id);
                       return (
                         <tr
@@ -545,29 +865,121 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
         )}
       </div>
 
-      {/* 3. Buyer Delivered Gmails Ledger (Numbering-Wise) */}
+      {/* 3. Buyer Delivered Gmails Ledger (Bulk Unassign + Transfer + Search) */}
       <div className="oe-theme-card rounded-xl border border-sky-400/25 bg-[#060d1b] overflow-hidden">
         <div className="px-4 py-3 border-b border-sky-400/20 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-sm text-white">
             Delivered Buyer Gmails Ledger ({auditList.length})
           </h3>
-          <select
-            value={auditBuyerUid}
-            onChange={(e) => setAuditBuyerUid(e.target.value)}
-            className="px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white text-xs"
-          >
-            <option value="all">All Buyers</option>
-            {buyerProfiles.map((b) => (
-              <option key={b.uid} value={b.uid}>
-                {b.userName} ({buyerGmails.filter((g) => g.buyerUid === b.uid).length})
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              placeholder="Search delivered email..."
+              className="px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white text-xs"
+            />
+            <select
+              value={auditBuyerUid}
+              onChange={(e) => {
+                setAuditBuyerUid(e.target.value);
+                setSelectedLedgerIds([]);
+              }}
+              className="px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white text-xs"
+            >
+              <option value="all">All Buyers ({buyerGmails.length})</option>
+              {buyerProfiles.map((b) => (
+                <option key={b.uid} value={b.uid}>
+                  {b.userName} ({buyerGmails.filter((g) => g.buyerUid === b.uid).length})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        {/* Bulk Unassign & Transfer Toolbar */}
+        {auditList.length > 0 && (
+          <div className="px-4 py-2.5 bg-[#030a17] border-b border-sky-400/20 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedLedgerIds(
+                  selectedLedgerIds.length === auditList.length
+                    ? []
+                    : auditList.map((g) => g.id)
+                )
+              }
+              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+            >
+              {selectedLedgerIds.length === auditList.length
+                ? 'Unselect All'
+                : `Select All (${auditList.length})`}
+            </button>
+
+            {selectedLedgerIds.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  disabled={ledgerBusy}
+                  onClick={handleBulkUnassignSelected}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" /> Unassign Selected ({selectedLedgerIds.length})
+                </button>
+
+                {approvedBuyers.length >= 2 && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <select
+                      value={transferTargetUid}
+                      onChange={(e) => setTransferTargetUid(e.target.value)}
+                      className="px-2 py-1 rounded border border-sky-400/30 bg-[#060d1b] text-white"
+                    >
+                      <option value="">-- Transfer To Buyer --</option>
+                      {approvedBuyers.map((b) => (
+                        <option key={b.uid} value={b.uid}>
+                          {b.userName}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={ledgerBusy || !transferTargetUid}
+                      onClick={handleTransferSelected}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold cursor-pointer"
+                    >
+                      <ArrowRightLeft className="w-3 h-3" /> Transfer
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {auditBuyerUid !== 'all' && auditList.length > 0 && (
+              <button
+                type="button"
+                disabled={ledgerBusy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Is buyer ke sabhi ${auditList.length} assigned Gmails ko unassign karke wapas pool me bhejein?`
+                    )
+                  ) {
+                    handleUnassignAllForFilteredBuyer();
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded border border-rose-500/60 text-rose-300 hover:bg-rose-950/40 font-bold cursor-pointer ml-auto"
+              >
+                <Trash2 className="w-3 h-3" /> Unassign All ({auditList.length})
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="max-h-72 overflow-y-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20 sticky top-0">
               <tr>
+                <th className="p-2.5 w-8">Pick</th>
                 <th className="p-2.5">#</th>
                 <th className="p-2.5">Buyer</th>
                 <th className="p-2.5">Approved Email</th>
@@ -578,35 +990,87 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
             <tbody className="divide-y divide-slate-800">
               {auditList.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-6 text-center text-slate-400">
+                  <td colSpan={6} className="p-6 text-center text-slate-400">
                     Abhi koi Gmail deliver nahi hua hai.
                   </td>
                 </tr>
               ) : (
-                auditList.map((g, idx) => (
-                  <tr key={g.id}>
-                    <td className="p-2.5 font-mono text-emerald-400 font-bold">#{idx + 1}</td>
-                    <td className="p-2.5 font-semibold text-white">
-                      {buyerNameByUid.get(g.buyerUid) || g.buyerUid.slice(0, 8)}
-                    </td>
-                    <td className="p-2.5 font-mono text-sky-300">{g.email}</td>
-                    <td className="p-2.5 font-mono text-slate-400">{g.assignedAt}</td>
-                    <td className="p-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onUnassignBuyerGmail(g)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-bold cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" /> Unassign
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                auditList.map((g, idx) => {
+                  const picked = selectedLedgerIds.includes(g.id);
+                  return (
+                    <tr
+                      key={g.id}
+                      onClick={() => toggleLedgerPick(g.id)}
+                      className={`cursor-pointer ${picked ? 'bg-rose-950/25' : ''}`}
+                    >
+                      <td className="p-2.5">
+                        <input
+                          type="checkbox"
+                          checked={picked}
+                          onChange={() => toggleLedgerPick(g.id)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </td>
+                      <td className="p-2.5 font-mono text-emerald-400 font-bold">#{idx + 1}</td>
+                      <td className="p-2.5 font-semibold text-white">
+                        {buyerNameByUid.get(g.buyerUid) || g.buyerUid.slice(0, 8)}
+                      </td>
+                      <td className="p-2.5 font-mono text-sky-300">{g.email}</td>
+                      <td className="p-2.5 font-mono text-slate-400">{g.assignedAt}</td>
+                      <td className="p-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUnassignBuyerGmail(g);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" /> Unassign
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Buyer Captured Face Lightbox Modal */}
+      {facePreviewModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setFacePreviewModal(null)}
+        >
+          <div
+            className="bg-[#060d1b] border border-emerald-400/40 rounded-xl p-4 max-w-xs w-full space-y-3 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white text-sm">Buyer Verified Face</span>
+              <button
+                type="button"
+                onClick={() => setFacePreviewModal(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={facePreviewModal.img}
+              alt="Buyer Face Full"
+              className="w-56 h-56 mx-auto rounded-xl object-cover border border-emerald-400/40"
+            />
+            <div className="text-xs font-bold text-white">{facePreviewModal.name}</div>
+            <div className="text-[11px] text-sky-300 font-mono">{facePreviewModal.email}</div>
+            {facePreviewModal.at && (
+              <div className="text-[10px] text-slate-400">Captured: {facePreviewModal.at}</div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

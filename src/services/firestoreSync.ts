@@ -214,6 +214,13 @@ async function ensureUserProfileInternal(
   const userRef = doc(db, 'users', uid);
   const privRef = doc(db, 'users', uid, 'private', 'info');
   const cacheKey = `oe_user_cache_v1_${uid}`;
+  const isQuotaErr = (e: unknown): boolean => {
+    const code = String((e as { code?: string })?.code || '');
+    const msg = e instanceof Error ? e.message : String(e || '');
+    return /quota|resource-exhausted|exceeded/i.test(`${code} ${msg}`);
+  };
+  let preUserDataFallback: Record<string, unknown> | null = null;
+  let prePrivDataFallback: Record<string, unknown> | null = null;
 
   // FAST ZERO-WRITE PATH FOR EXISTING USERS & ADMIN:
   // Only run a write transaction if the user or private doc does not exist yet!
@@ -222,10 +229,14 @@ async function ensureUserProfileInternal(
       getDoc(userRef),
       getDoc(privRef),
     ]);
-    if (preUserSnap.exists() && prePrivSnap.exists()) {
-      const uData = preUserSnap.data() as Record<string, unknown>;
-      const pData = prePrivSnap.data() as Record<string, unknown>;
-      const profile = mapUserDoc(uid, uData, pData, isAdmin);
+    if (preUserSnap.exists()) {
+      preUserDataFallback = preUserSnap.data() as Record<string, unknown>;
+    }
+    if (prePrivSnap.exists()) {
+      prePrivDataFallback = prePrivSnap.data() as Record<string, unknown>;
+    }
+    if (preUserDataFallback && prePrivDataFallback) {
+      const profile = mapUserDoc(uid, preUserDataFallback, prePrivDataFallback, isAdmin);
       try {
         localStorage.setItem(cacheKey, JSON.stringify(profile));
       } catch {
@@ -234,8 +245,7 @@ async function ensureUserProfileInternal(
       return { isAdmin, profile };
     }
   } catch (preErr) {
-    const msg = preErr instanceof Error ? preErr.message : String(preErr);
-    if (/quota|resource-exhausted/i.test(msg)) {
+    if (isQuotaErr(preErr)) {
       try {
         const cachedRaw = localStorage.getItem(cacheKey);
         if (cachedRaw) {
@@ -396,8 +406,18 @@ async function ensureUserProfileInternal(
       return { userData, privData, isNewProfile };
     });
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    if (/quota|resource-exhausted/i.test(rawMsg)) {
+    if (isQuotaErr(err)) {
+      if (preUserDataFallback) {
+        return {
+          isAdmin,
+          profile: mapUserDoc(
+            uid,
+            preUserDataFallback,
+            prePrivDataFallback || { email: safeEmail, phone: safePhone },
+            isAdmin
+          ),
+        };
+      }
       try {
         const cachedRaw = localStorage.getItem(cacheKey);
         if (cachedRaw) {
@@ -3316,6 +3336,9 @@ function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfi
     approvedAt: x.approvedAt ? String(x.approvedAt) : undefined,
     approvedBy: x.approvedBy ? String(x.approvedBy) : undefined,
     note: x.note ? String(x.note) : undefined,
+    adminNote: x.adminNote ? String(x.adminNote) : undefined,
+    maxQuota: Number.isFinite(Number(x.maxQuota)) ? Number(x.maxQuota) : undefined,
+    vaultPaused: Boolean(x.vaultPaused),
     assignedCount: Number(x.assignedCount ?? 0),
     faceRegistered: Boolean(x.faceRegistered),
     buyerFacePreview: x.buyerFacePreview ? String(x.buyerFacePreview) : undefined,
@@ -3458,41 +3481,60 @@ export async function adminAssignGmailsToBuyerBatch(
   if (!eligible.length) return 0;
 
   const stamp = nowLabel();
-  const batch = writeBatch(db);
   let seq = startSeq;
-  for (const sub of eligible) {
-    seq += 1;
-    const itemId = `BG-${buyer.uid}-${sub.id}`;
-    batch.set(doc(db, 'buyerGmails', itemId), {
-      buyerUid: buyer.uid,
-      submissionId: sub.id,
-      seqNo: seq,
-      email: clampStr(sub.submittedEmail || '', 160),
-      password: clampStr(sub.submittedPassword || '', 120),
-      assignedAt: stamp,
-      assignedAtServer: serverTimestamp(),
-    });
-    batch.set(
-      doc(db, 'submissions', sub.id),
-      {
-        soldToBuyerUid: buyer.uid,
-        soldToBuyerName: clampStr(buyer.userName, 80),
-        soldAt: stamp,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+  // Chunk at 200 items per Firestore batch (<= 400 writes + profile update) to stay below the 500-op limit
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < eligible.length; i += CHUNK_SIZE) {
+    const chunk = eligible.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const sub of chunk) {
+      seq += 1;
+      const itemId = `BG-${buyer.uid}-${sub.id}`;
+      batch.set(doc(db, 'buyerGmails', itemId), {
+        buyerUid: buyer.uid,
+        submissionId: sub.id,
+        seqNo: seq,
+        email: clampStr(sub.submittedEmail || '', 160),
+        password: clampStr(sub.submittedPassword || '', 120),
+        assignedAt: stamp,
+        assignedAtServer: serverTimestamp(),
+      });
+      batch.set(
+        doc(db, 'submissions', sub.id),
+        {
+          soldToBuyerUid: buyer.uid,
+          soldToBuyerName: clampStr(buyer.userName, 80),
+          soldAt: stamp,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    if (i + CHUNK_SIZE >= eligible.length) {
+      batch.set(
+        doc(db, 'buyerProfiles', buyer.uid),
+        {
+          assignedCount: seq,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    await batch.commit();
   }
-  batch.set(
-    doc(db, 'buyerProfiles', buyer.uid),
+  return eligible.length;
+}
+
+async function recalcBuyerAssignedCount(buyerUid: string): Promise<void> {
+  const snap = await getDocs(query(collection(db, 'buyerGmails'), where('buyerUid', '==', buyerUid)));
+  await setDoc(
+    doc(db, 'buyerProfiles', buyerUid),
     {
-      assignedCount: seq,
+      assignedCount: snap.size,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
-  );
-  await batch.commit();
-  return eligible.length;
+  ).catch(() => {});
 }
 
 export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Promise<void> {
@@ -3511,4 +3553,148 @@ export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Prom
     );
   }
   await batch.commit();
+  if (item.buyerUid) {
+    await recalcBuyerAssignedCount(item.buyerUid);
+  }
+}
+
+export async function adminBulkUnassignBuyerGmailsBatch(
+  items: BuyerGmailRecord[]
+): Promise<number> {
+  if (!items.length) return 0;
+  const CHUNK_SIZE = 200;
+  const touchedBuyers = new Set<string>();
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = items.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      if (item.buyerUid) touchedBuyers.add(item.buyerUid);
+      batch.delete(doc(db, 'buyerGmails', item.id));
+      if (item.submissionId) {
+        batch.set(
+          doc(db, 'submissions', item.submissionId),
+          {
+            soldToBuyerUid: '',
+            soldToBuyerName: '',
+            soldAt: '',
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    }
+    await batch.commit();
+  }
+  for (const uid of touchedBuyers) {
+    await recalcBuyerAssignedCount(uid);
+  }
+  return items.length;
+}
+
+export async function adminTransferBuyerGmailsBatch(
+  items: BuyerGmailRecord[],
+  toBuyer: BuyerProfile,
+  startSeq = 0
+): Promise<number> {
+  if (!items.length) return 0;
+  const stamp = nowLabel();
+  let seq = startSeq;
+  const CHUNK_SIZE = 160; // up to 3 ops per item (delete old + create new + submission update)
+  const sourceUids = new Set<string>();
+
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = items.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      if (item.buyerUid === toBuyer.uid) continue;
+      if (item.buyerUid) sourceUids.add(item.buyerUid);
+      seq += 1;
+      const newItemId = item.submissionId
+        ? `BG-${toBuyer.uid}-${item.submissionId}`
+        : `BG-${toBuyer.uid}-${Date.now()}-${seq}`;
+      batch.delete(doc(db, 'buyerGmails', item.id));
+      batch.set(doc(db, 'buyerGmails', newItemId), {
+        buyerUid: toBuyer.uid,
+        submissionId: item.submissionId || '',
+        seqNo: seq,
+        email: clampStr(item.email, 160),
+        password: clampStr(item.password, 120),
+        assignedAt: stamp,
+        assignedAtServer: serverTimestamp(),
+      });
+      if (item.submissionId) {
+        batch.set(
+          doc(db, 'submissions', item.submissionId),
+          {
+            soldToBuyerUid: toBuyer.uid,
+            soldToBuyerName: clampStr(toBuyer.userName, 80),
+            soldAt: stamp,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    }
+    await batch.commit();
+  }
+  await recalcBuyerAssignedCount(toBuyer.uid);
+  for (const uid of sourceUids) {
+    await recalcBuyerAssignedCount(uid);
+  }
+  return items.length;
+}
+
+export async function adminUpdateBuyerControlsDoc(
+  uid: string,
+  patch: {
+    status?: BuyerStatus;
+    maxQuota?: number;
+    vaultPaused?: boolean;
+    adminNote?: string;
+    resetPin?: boolean;
+    resetFace?: boolean;
+  }
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.status !== undefined) {
+    payload.status = patch.status;
+    if (patch.status === 'Approved') {
+      payload.approvedAt = nowLabel();
+      payload.approvedBy = ADMIN_EMAIL;
+    }
+  }
+  if (patch.maxQuota !== undefined) {
+    payload.maxQuota = Math.max(0, Math.floor(Number(patch.maxQuota) || 0));
+  }
+  if (patch.vaultPaused !== undefined) {
+    payload.vaultPaused = Boolean(patch.vaultPaused);
+  }
+  if (patch.adminNote !== undefined) {
+    payload.adminNote = clampStr(patch.adminNote, 240);
+  }
+  if (patch.resetPin) {
+    payload.pinConfigured = false;
+    payload.pinSalt = '';
+    payload.pinHash = '';
+  }
+  if (patch.resetFace) {
+    payload.faceRegistered = false;
+    payload.buyerFacePreview = '';
+    payload.buyerFaceSig = [];
+    payload.buyerFaceRegisteredAt = '';
+  }
+  await setDoc(doc(db, 'buyerProfiles', uid), payload, { merge: true });
+}
+
+export async function adminDeleteBuyerProfileDoc(
+  uid: string,
+  assignedItems: BuyerGmailRecord[]
+): Promise<void> {
+  const ownItems = assignedItems.filter((g) => g.buyerUid === uid);
+  if (ownItems.length > 0) {
+    await adminBulkUnassignBuyerGmailsBatch(ownItems);
+  }
+  await deleteDoc(doc(db, 'buyerProfiles', uid));
 }

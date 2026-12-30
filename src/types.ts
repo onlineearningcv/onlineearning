@@ -382,6 +382,9 @@ export interface BuyerProfile {
   approvedAt?: string;
   approvedBy?: string;
   note?: string;
+  adminNote?: string;
+  maxQuota?: number;
+  vaultPaused?: boolean;
   assignedCount?: number;
   faceRegistered?: boolean;
   buyerFacePreview?: string;

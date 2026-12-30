@@ -116,6 +116,20 @@ interface AdminDeskProps {
   }) => Promise<void>;
   onAssignGmailsToBuyer?: (buyer: BuyerProfile, selectedGmails: TaskSubmission[]) => Promise<void>;
   onUnassignBuyerGmail?: (item: BuyerGmailRecord) => Promise<void>;
+  onBulkUnassignBuyerGmails?: (items: BuyerGmailRecord[]) => Promise<void>;
+  onTransferBuyerGmails?: (items: BuyerGmailRecord[], toBuyer: BuyerProfile) => Promise<void>;
+  onUpdateBuyerControls?: (
+    uid: string,
+    patch: {
+      status?: BuyerStatus;
+      maxQuota?: number;
+      vaultPaused?: boolean;
+      adminNote?: string;
+      resetPin?: boolean;
+      resetFace?: boolean;
+    }
+  ) => Promise<void>;
+  onDeleteBuyerProfile?: (uid: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
@@ -201,6 +215,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onReviewOrPromoteBuyer,
     onAssignGmailsToBuyer,
     onUnassignBuyerGmail,
+    onBulkUnassignBuyerGmails,
+    onTransferBuyerGmails,
+    onUpdateBuyerControls,
+    onDeleteBuyerProfile,
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
@@ -3304,6 +3322,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               }
               onUnassignBuyerGmail={
                 onUnassignBuyerGmail || (async () => {})
+              }
+              onBulkUnassignBuyerGmails={
+                onBulkUnassignBuyerGmails || (async () => {})
+              }
+              onTransferBuyerGmails={
+                onTransferBuyerGmails || (async () => {})
+              }
+              onUpdateBuyerControls={
+                onUpdateBuyerControls || (async () => {})
+              }
+              onDeleteBuyerProfile={
+                onDeleteBuyerProfile || (async () => {})
               }
               onToast={onToast}
             />

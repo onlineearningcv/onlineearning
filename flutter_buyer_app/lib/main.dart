@@ -543,6 +543,45 @@ class _BuyerAccessGateState extends State<_BuyerAccessGate> {
           );
         }
 
+        // Gate 1B: Admin Vault Pause Control
+        if (data['vaultPaused'] == true) {
+          final adminNote = (data['adminNote'] ?? '').toString().trim();
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.pause_circle_filled, size: 64, color: Color(0xFFF59E0B)),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Buyer Vault Paused by Admin',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      adminNote.isNotEmpty
+                          ? adminNote
+                          : 'Admin ne aapka Buyer Vault abhi pause kiya hai. Kripya Admin se sampark karein.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    const SizedBox(height: 18),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF43F5E), foregroundColor: Colors.white),
+                      onPressed: () => FirebaseAuth.instance.signOut(),
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Logout'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
         // Gate 2: 12-Digit Buyer Security Code
         if (!_pinUnlocked) {
           return Buyer12DigitAuthGate(

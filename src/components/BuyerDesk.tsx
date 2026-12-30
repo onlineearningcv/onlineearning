@@ -203,7 +203,20 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         </div>
       </div>
 
-      <div className="rounded-xl border border-indigo-400/35 bg-indigo-950/30 p-4 space-y-2.5 text-xs text-slate-200">
+        {buyerProfile.vaultPaused && (
+          <div className="rounded-xl border border-amber-400/45 bg-amber-950/35 p-3.5 text-xs text-amber-200 space-y-1">
+            <div className="font-bold text-amber-300">Buyer Vault Temporarily Paused by Admin</div>
+            {buyerProfile.adminNote && <div>Notice: {buyerProfile.adminNote}</div>}
+          </div>
+        )}
+
+        {!buyerProfile.vaultPaused && buyerProfile.adminNote && (
+          <div className="rounded-xl border border-sky-400/35 bg-sky-950/30 p-3 text-xs text-sky-200">
+            Admin Notice: <strong>{buyerProfile.adminNote}</strong>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-indigo-400/35 bg-indigo-950/30 p-4 space-y-2.5 text-xs text-slate-200">
         <div className="font-bold text-indigo-300 flex items-center gap-1.5">
           <Lock className="w-4 h-4" /> Buyer App Security Steps:
         </div>
@@ -235,7 +248,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           Download Official Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
         </a>
         <p className="text-[11px] text-center text-slate-400">
-          Assigned Gmails Wallet Ready: <strong className="text-emerald-300">{buyerProfile.assignedCount ?? 0}</strong> • Web View &amp; File Export Locked
+          Assigned Gmails: <strong className="text-emerald-300">{buyerProfile.assignedCount ?? 0}</strong>
+          {buyerProfile.maxQuota && buyerProfile.maxQuota > 0
+            ? ` / Quota ${buyerProfile.maxQuota}`
+            : ''}{' '}
+          • Web View &amp; File Export Locked
         </p>
       </div>
     </div>
