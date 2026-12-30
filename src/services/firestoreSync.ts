@@ -33,8 +33,11 @@ import type {
   AppSettings,
   BonusClaimRecord,
   BuyerGmailRecord,
+  BuyerOrderRecord,
+  BuyerOrderStatus,
   BuyerProfile,
   BuyerStatus,
+  BuyerStoreConfig,
   ComplaintTicket,
   ContactMessage,
   Mfs100FingerSample,
@@ -4171,5 +4174,361 @@ export async function adminDeleteBuyerProfileDoc(
   const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
   delete cache[uid];
   writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
+}
+
+/* ── Buyer Store Pricing & Payment Proof Orders (Dual RTDB + Firestore) ── */
+const LS_BUYER_STORE_CFG = 'oe_buyer_store_cfg_v1';
+const LS_BUYER_ORDERS = 'oe_buyer_orders_v1';
+const LS_BUYER_ORDERS_DELETED = 'oe_buyer_orders_deleted_v1';
+
+export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
+  unitPriceInr: 25,
+  minOrderQty: 5,
+  maxOrderQty: 500,
+  upiId: 'sunnyroy@upi',
+  payeeName: 'Online Earning Desk',
+  paymentNote: 'Pay exact total via UPI and upload screenshot + UTR for instant Admin verification.',
+  bankDetails: '',
+};
+
+function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): BuyerStoreConfig {
+  if (!x) return { ...DEFAULT_BUYER_STORE_CONFIG };
+  return {
+    unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? DEFAULT_BUYER_STORE_CONFIG.unitPriceInr)),
+    minOrderQty: Math.max(1, Number(x.minOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.minOrderQty)),
+    maxOrderQty: Math.max(1, Number(x.maxOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.maxOrderQty)),
+    upiId: String(x.upiId ?? DEFAULT_BUYER_STORE_CONFIG.upiId),
+    payeeName: String(x.payeeName ?? DEFAULT_BUYER_STORE_CONFIG.payeeName),
+    paymentNote: x.paymentNote !== undefined ? String(x.paymentNote) : DEFAULT_BUYER_STORE_CONFIG.paymentNote,
+    bankDetails: x.bankDetails ? String(x.bankDetails) : '',
+    updatedAtMs: Number(x.updatedAtMs || 0),
+  };
+}
+
+function mapBuyerOrderDoc(id: string, x: Record<string, unknown>): BuyerOrderRecord {
+  const st = String(x.status || 'Pending');
+  const status: BuyerOrderStatus = st === 'Approved' || st === 'Rejected' ? st : 'Pending';
+  return {
+    id,
+    buyerUid: String(x.buyerUid || ''),
+    buyerName: String(x.buyerName || 'Buyer'),
+    buyerEmail: String(x.buyerEmail || ''),
+    buyerPhone: String(x.buyerPhone || ''),
+    qtyRequested: Math.max(1, Number(x.qtyRequested ?? 1)),
+    unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? 1)),
+    totalPaidInr: Math.max(1, Number(x.totalPaidInr ?? 1)),
+    utrNumber: String(x.utrNumber || ''),
+    screenshotDataUrl: String(x.screenshotDataUrl || ''),
+    note: x.note ? String(x.note) : undefined,
+    status,
+    assignedCount: x.assignedCount !== undefined ? Number(x.assignedCount) : undefined,
+    adminRemark: x.adminRemark ? String(x.adminRemark) : undefined,
+    createdAt: String(x.createdAt || ''),
+    reviewedAt: x.reviewedAt ? String(x.reviewedAt) : undefined,
+    updatedAtMs: Number(x.updatedAtMs || 0),
+  };
+}
+
+export function subscribeBuyerStoreConfig(onData: (cfg: BuyerStoreConfig) => void) {
+  let active = true;
+  let fsData: Record<string, unknown> | null = null;
+  let rtData: Record<string, unknown> | null = null;
+
+  try {
+    const raw = localStorage.getItem(LS_BUYER_STORE_CFG);
+    if (raw) onData(mapBuyerStoreConfig(JSON.parse(raw) as Record<string, unknown>));
+  } catch {
+    // ignore
+  }
+
+  const emit = () => {
+    if (!active) return;
+    const fsMs = Number(fsData?.updatedAtMs || 0);
+    const rtMs = Number(rtData?.updatedAtMs || 0);
+    const chosen = rtMs > fsMs ? rtData : fsData || rtData;
+    const cfg = mapBuyerStoreConfig(chosen);
+    try {
+      localStorage.setItem(LS_BUYER_STORE_CFG, JSON.stringify(cfg));
+    } catch {
+      // ignore
+    }
+    onData(cfg);
+  };
+
+  const pullRtdb = () => {
+    rtdbFetchJson<Record<string, unknown>>('buyerStoreConfig').then((d) => {
+      if (!active) return;
+      if (d) {
+        rtData = d;
+        emit();
+      }
+    });
+  };
+
+  pullRtdb();
+  const unsubFs = onSnapshot(
+    doc(db, 'config', 'buyerStore'),
+    (snap) => {
+      fsData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      emit();
+    },
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.GET, 'config/buyerStore');
+      pullRtdb();
+    }
+  );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    buyerListeners.delete(pullRtdb);
+    unsubFs();
+  };
+}
+
+export async function adminSaveBuyerStoreConfig(cfg: BuyerStoreConfig): Promise<void> {
+  const payload = {
+    unitPriceInr: Math.max(1, Math.round(Number(cfg.unitPriceInr) || 25)),
+    minOrderQty: Math.max(1, Math.floor(Number(cfg.minOrderQty) || 1)),
+    maxOrderQty: Math.max(1, Math.floor(Number(cfg.maxOrderQty) || 500)),
+    upiId: clampStr(cfg.upiId, 120),
+    payeeName: clampStr(cfg.payeeName, 80),
+    paymentNote: clampStr(cfg.paymentNote || '', 240),
+    bankDetails: clampStr(cfg.bankDetails || '', 240),
+    updatedAtMs: Date.now(),
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson('buyerStoreConfig', 'PUT', payload),
+    setDoc(doc(db, 'config', 'buyerStore'), { ...payload, updatedAt: serverTimestamp() }, { merge: true })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not save buyer store payment settings.');
+  try {
+    localStorage.setItem(LS_BUYER_STORE_CFG, JSON.stringify(payload));
+  } catch {
+    // ignore
+  }
+  notifyBuyerSyncListeners();
+}
+
+export function subscribeBuyerOrders(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: BuyerOrderRecord[]) => void
+) {
+  let active = true;
+  let fsMap: Record<string, Record<string, unknown>> = {};
+  let rtdbMap: Record<string, Record<string, unknown>> = {};
+  let delMap: Record<string, number> = readLocalCacheMap<number>(LS_BUYER_ORDERS_DELETED);
+
+  const emit = () => {
+    if (!active) return;
+    const merged: Record<string, Record<string, unknown>> = {};
+    if (isAdmin && Object.keys(fsMap).length === 0 && Object.keys(rtdbMap).length === 0) {
+      const cached = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+      for (const [id, v] of Object.entries(cached)) {
+        const dMs = Number(delMap[id] || 0);
+        if (dMs > 0 && dMs >= Number(v.updatedAtMs || 0)) continue;
+        merged[id] = v;
+      }
+    }
+    for (const [id, v] of Object.entries(rtdbMap)) {
+      const dMs = Number(delMap[id] || 0);
+      if (dMs > 0 && dMs >= Number(v.updatedAtMs || 0)) continue;
+      merged[id] = v;
+    }
+    for (const [id, v] of Object.entries(fsMap)) {
+      const dMs = Number(delMap[id] || 0);
+      const fsMs = Number(v.updatedAtMs || 0);
+      if (dMs > 0 && dMs >= fsMs) continue;
+      const prev = merged[id];
+      const rtMs = Number(prev?.updatedAtMs || 0);
+      if (!prev || fsMs >= rtMs) merged[id] = v;
+    }
+    if (isAdmin) writeLocalCacheMap(LS_BUYER_ORDERS, merged);
+    const list = Object.entries(merged)
+      .map(([id, v]) => mapBuyerOrderDoc(id, v))
+      .filter((o) => isAdmin || o.buyerUid === uid)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    onData(list);
+  };
+
+  const pullRtdb = () => {
+    const suffix = isAdmin
+      ? 'buyerOrders'
+      : `buyerOrders?orderBy="buyerUid"&equalTo="${encodeURIComponent(uid)}"`;
+    const run = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const sep = suffix.includes('?') ? '&' : '?';
+        const q = token ? `${sep}auth=${encodeURIComponent(token)}` : '';
+        const res = await fetch(`${RTDB_PLATFORM_BASE}/${suffix}.json${q}`);
+        if (!res.ok || !active) return;
+        const d = await res.json();
+        if (d === null) {
+          rtdbMap = {};
+          emit();
+        } else if (typeof d === 'object' && !('error' in d)) {
+          rtdbMap = d as Record<string, Record<string, unknown>>;
+          emit();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void run();
+  };
+
+  pullRtdb();
+  const poll = window.setInterval(pullRtdb, 15000);
+  const q = isAdmin
+    ? query(collection(db, 'buyerOrders'), limit(300))
+    : query(collection(db, 'buyerOrders'), where('buyerUid', '==', uid), limit(100));
+
+  const unsubFs = onSnapshot(
+    q,
+    (snap) => {
+      const next: Record<string, Record<string, unknown>> = {};
+      for (const d of snap.docs) next[d.id] = d.data() as Record<string, unknown>;
+      fsMap = next;
+      emit();
+    },
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.LIST, 'buyerOrders');
+      pullRtdb();
+    }
+  );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    window.clearInterval(poll);
+    buyerListeners.delete(pullRtdb);
+    unsubFs();
+  };
+}
+
+export async function submitBuyerOrderDoc(payload: {
+  user: UserAccount;
+  qtyRequested: number;
+  unitPriceInr: number;
+  utrNumber: string;
+  screenshotDataUrl: string;
+  note?: string;
+}): Promise<void> {
+  const ms = Date.now();
+  const qty = Math.max(1, Math.floor(payload.qtyRequested));
+  const unitPrice = Math.max(1, Number(payload.unitPriceInr));
+  const totalPaid = Math.round(qty * unitPrice);
+  const id = `ORD-${ms}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const docBody = {
+    buyerUid: payload.user.id,
+    buyerName: clampStr(payload.user.name, 80),
+    buyerEmail: clampStr(payload.user.email, 160),
+    buyerPhone: clampStr(payload.user.phone, 24),
+    qtyRequested: qty,
+    unitPriceInr: unitPrice,
+    totalPaidInr: totalPaid,
+    utrNumber: clampStr(payload.utrNumber, 64),
+    screenshotDataUrl: String(payload.screenshotDataUrl || '').slice(0, 180000),
+    note: clampStr(payload.note || '', 200),
+    status: 'Pending',
+    createdAt: nowLabel(),
+    updatedAtMs: ms,
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerOrders/${id}`, 'PUT', docBody),
+    setDoc(doc(db, 'buyerOrders', id), { ...docBody, createdAtServer: serverTimestamp() })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) {
+    throw new Error('Order submit failed (check Firebase rules / connection).');
+  }
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+  cache[id] = docBody;
+  writeLocalCacheMap(LS_BUYER_ORDERS, cache);
+  notifyBuyerSyncListeners();
+}
+
+export async function adminApproveBuyerOrderAndAssignBatch(payload: {
+  order: BuyerOrderRecord;
+  buyerProfile: BuyerProfile;
+  poolGmailsToAssign: TaskSubmission[];
+  startSeq: number;
+  adminRemark?: string;
+}): Promise<number> {
+  const assignedCount = await adminAssignGmailsToBuyerBatch(
+    payload.buyerProfile,
+    payload.poolGmailsToAssign,
+    payload.startSeq
+  );
+  const ms = Date.now();
+  const patch = {
+    status: 'Approved',
+    assignedCount,
+    reviewedAt: nowLabel(),
+    adminRemark: clampStr(
+      payload.adminRemark || `Payment verified ✅ ${assignedCount} Gmail(s) assigned`,
+      200
+    ),
+    updatedAtMs: ms,
+  };
+  await Promise.all([
+    rtdbRequestJson(`buyerOrders/${payload.order.id}`, 'PATCH', patch),
+    setDoc(
+      doc(db, 'buyerOrders', payload.order.id),
+      { ...patch, updatedAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+  cache[payload.order.id] = { ...(cache[payload.order.id] || { id: payload.order.id }), ...patch };
+  writeLocalCacheMap(LS_BUYER_ORDERS, cache);
+  notifyBuyerSyncListeners();
+  return assignedCount;
+}
+
+export async function adminRejectBuyerOrderDoc(
+  orderId: string,
+  adminRemark: string
+): Promise<void> {
+  const ms = Date.now();
+  const patch = {
+    status: 'Rejected',
+    reviewedAt: nowLabel(),
+    adminRemark: clampStr(adminRemark || 'Payment screenshot not verified by Admin', 200),
+    updatedAtMs: ms,
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerOrders/${orderId}`, 'PATCH', patch),
+    setDoc(
+      doc(db, 'buyerOrders', orderId),
+      { ...patch, updatedAt: serverTimestamp() },
+      { merge: true }
+    )
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not reject buyer order.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+  cache[orderId] = { ...(cache[orderId] || { id: orderId }), ...patch };
+  writeLocalCacheMap(LS_BUYER_ORDERS, cache);
+  notifyBuyerSyncListeners();
+}
+
+export async function adminDeleteBuyerOrderDoc(orderId: string): Promise<void> {
+  const ms = Date.now();
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerOrders/${orderId}`, 'DELETE'),
+    deleteDoc(doc(db, 'buyerOrders', orderId)).then(() => true).catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not delete buyer order.');
+  const delCache = readLocalCacheMap<number>(LS_BUYER_ORDERS_DELETED);
+  delCache[orderId] = ms;
+  writeLocalCacheMap(LS_BUYER_ORDERS_DELETED, delCache);
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+  delete cache[orderId];
+  writeLocalCacheMap(LS_BUYER_ORDERS, cache);
   notifyBuyerSyncListeners();
 }

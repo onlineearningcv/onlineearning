@@ -1,14 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
+  Eye,
+  IndianRupee,
   KeyRound,
   Lock,
   MailCheck,
   PauseCircle,
   PlayCircle,
   PlusCircle,
+  Receipt,
   RotateCcw,
+  Save,
   ScanFace,
   Search,
   Settings2,
@@ -20,8 +24,10 @@ import {
 } from 'lucide-react';
 import type {
   BuyerGmailRecord,
+  BuyerOrderRecord,
   BuyerProfile,
   BuyerStatus,
+  BuyerStoreConfig,
   TaskSubmission,
   UserAccount,
 } from '../types';
@@ -31,6 +37,17 @@ interface AdminBuyerPanelProps {
   submissions: TaskSubmission[];
   buyerProfiles: BuyerProfile[];
   buyerGmails: BuyerGmailRecord[];
+  buyerStoreConfig?: BuyerStoreConfig;
+  buyerOrders?: BuyerOrderRecord[];
+  onSaveBuyerStoreConfig?: (cfg: BuyerStoreConfig) => Promise<void>;
+  onApproveBuyerOrder?: (
+    order: BuyerOrderRecord,
+    buyerObj: BuyerProfile,
+    poolToAssign: TaskSubmission[],
+    adminRemark?: string
+  ) => Promise<void>;
+  onRejectBuyerOrder?: (orderId: string, remark: string) => Promise<void>;
+  onDeleteBuyerOrder?: (orderId: string) => Promise<void>;
   onReviewOrPromoteBuyer: (payload: {
     targetUser: { uid: string; name: string; email: string; phone: string };
     status: BuyerStatus;
@@ -60,6 +77,12 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   submissions,
   buyerProfiles,
   buyerGmails,
+  buyerStoreConfig,
+  buyerOrders = [],
+  onSaveBuyerStoreConfig,
+  onApproveBuyerOrder,
+  onRejectBuyerOrder,
+  onDeleteBuyerOrder,
   onReviewOrPromoteBuyer,
   onAssignGmailsToBuyer,
   onUnassignBuyerGmail,
@@ -96,6 +119,32 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   const [selectedLedgerIds, setSelectedLedgerIds] = useState<string[]>([]);
   const [transferTargetUid, setTransferTargetUid] = useState('');
   const [ledgerBusy, setLedgerBusy] = useState(false);
+
+  // Store Rate + Payment Config + Order Screenshot Verification State
+  const [cfgUnitPrice, setCfgUnitPrice] = useState(String(buyerStoreConfig?.unitPriceInr ?? 25));
+  const [cfgMinQty, setCfgMinQty] = useState(String(buyerStoreConfig?.minOrderQty ?? 5));
+  const [cfgMaxQty, setCfgMaxQty] = useState(String(buyerStoreConfig?.maxOrderQty ?? 500));
+  const [cfgUpi, setCfgUpi] = useState(buyerStoreConfig?.upiId || 'sunnyroy@upi');
+  const [cfgPayee, setCfgPayee] = useState(buyerStoreConfig?.payeeName || 'Online Earning Desk');
+  const [cfgBankNote, setCfgBankNote] = useState(buyerStoreConfig?.bankDetails || '');
+  const [cfgBusy, setCfgBusy] = useState(false);
+  const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
+  const [proofModal, setProofModal] = useState<BuyerOrderRecord | null>(null);
+
+  useEffect(() => {
+    if (!buyerStoreConfig) return;
+    setCfgUnitPrice(String(buyerStoreConfig.unitPriceInr));
+    setCfgMinQty(String(buyerStoreConfig.minOrderQty));
+    setCfgMaxQty(String(buyerStoreConfig.maxOrderQty));
+    setCfgUpi(buyerStoreConfig.upiId || '');
+    setCfgPayee(buyerStoreConfig.payeeName || '');
+    setCfgBankNote(buyerStoreConfig.bankDetails || '');
+  }, [buyerStoreConfig]);
+
+  const pendingOrders = useMemo(
+    () => buyerOrders.filter((o) => o.status === 'Pending'),
+    [buyerOrders]
+  );
 
   const pendingBuyers = useMemo(
     () => buyerProfiles.filter((b) => b.status === 'Pending'),
@@ -266,9 +315,13 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   return (
     <div className="space-y-5 text-xs">
       {/* Header Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="oe-theme-card rounded-lg border border-sky-400/35 bg-[#060d1b] p-3.5">
+          <div className="text-[11px] text-sky-300 font-semibold">Pending Buy Orders</div>
+          <div className="text-xl font-extrabold text-white mt-0.5">{pendingOrders.length}</div>
+        </div>
         <div className="oe-theme-card rounded-lg border border-amber-400/30 bg-[#060d1b] p-3.5">
-          <div className="text-[11px] text-amber-300 font-semibold">Pending Buyer Requests</div>
+          <div className="text-[11px] text-amber-300 font-semibold">Pending Upgrade Req</div>
           <div className="text-xl font-extrabold text-white mt-0.5">{pendingBuyers.length}</div>
         </div>
         <div className="oe-theme-card rounded-lg border border-emerald-400/30 bg-[#060d1b] p-3.5">
@@ -282,6 +335,266 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
         <div className="oe-theme-card rounded-lg border border-indigo-400/30 bg-[#060d1b] p-3.5">
           <div className="text-[11px] text-indigo-300 font-semibold">Total Delivered Gmails</div>
           <div className="text-xl font-extrabold text-white mt-0.5">{buyerGmails.length}</div>
+        </div>
+      </div>
+
+      {/* 0. Buyer Store Pricing & UPI Config + Order Payment Proof Verification */}
+      <div className="grid lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 oe-theme-card rounded-xl border border-indigo-400/35 bg-[#060d1b] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <IndianRupee className="w-4 h-4 text-emerald-400" />
+              Buyer Store Rate &amp; Payment Settings
+            </h2>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300 font-semibold">Rate / Gmail (₹)</span>
+              <input
+                type="number"
+                min={1}
+                value={cfgUnitPrice}
+                onChange={(e) => setCfgUnitPrice(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300 font-semibold">Min Qty</span>
+              <input
+                type="number"
+                min={1}
+                value={cfgMinQty}
+                onChange={(e) => setCfgMinQty(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300 font-semibold">Max Qty</span>
+              <input
+                type="number"
+                min={1}
+                value={cfgMaxQty}
+                onChange={(e) => setCfgMaxQty(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+              />
+            </label>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300 font-semibold">Admin UPI ID</span>
+              <input
+                type="text"
+                value={cfgUpi}
+                onChange={(e) => setCfgUpi(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300 font-semibold">Payee Name</span>
+              <input
+                type="text"
+                value={cfgPayee}
+                onChange={(e) => setCfgPayee(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white"
+              />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-slate-300 font-semibold">Bank / Payment Instructions (Optional)</span>
+            <input
+              type="text"
+              value={cfgBankNote}
+              onChange={(e) => setCfgBankNote(e.target.value)}
+              placeholder="e.g. HDFC A/c ..., IFSC ... or GPay/PhonePe Note"
+              className="w-full px-2.5 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={cfgBusy}
+            onClick={async () => {
+              if (!onSaveBuyerStoreConfig) return;
+              setCfgBusy(true);
+              try {
+                await onSaveBuyerStoreConfig({
+                  unitPriceInr: Math.max(1, Number(cfgUnitPrice) || 25),
+                  minOrderQty: Math.max(1, Number(cfgMinQty) || 5),
+                  maxOrderQty: Math.max(1, Number(cfgMaxQty) || 500),
+                  upiId: cfgUpi.trim(),
+                  payeeName: cfgPayee.trim(),
+                  bankDetails: cfgBankNote.trim(),
+                });
+              } finally {
+                setCfgBusy(false);
+              }
+            }}
+            className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" /> Save Rate &amp; UPI Settings
+          </button>
+        </div>
+
+        {/* Buyer Purchase Orders & Screenshot Verify */}
+        <div className="lg:col-span-7 oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-amber-400" />
+              Buyer Orders &amp; Payment Proof Verification ({buyerOrders.length})
+            </h2>
+            <span className="text-[11px] text-amber-300 font-bold">
+              Pending: {pendingOrders.length}
+            </span>
+          </div>
+
+          {buyerOrders.length === 0 ? (
+            <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
+              Abhi kisi Buyer ne Gmail order + payment screenshot submit nahi kiya hai.
+            </div>
+          ) : (
+            <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+              {buyerOrders.map((ord) => {
+                const targetBuyer = buyerProfiles.find((b) => b.uid === ord.buyerUid);
+                const canFulfill = availableApprovedGmails.length >= ord.qtyRequested;
+                return (
+                  <div
+                    key={ord.id}
+                    className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-3 ${
+                      ord.status === 'Pending'
+                        ? 'border-amber-400/50 bg-amber-950/20'
+                        : 'border-slate-800 bg-[#030a17]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {ord.screenshotDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setProofModal(ord)}
+                          className="relative group shrink-0 cursor-pointer"
+                          title="Click to View Full Payment Screenshot"
+                        >
+                          <img
+                            src={ord.screenshotDataUrl}
+                            alt="Payment Proof"
+                            className="w-14 h-14 rounded-lg object-cover border border-sky-400/40"
+                          />
+                          <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 rounded-lg flex items-center justify-center">
+                            <Eye className="w-4 h-4 text-white" />
+                          </span>
+                        </button>
+                      )}
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-white truncate">
+                          {ord.buyerName}{' '}
+                          <span className="text-emerald-400">
+                            • {ord.qtyRequested} Gmails (₹{ord.totalPaidInr})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-sky-300 font-mono truncate">
+                          UTR: {ord.utrNumber} • {ord.buyerEmail}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {ord.createdAt}
+                          {ord.note ? ` • ${ord.note}` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ord.screenshotDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setProofModal(ord)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Screenshot
+                        </button>
+                      )}
+
+                      {ord.status === 'Pending' ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={orderBusyId === ord.id || !targetBuyer}
+                            onClick={async () => {
+                              if (!onApproveBuyerOrder) return;
+                              if (!targetBuyer) {
+                                onToast('Buyer profile nahi mila — pehle buyer approve karein.');
+                                return;
+                              }
+                              if (!canFulfill) {
+                                onToast(
+                                  `Pool me sirf ${availableApprovedGmails.length} unsold Approved Gmails hain (Order: ${ord.qtyRequested}).`
+                                );
+                                return;
+                              }
+                              setOrderBusyId(ord.id);
+                              try {
+                                await onApproveBuyerOrder(
+                                  ord,
+                                  targetBuyer,
+                                  availableApprovedGmails.slice(0, ord.qtyRequested)
+                                );
+                              } finally {
+                                setOrderBusyId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-extrabold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {orderBusyId === ord.id
+                              ? 'Assigning...'
+                              : `Verify & Assign ${ord.qtyRequested}`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={orderBusyId === ord.id}
+                            onClick={async () => {
+                              if (!onRejectBuyerOrder) return;
+                              const reason =
+                                window.prompt(
+                                  'Reject reason daalein:',
+                                  'Payment screenshot/UTR match nahi hua'
+                                ) ?? '';
+                              if (!reason.trim()) return;
+                              setOrderBusyId(ord.id);
+                              try {
+                                await onRejectBuyerOrder(ord.id, reason.trim());
+                              } finally {
+                                setOrderBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            className={`px-2 py-1 rounded text-[11px] font-bold ${
+                              ord.status === 'Approved'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-300'
+                            }`}
+                          >
+                            {ord.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBuyerOrder?.(ord.id)}
+                            className="p-1.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 hover:text-white cursor-pointer"
+                            title="Delete Order"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1087,6 +1400,45 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
             {facePreviewModal.at && (
               <div className="text-[10px] text-slate-400">Captured: {facePreviewModal.at}</div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Buyer Payment Screenshot Lightbox Modal */}
+      {proofModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setProofModal(null)}
+        >
+          <div
+            className="bg-[#060d1b] border border-amber-400/50 rounded-xl p-4 max-w-md w-full space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white text-sm">
+                Payment Screenshot — {proofModal.buyerName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setProofModal(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={proofModal.screenshotDataUrl}
+              alt="Full Payment Proof"
+              className="w-full max-h-[65vh] object-contain rounded-lg border border-slate-700 bg-black"
+            />
+            <div className="text-xs text-slate-300 space-y-0.5">
+              <div>
+                Order: <strong className="text-white">{proofModal.qtyRequested} Gmails</strong> • Total:{' '}
+                <strong className="text-emerald-400">₹{proofModal.totalPaidInr}</strong>
+              </div>
+              <div className="font-mono text-sky-300">UTR: {proofModal.utrNumber}</div>
+              {proofModal.note && <div>Note: {proofModal.note}</div>}
+            </div>
           </div>
         </div>
       )}

@@ -3,35 +3,101 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
+  IndianRupee,
   KeyRound,
   Lock,
+  Receipt,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Upload,
 } from 'lucide-react';
 import { PORTAL_CONFIG } from '../store/portalStore';
-import type { BuyerGmailRecord, BuyerProfile, UserAccount } from '../types';
+import type {
+  BuyerGmailRecord,
+  BuyerOrderRecord,
+  BuyerProfile,
+  BuyerStoreConfig,
+  UserAccount,
+} from '../types';
 
 interface BuyerDeskProps {
   user: UserAccount;
   buyerProfile: BuyerProfile | null;
   buyerGmails: BuyerGmailRecord[];
+  buyerStoreConfig?: BuyerStoreConfig;
+  buyerOrders?: BuyerOrderRecord[];
   onRequestUpgrade: (pin12: string, note: string) => Promise<string | null>;
   onSetupPinFirstTime: (pin12: string) => Promise<string | null>;
+  onSubmitBuyerOrder?: (payload: {
+    qtyRequested: number;
+    utrNumber: string;
+    screenshotDataUrl: string;
+    note?: string;
+  }) => Promise<string | null>;
   onToast: (msg: string) => void;
 }
 
 export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   buyerProfile,
+  buyerStoreConfig,
+  buyerOrders = [],
   onRequestUpgrade,
+  onSubmitBuyerOrder,
   onToast,
 }) => {
   const [pin1, setPin1] = useState('');
   const [pin2, setPin2] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const unitPrice = buyerStoreConfig?.unitPriceInr ?? 25;
+  const minQty = buyerStoreConfig?.minOrderQty ?? 5;
+  const maxQty = buyerStoreConfig?.maxOrderQty ?? 500;
+  const upiId = buyerStoreConfig?.upiId || 'sunnyroy@upi';
+  const payeeName = buyerStoreConfig?.payeeName || 'Online Earning Desk';
+
+  const [orderQty, setOrderQty] = useState<number>(Math.max(minQty, 10));
+  const [utrNumber, setUtrNumber] = useState('');
+  const [orderNote, setOrderNote] = useState('');
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
+  const [orderBusy, setOrderBusy] = useState(false);
+
+  const handleCompressScreenshot = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 960;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL('image/jpeg', 0.65);
+          setScreenshotDataUrl(compressed.slice(0, 145000));
+        } else {
+          setScreenshotDataUrl(rawUrl.slice(0, 145000));
+        }
+      };
+      img.onerror = () => setScreenshotDataUrl(rawUrl.slice(0, 145000));
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleUpgradeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,51 +126,79 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     }
   };
 
-  // 1. Not upgraded yet OR Rejected/Revoked -> Upgrade Request + 12-Digit Code Setup
+  const handleOrderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitBuyerOrder) return;
+    if (orderQty < minQty || orderQty > maxQty) {
+      onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
+      return;
+    }
+    if (!screenshotDataUrl) {
+      onToast('Payment screenshot upload karna zaroori hai.');
+      return;
+    }
+    if (utrNumber.trim().length < 4) {
+      onToast('Valid UTR / Transaction Ref No. daalein.');
+      return;
+    }
+    setOrderBusy(true);
+    try {
+      const err = await onSubmitBuyerOrder({
+        qtyRequested: orderQty,
+        utrNumber: utrNumber.trim(),
+        screenshotDataUrl,
+        note: orderNote.trim(),
+      });
+      if (err) {
+        onToast(err);
+      } else {
+        setUtrNumber('');
+        setOrderNote('');
+        setScreenshotDataUrl('');
+      }
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
+  // 1. Not a Buyer yet -> Upgrade to Buyer + Mandatory First-Time 12-Digit Auth Setup
   if (!buyerProfile || buyerProfile.status === 'Rejected' || buyerProfile.status === 'Revoked') {
     return (
-      <div className="max-w-2xl mx-auto space-y-5">
-        {buyerProfile && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-4 flex items-start gap-3 text-xs text-rose-200">
-            <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+      <div className="max-w-xl mx-auto space-y-4">
+        <div className="oe-theme-card rounded-2xl border border-emerald-400/35 bg-[#060d1b] p-6 space-y-5 text-white shadow-xl">
+          <div className="flex items-start gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-6 h-6 text-emerald-400" />
+            </div>
             <div>
-              <p className="font-bold text-sm text-rose-300">
-                Buyer Access {buyerProfile.status}
-              </p>
-              <p className="mt-0.5">
-                {buyerProfile.note || 'Aapka pichhla Buyer access Admin ne band kiya hai. Aap naye 12-digit auth ke saath dubara apply kar sakte hain.'}
+              <h2 className="font-display text-xl font-extrabold">
+                Upgrade to Verified Gmail Buyer
+              </h2>
+              <p className="text-xs text-slate-300 mt-1">
+                Gmail Buyer banne ke liye pehle apna <strong>12-Digit Auth Code</strong> set karein. Admin approve karte hi aapko <strong>Official Buyer APK</strong> aur Gmails Buy Portal mil jayega.
               </p>
             </div>
           </div>
-        )}
 
-        <div className="oe-theme-card rounded-xl border border-sky-400/30 bg-[#060d1b] p-6 space-y-5 text-white">
-          <div>
-            <p className="text-xs font-bold text-emerald-400 inline-flex items-center gap-1.5">
-              <ShoppingBag className="w-4 h-4" /> Gmail Buyer Program
-            </p>
-            <h2 className="font-display text-2xl font-extrabold mt-1">
-              Upgrade to Official Gmail Buyer
-            </h2>
-            <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Buyer approve hone ke baad aapko <strong>Official Buyer Android APK ({PORTAL_CONFIG.buyerApkVersion})</strong> download karne ka link milega. Web par koi Gmail view/download allowed nahi hai — sabhi assigned Approved Gmails sirf secure Buyer App me Email + Password + 12-Digit Auth + Face Verify ke baad copy kiye ja sakte hain.
-            </p>
-          </div>
+          {buyerProfile && (
+            <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-400/40 text-xs text-rose-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+              <span>
+                Previous status: <strong>{buyerProfile.status}</strong>
+                {buyerProfile.note ? ` — ${buyerProfile.note}` : ''}
+              </span>
+            </div>
+          )}
 
-          <form onSubmit={handleUpgradeSubmit} className="space-y-4 pt-3 border-t border-sky-400/20">
-            <div className="rounded-lg border border-indigo-400/35 bg-indigo-950/30 p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
+          <form onSubmit={handleUpgradeSubmit} className="space-y-4">
+            <div className="rounded-xl border border-indigo-400/30 bg-indigo-950/25 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-indigo-300 text-xs font-bold">
                 <KeyRound className="w-4 h-4" />
-                First-Time 12-Digit Buyer Authentication Setup
+                First-Time Mandatory 12-Digit Security Code
               </div>
-              <p className="text-[11px] text-slate-300">
-                Yeh 12-digit numeric code Buyer APK login ke waqt maanga jayega (SHA-256 encrypted).
-              </p>
               <div className="grid sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-200">
-                    Set 12-Digit Code ({pin1.length}/12)
-                  </span>
+                  <span className="text-xs font-semibold text-slate-200">Set 12-Digit Code</span>
                   <input
                     required
                     type="password"
@@ -170,7 +264,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           Buyer Upgrade Request Pending
         </h2>
         <p className="text-xs text-slate-300 leading-relaxed">
-          Aapka Buyer request Admin review me hai. Admin approve karte hi yahin par <strong>Buyer App Download</strong> button unlock hoga.
+          Aapka Buyer request Admin review me hai. Admin approve karte hi yahin par <strong>Buy Approved Gmails</strong> &amp; <strong>Buyer App Download</strong> unlock ho jayega.
         </p>
         <div className="rounded-lg bg-[#030a17] border border-sky-400/20 p-3 text-xs space-y-1 text-left">
           <div>Status: <strong className="text-amber-400">Pending Admin Approval</strong></div>
@@ -181,27 +275,31 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     );
   }
 
-  // 3. Approved Buyer -> Strictly Web View/Download Blocked; ONLY Official Buyer APK Download Allowed!
+  // 3. Approved Buyer -> Buying System (Qty + Payment + Screenshot) + Official Buyer APK Download (Vault strictly in APK!)
   const buyerApkUrl = `https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/${PORTAL_CONFIG.buyerApkFileName}`;
+  const totalPayable = Math.max(0, Math.round(orderQty * unitPrice));
+  const upiPayUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${totalPayable}&cu=INR&tn=${encodeURIComponent(`Buy ${orderQty} Gmails`)}`;
 
   return (
-    <div className="max-w-xl mx-auto oe-theme-card rounded-2xl border border-emerald-400/40 bg-[#060d1b] p-6 sm:p-8 space-y-5 text-white shadow-2xl">
-      <div className="flex items-start gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
-          <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+    <div className="max-w-3xl mx-auto space-y-6 text-white">
+      {/* A. Official Buyer APK Download + Vault Lock Status */}
+      <div className="oe-theme-card rounded-2xl border border-emerald-400/40 bg-[#060d1b] p-6 space-y-4 shadow-2xl">
+        <div className="flex items-start gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+          </div>
+          <div>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase">
+              Buyer Account Approved ✅
+            </span>
+            <h2 className="font-display text-xl font-extrabold mt-1">
+              Download Official Buyer Android App ({PORTAL_CONFIG.buyerApkVersion})
+            </h2>
+            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+              Neeche se Gmails buy karke payment screenshot upload karein. Admin payment verify karte hi Gmails aapke <strong>Official Buyer APK</strong> vault me assign kar dega (Web par credentials hidden rehte hain).
+            </p>
+          </div>
         </div>
-        <div>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase">
-            Buyer Account Approved ✅
-          </span>
-          <h2 className="font-display text-xl font-extrabold mt-1">
-            Download Official Buyer Android App ({PORTAL_CONFIG.buyerApkVersion})
-          </h2>
-          <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-            Security policy ke tehat buyer data website par view ya download nahi kiya ja sakta. Apne purchased Approved Gmails sirf <strong>Official Buyer APK</strong> me hi secure <strong>Copy-Only</strong> mode ke saath access karein.
-          </p>
-        </div>
-      </div>
 
         {buyerProfile.vaultPaused && (
           <div className="rounded-xl border border-amber-400/45 bg-amber-950/35 p-3.5 text-xs text-amber-200 space-y-1">
@@ -216,44 +314,283 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           </div>
         )}
 
-        <div className="rounded-xl border border-indigo-400/35 bg-indigo-950/30 p-4 space-y-2.5 text-xs text-slate-200">
-        <div className="font-bold text-indigo-300 flex items-center gap-1.5">
-          <Lock className="w-4 h-4" /> Buyer App Security Steps:
+        <div className="grid sm:grid-cols-3 gap-2 text-[11px] bg-[#030a17] p-3.5 rounded-xl border border-indigo-400/25">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>1. Buyer APK me Email+Pass login</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>2. 12-Digit Auth {buyerProfile.pinConfigured ? '✅' : '(Set in App)'}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Camera className="w-4 h-4 text-sky-400 shrink-0" />
+            <span>3. 1-Time Live Face Capture</span>
+          </div>
         </div>
-        <div className="grid gap-1.5 text-[11.5px]">
-          <div className="flex items-center gap-2">
-            <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>1. Neeche diye button se Buyer APK install karke apne <strong>Email &amp; Password</strong> se login karein.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>2. Apna <strong>12-Digit Buyer Security Code</strong> daalein {buyerProfile.pinConfigured ? '(Already Set ✅)' : '(App me 1st-time set karein)'}.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Camera className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>3. Pehli login par <strong>1-Time Live Face Capture</strong> verify hone ke baad vault khulega (Screenshot &amp; Download Blocked).</span>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <a
+            href={buyerApkUrl}
+            download={PORTAL_CONFIG.buyerApkFileName}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 min-w-[240px] py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg"
+          >
+            <Download className="w-5 h-5" />
+            Download Official Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
+          </a>
+          <div className="text-xs text-slate-300 bg-[#030a17] px-3.5 py-2.5 rounded-xl border border-sky-400/20">
+            Vault Gmails Ready: <strong className="text-emerald-300">{buyerProfile.assignedCount ?? 0}</strong>
+            {buyerProfile.maxQuota && buyerProfile.maxQuota > 0
+              ? ` / Quota ${buyerProfile.maxQuota}`
+              : ''}
           </div>
         </div>
       </div>
 
-      <div className="pt-1 space-y-2.5">
-        <a
-          href={buyerApkUrl}
-          download={PORTAL_CONFIG.buyerApkFileName}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg"
-        >
-          <Download className="w-5 h-5" />
-          Download Official Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
-        </a>
-        <p className="text-[11px] text-center text-slate-400">
-          Assigned Gmails: <strong className="text-emerald-300">{buyerProfile.assignedCount ?? 0}</strong>
-          {buyerProfile.maxQuota && buyerProfile.maxQuota > 0
-            ? ` / Quota ${buyerProfile.maxQuota}`
-            : ''}{' '}
-          • Web View &amp; File Export Locked
-        </p>
+      {/* B. Buyer Buying System: Choose Qty -> Pay Total Amount -> Upload Screenshot */}
+      <div className="oe-theme-card rounded-2xl border border-sky-400/35 bg-[#060d1b] p-6 space-y-5 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 pb-3">
+          <div>
+            <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+              <IndianRupee className="w-5 h-5 text-sky-400" />
+              Buy Approved Gmails (Order &amp; Payment Proof)
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Quantity select karein, total ₹ amount pay karein, aur screenshot upload karein. Admin payment verify karne ke baad Gmails assign karega.
+            </p>
+          </div>
+          <div className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
+            Rate: ₹{unitPrice} / Gmail
+          </div>
+        </div>
+
+        <form onSubmit={handleOrderSubmit} className="space-y-4">
+          {/* 1. Choose No. of Gmails */}
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-slate-200 block">
+              Step 1: Choose No. of Approved Gmails (Min {minQty} • Max {maxQty})
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {[5, 10, 25, 50, 100, 200]
+                .filter((q) => q >= minQty && q <= maxQty)
+                .map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setOrderQty(q)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                      orderQty === q
+                        ? 'bg-sky-600 border-sky-400 text-white'
+                        : 'bg-[#030a17] border-sky-400/25 text-slate-200 hover:border-sky-400'
+                    }`}
+                  >
+                    {q} Gmails (₹{q * unitPrice})
+                  </button>
+                ))}
+              <input
+                type="number"
+                min={minQty}
+                max={maxQty}
+                value={orderQty}
+                onChange={(e) => setOrderQty(Math.max(1, Number(e.target.value) || minQty))}
+                className="w-24 px-3 py-1.5 rounded-lg border border-sky-400/35 bg-[#030a17] text-white font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          {/* 2. Pay Total Amount */}
+          <div className="rounded-xl border border-emerald-400/35 bg-[#030a17] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-slate-400 uppercase font-bold">Total Payable Amount</div>
+                <div className="text-2xl font-extrabold text-emerald-400">
+                  ₹{totalPayable}{' '}
+                  <span className="text-xs font-normal text-slate-300">
+                    ({orderQty} × ₹{unitPrice})
+                  </span>
+                </div>
+              </div>
+              <a
+                href={upiPayUri}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{totalPayable} via UPI App
+              </a>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5 text-xs pt-1 border-t border-slate-800">
+              <div className="flex items-center justify-between gap-2 bg-[#060d1b] px-3 py-2 rounded-lg border border-sky-400/20">
+                <div>
+                  <div className="text-[10px] text-slate-400">Payment UPI ID ({payeeName})</div>
+                  <div className="font-mono font-bold text-sky-300">{upiId}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(upiId);
+                    onToast(`UPI ID copied: ${upiId}`);
+                  }}
+                  className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  title="Copy UPI ID"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {buyerStoreConfig?.bankDetails ? (
+                <div className="bg-[#060d1b] px-3 py-2 rounded-lg border border-sky-400/20">
+                  <div className="text-[10px] text-slate-400">Bank / Extra Payment Info</div>
+                  <div className="text-slate-200 whitespace-pre-line">{buyerStoreConfig.bankDetails}</div>
+                </div>
+              ) : (
+                <div className="bg-[#060d1b] px-3 py-2 rounded-lg border border-sky-400/20 text-slate-300">
+                  {buyerStoreConfig?.paymentNote ||
+                    'Pay exact total amount & upload clear payment screenshot below.'}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Upload Screenshot & UTR */}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="text-xs font-bold text-slate-200">Step 3: UTR / Transaction Ref No. *</span>
+              <input
+                required
+                type="text"
+                value={utrNumber}
+                onChange={(e) => setUtrNumber(e.target.value)}
+                placeholder="e.g. 612345678901"
+                className="w-full h-10 px-3 rounded-lg border border-sky-400/30 bg-[#030a17] text-xs font-mono text-white"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-bold text-slate-200">Order Note (Optional)</span>
+              <input
+                type="text"
+                value={orderNote}
+                onChange={(e) => setOrderNote(e.target.value)}
+                placeholder="e.g. Paid from PhonePe"
+                className="w-full h-10 px-3 rounded-lg border border-sky-400/30 bg-[#030a17] text-xs text-white"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-slate-200 block">
+              Upload Payment Screenshot (Required) *
+            </label>
+            <label className="flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-sky-400/40 bg-[#030a17] hover:border-emerald-400 cursor-pointer">
+              <Upload className="w-6 h-6 text-sky-400" />
+              <span className="text-xs text-slate-300 font-semibold">
+                {screenshotDataUrl
+                  ? 'Screenshot Selected ✅ (Click to Change)'
+                  : 'Click to Upload Payment Screenshot (JPG / PNG)'}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleCompressScreenshot(file);
+                }}
+              />
+            </label>
+            {screenshotDataUrl && (
+              <div className="flex items-center gap-3 p-2.5 rounded-lg bg-[#030a17] border border-emerald-400/35">
+                <img
+                  src={screenshotDataUrl}
+                  alt="Payment Proof Preview"
+                  className="w-16 h-16 rounded object-cover border border-slate-700"
+                />
+                <div className="text-xs text-emerald-300 flex-1">
+                  Payment screenshot ready for Admin verification!
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScreenshotDataUrl('')}
+                  className="px-2.5 py-1 rounded bg-rose-600/80 text-white text-xs font-bold cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={orderBusy || !screenshotDataUrl}
+            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:brightness-110 disabled:opacity-45 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+          >
+            <Receipt className="w-4 h-4" />
+            {orderBusy
+              ? 'Submitting Order & Screenshot...'
+              : `Submit Order (${orderQty} Gmails • ₹${totalPayable}) for Admin Verify`}
+          </button>
+        </form>
+      </div>
+
+      {/* C. Buyer Purchase Orders Status */}
+      <div className="oe-theme-card rounded-2xl border border-sky-400/25 bg-[#060d1b] p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+            <Lock className="w-4 h-4 text-emerald-400" />
+            My Gmail Purchase Orders ({buyerOrders.length})
+          </h3>
+          <span className="text-[11px] text-slate-400">Approved orders appear inside Buyer APK Vault</span>
+        </div>
+
+        {buyerOrders.length === 0 ? (
+          <div className="p-5 text-center text-xs text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
+            Abhi aapne koi Gmail buy order submit nahi kiya hai.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {buyerOrders.map((ord) => (
+              <div
+                key={ord.id}
+                className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex items-center gap-3">
+                  {ord.screenshotDataUrl && (
+                    <img
+                      src={ord.screenshotDataUrl}
+                      alt="Order Proof"
+                      className="w-12 h-12 rounded object-cover border border-slate-700 shrink-0"
+                    />
+                  )}
+                  <div className="space-y-0.5">
+                    <div className="font-bold text-white">
+                      {ord.qtyRequested} Gmails • <span className="text-emerald-400">₹{ord.totalPaidInr}</span>
+                    </div>
+                    <div className="text-[11px] text-sky-300 font-mono">
+                      UTR: {ord.utrNumber} • {ord.id}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {ord.createdAt}
+                      {ord.adminRemark ? ` • ${ord.adminRemark}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                    ord.status === 'Approved'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                      : ord.status === 'Rejected'
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
+                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                  }`}
+                >
+                  {ord.status === 'Approved'
+                    ? `Approved ✅ (${ord.assignedCount ?? ord.qtyRequested} Assigned)`
+                    : ord.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

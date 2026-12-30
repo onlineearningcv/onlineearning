@@ -55,14 +55,17 @@ import {
 import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
 import {
   DEFAULT_ADMIN_BIOMETRIC_CONFIG,
+  DEFAULT_BUYER_STORE_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
   DEFAULT_TELEGRAM_SETTINGS,
   adminAddNoticeDoc,
   adminApproveAffiliateBatch,
+  adminApproveBuyerOrderAndAssignBatch,
   adminApproveSubmissionBatch,
   adminAssignGmailsToBuyerBatch,
   adminBulkMoveItemsToRecycleBin,
   adminBulkUnassignBuyerGmailsBatch,
+  adminDeleteBuyerOrderDoc,
   adminDeleteBuyerProfileDoc,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
@@ -72,12 +75,14 @@ import {
   adminGrantManualBonus,
   adminMoveItemToRecycleBin,
   adminPayWithdrawal,
+  adminRejectBuyerOrderDoc,
   adminRejectSubmission,
   adminRejectWithdrawalBatch,
   adminResolveComplaint,
   adminRestoreRecycleItemDoc,
   adminReviewBonusClaimBatch,
   adminReviewOrPromoteBuyerDoc,
+  adminSaveBuyerStoreConfig,
   adminSaveSettingsDoc,
   adminSaveSpecialConfig,
   adminSaveTaskDoc,
@@ -108,6 +113,7 @@ import {
   saveBuyer12DigitPinDoc,
   savePrivatePaymentDoc,
   saveUserProfileDoc,
+  submitBuyerOrderDoc,
   submitSpecialRequestDoc,
   submitTelegramJoinBonusClaim,
   subscribeAdminBiometricConfig,
@@ -117,7 +123,9 @@ import {
   subscribeAllUsersAdmin,
   subscribeBonusClaims,
   subscribeBuyerGmails,
+  subscribeBuyerOrders,
   subscribeBuyerProfile,
+  subscribeBuyerStoreConfig,
   subscribeComplaints,
   subscribeContactMessagesAdmin,
   subscribeCurrentUser,
@@ -146,8 +154,10 @@ import type {
   AuthMode,
   BonusClaimRecord,
   BuyerGmailRecord,
+  BuyerOrderRecord,
   BuyerProfile,
   BuyerStatus,
+  BuyerStoreConfig,
   ComplaintTicket,
   ContactMessage,
   NoticeCategory,
@@ -259,6 +269,8 @@ export default function App() {
   const [buyerProfile, setBuyerProfile] = useState<BuyerProfile | null>(null);
   const [allBuyerProfiles, setAllBuyerProfiles] = useState<BuyerProfile[]>([]);
   const [buyerGmails, setBuyerGmails] = useState<BuyerGmailRecord[]>([]);
+  const [buyerOrders, setBuyerOrders] = useState<BuyerOrderRecord[]>([]);
+  const [buyerStoreConfig, setBuyerStoreConfig] = useState<BuyerStoreConfig>(DEFAULT_BUYER_STORE_CONFIG);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
   const [specialRequest, setSpecialRequest] = useState<SpecialTaskRequest | null>(null);
@@ -455,6 +467,7 @@ export default function App() {
         setBuyerProfile(null);
         setAllBuyerProfiles([]);
         setBuyerGmails([]);
+        setBuyerOrders([]);
         setContactMessages([]);
         setWorkers([]);
         setSpecialRequest(null);
@@ -512,6 +525,8 @@ export default function App() {
       subscribeAffiliateVideos(uid, isAdmin, setAffiliateVideos),
       subscribeBonusClaims(uid, isAdmin, setBonusClaims),
       subscribeBuyerProfile(uid, setBuyerProfile),
+      subscribeBuyerOrders(uid, isAdmin, setBuyerOrders),
+      subscribeBuyerStoreConfig(setBuyerStoreConfig),
       subscribeSpecialRequestForUser(uid, setSpecialRequest),
     ];
 
@@ -575,6 +590,8 @@ export default function App() {
       bonusClaims,
       buyerProfiles: isAdmin ? allBuyerProfiles : buyerProfile ? [buyerProfile] : [],
       buyerGmails,
+      buyerOrders,
+      buyerStoreConfig,
       contactMessages,
       settings,
     }),
@@ -593,6 +610,8 @@ export default function App() {
       buyerProfile,
       allBuyerProfiles,
       buyerGmails,
+      buyerOrders,
+      buyerStoreConfig,
       contactMessages,
       settings,
     ]
@@ -1348,6 +1367,80 @@ export default function App() {
     }
   };
 
+  const handleSubmitBuyerOrder = async (payload: {
+    qtyRequested: number;
+    utrNumber: string;
+    screenshotDataUrl: string;
+    note?: string;
+  }): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    try {
+      await submitBuyerOrderDoc({
+        user: hydratedUser,
+        qtyRequested: payload.qtyRequested,
+        unitPriceInr: buyerStoreConfig.unitPriceInr,
+        utrNumber: payload.utrNumber,
+        screenshotDataUrl: payload.screenshotDataUrl,
+        note: payload.note,
+      });
+      showToast(`Order (${payload.qtyRequested} Gmails) + Screenshot submitted for Admin verification!`);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Failed to submit buyer order.';
+    }
+  };
+
+  const handleAdminSaveBuyerStoreConfig = async (cfg: BuyerStoreConfig) => {
+    try {
+      await adminSaveBuyerStoreConfig(cfg);
+      setBuyerStoreConfig(cfg);
+      showToast('Buyer Store rate & UPI payment details saved!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save store payment config.');
+    }
+  };
+
+  const handleAdminApproveBuyerOrder = async (
+    order: BuyerOrderRecord,
+    buyerObj: BuyerProfile,
+    poolToAssign: TaskSubmission[],
+    adminRemark?: string
+  ) => {
+    try {
+      const startSeq = buyerGmails
+        .filter((g) => g.buyerUid === buyerObj.uid)
+        .reduce((m, g) => Math.max(m, g.seqNo), 0);
+      const count = await adminApproveBuyerOrderAndAssignBatch({
+        order,
+        buyerProfile: buyerObj,
+        poolGmailsToAssign: poolToAssign,
+        startSeq,
+        adminRemark,
+      });
+      showToast(`Payment verified ✅ ${count} Gmail(s) auto-assigned to ${buyerObj.userName}!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Order approval failed.');
+    }
+  };
+
+  const handleAdminRejectBuyerOrder = async (orderId: string, remark: string) => {
+    try {
+      await adminRejectBuyerOrderDoc(orderId, remark);
+      showToast('Buyer order marked Rejected');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not reject order.');
+    }
+  };
+
+  const handleAdminDeleteBuyerOrder = async (orderId: string) => {
+    try {
+      await adminDeleteBuyerOrderDoc(orderId);
+      showToast('Buyer order deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete order.');
+    }
+  };
+
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -1484,6 +1577,8 @@ export default function App() {
           bonusClaims={bonusClaims}
           buyerProfile={buyerProfile}
           buyerGmails={buyerGmails}
+          buyerStoreConfig={buyerStoreConfig}
+          buyerOrders={buyerOrders}
           specialConfig={specialConfig}
           specialRequest={specialRequest}
           isDark={isDark}
@@ -1512,6 +1607,7 @@ export default function App() {
           onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
           onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
           onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
+          onSubmitBuyerOrder={handleSubmitBuyerOrder}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
           onMarkMobileVerified={handleMarkMobileVerified}
@@ -1623,6 +1719,10 @@ export default function App() {
           onTransferBuyerGmails={handleAdminTransferBuyerGmails}
           onUpdateBuyerControls={handleAdminUpdateBuyerControls}
           onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
+          onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
+          onApproveBuyerOrder={handleAdminApproveBuyerOrder}
+          onRejectBuyerOrder={handleAdminRejectBuyerOrder}
+          onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
           onDeleteTask={handleDeleteTask}

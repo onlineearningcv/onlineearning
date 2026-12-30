@@ -130,6 +130,19 @@
         "$itemId": {
           ".read": "auth != null && (data.child('buyerUid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
         }
+      },
+      "buyerStoreConfig": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true"
+      },
+      "buyerOrders": {
+        ".indexOn": ["buyerUid"],
+        ".read": "auth != null && ((query.orderByChild === 'buyerUid' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$orderId": {
+          ".read": "auth != null && (data.child('buyerUid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (!data.exists() && newData.child('buyerUid').val() === auth.uid && newData.child('status').val() === 'Pending'))"
+        }
       }
     }
   }

@@ -402,6 +402,39 @@ export interface BuyerGmailRecord {
   assignedAt: string;
 }
 
+export interface BuyerStoreConfig {
+  unitPriceInr: number;
+  minOrderQty: number;
+  maxOrderQty: number;
+  upiId: string;
+  payeeName: string;
+  paymentNote?: string;
+  bankDetails?: string;
+  updatedAtMs?: number;
+}
+
+export type BuyerOrderStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface BuyerOrderRecord {
+  id: string;
+  buyerUid: string;
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  qtyRequested: number;
+  unitPriceInr: number;
+  totalPaidInr: number;
+  utrNumber: string;
+  screenshotDataUrl: string;
+  note?: string;
+  status: BuyerOrderStatus;
+  assignedCount?: number;
+  adminRemark?: string;
+  createdAt: string;
+  reviewedAt?: string;
+  updatedAtMs: number;
+}
+
 export interface PortalState {
   users: UserAccount[];
   currentUserId: string | null;
@@ -415,6 +448,8 @@ export interface PortalState {
   bonusClaims?: BonusClaimRecord[];
   buyerProfiles?: BuyerProfile[];
   buyerGmails?: BuyerGmailRecord[];
+  buyerOrders?: BuyerOrderRecord[];
+  buyerStoreConfig?: BuyerStoreConfig;
   contactMessages: ContactMessage[];
   settings: AppSettings;
 }

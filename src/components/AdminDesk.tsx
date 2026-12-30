@@ -57,8 +57,10 @@ import type {
   AdminTab,
   BonusClaimRecord,
   BuyerGmailRecord,
+  BuyerOrderRecord,
   BuyerProfile,
   BuyerStatus,
+  BuyerStoreConfig,
   NoticeCategory,
   PortalState,
   RecycleItem,
@@ -130,6 +132,15 @@ interface AdminDeskProps {
     }
   ) => Promise<void>;
   onDeleteBuyerProfile?: (uid: string) => Promise<void>;
+  onSaveBuyerStoreConfig?: (cfg: BuyerStoreConfig) => Promise<void>;
+  onApproveBuyerOrder?: (
+    order: BuyerOrderRecord,
+    buyerObj: BuyerProfile,
+    poolToAssign: TaskSubmission[],
+    adminRemark?: string
+  ) => Promise<void>;
+  onRejectBuyerOrder?: (orderId: string, remark: string) => Promise<void>;
+  onDeleteBuyerOrder?: (orderId: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
@@ -219,6 +230,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onTransferBuyerGmails,
     onUpdateBuyerControls,
     onDeleteBuyerProfile,
+    onSaveBuyerStoreConfig,
+    onApproveBuyerOrder,
+    onRejectBuyerOrder,
+    onDeleteBuyerOrder,
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
@@ -3325,6 +3340,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               submissions={state.submissions}
               buyerProfiles={buyerProfilesList}
               buyerGmails={buyerGmailsList}
+              buyerStoreConfig={state.buyerStoreConfig}
+              buyerOrders={state.buyerOrders || []}
+              onSaveBuyerStoreConfig={onSaveBuyerStoreConfig || (async () => {})}
+              onApproveBuyerOrder={onApproveBuyerOrder || (async () => {})}
+              onRejectBuyerOrder={onRejectBuyerOrder || (async () => {})}
+              onDeleteBuyerOrder={onDeleteBuyerOrder || (async () => {})}
               onReviewOrPromoteBuyer={
                 onReviewOrPromoteBuyer || (async () => {})
               }

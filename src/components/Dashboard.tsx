@@ -29,7 +29,9 @@ import type {
   AppSettings,
   BonusClaimRecord,
   BuyerGmailRecord,
+  BuyerOrderRecord,
   BuyerProfile,
+  BuyerStoreConfig,
   ComplaintTicket,
   DashboardTab,
   ReferralEntry,
@@ -62,6 +64,8 @@ interface DashboardProps {
   bonusClaims?: BonusClaimRecord[];
   buyerProfile?: BuyerProfile | null;
   buyerGmails?: BuyerGmailRecord[];
+  buyerStoreConfig?: BuyerStoreConfig;
+  buyerOrders?: BuyerOrderRecord[];
   specialConfig: SpecialTaskConfig;
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
@@ -117,6 +121,12 @@ interface DashboardProps {
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
   onRequestBuyerUpgrade?: (pin12: string, note: string) => Promise<string | null>;
   onSetupBuyerPinFirstTime?: (pin12: string) => Promise<string | null>;
+  onSubmitBuyerOrder?: (payload: {
+    qtyRequested: number;
+    utrNumber: string;
+    screenshotDataUrl: string;
+    note?: string;
+  }) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
   onMarkMobileVerified: (phone: string) => void;
@@ -901,12 +911,15 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               user={user}
               buyerProfile={props.buyerProfile ?? null}
               buyerGmails={props.buyerGmails ?? []}
+              buyerStoreConfig={props.buyerStoreConfig}
+              buyerOrders={props.buyerOrders ?? []}
               onRequestUpgrade={
                 props.onRequestBuyerUpgrade || (async () => 'Upgrade handler not ready')
               }
               onSetupPinFirstTime={
                 props.onSetupBuyerPinFirstTime || (async () => 'PIN setup handler not ready')
               }
+              onSubmitBuyerOrder={props.onSubmitBuyerOrder}
               onToast={onToast}
             />
           )}
