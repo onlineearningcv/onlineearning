@@ -448,6 +448,7 @@ export interface BuyerProfile {
   adminOtpCode?: string;
   adminOtpHash?: string;
   adminOtpSalt?: string;
+  updatedAtMs?: number;
 }
 
 export interface BuyerGmailRecord {

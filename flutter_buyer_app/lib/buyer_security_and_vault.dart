@@ -349,8 +349,8 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
   int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25), 2 = Payments & Help
   String _lastCopiedKey = '';
 
-  // Buy Gmails (₹25/Gmail) & Gateway state
-  int _buyQty = 10;
+  // Buy Gmails (₹25/Gmail) & Gateway state (Minimum Qty = 1)
+  int _buyQty = 1;
   final _utrCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
   bool _orderBusy = false;
@@ -486,7 +486,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
       'unitPriceInr': unitPrice,
       'totalPaidInr': total,
       'utrNumber': utr,
-      'screenshotDataUrl': '',
+      'screenshotDataUrl': gatewayPaid ? 'gateway://auto-verified/${gatewayOrderId ?? id}' : '',
       'gatewayOrderId': gatewayOrderId ?? '',
       'gatewayTxId': gatewayTxId ?? '',
       'gatewayPaid': gatewayPaid,
@@ -681,10 +681,26 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
               ),
             ),
             const SizedBox(height: 12),
+            Row(
+              children: [
+                const Text('Qty:', style: TextStyle(fontWeight: FontWeight.w800, color: Colors.white70)),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: _buyQty > 1 ? () => setState(() => _buyQty--) : null,
+                  icon: const Icon(Icons.remove_circle_outline, color: Color(0xFF38BDF8)),
+                ),
+                Text('$_buyQty', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                IconButton(
+                  onPressed: () => setState(() => _buyQty++),
+                  icon: const Icon(Icons.add_circle_outline, color: Color(0xFF10B981)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: [5, 10, 25, 50, 100]
+              children: [1, 2, 5, 10, 25, 50, 100]
                   .map(
                     (q) => ChoiceChip(
                       label: Text('$q (₹${q * unitPrice})', style: const TextStyle(fontWeight: FontWeight.w800)),

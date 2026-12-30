@@ -154,7 +154,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
   // Choose Buyer + No. of Gmails (₹25) + Show Payment Gateway Checkout
   const [selectedBuyerUid, setSelectedBuyerUid] = useState('');
-  const [qty, setQty] = useState<number>(10);
+  const [qty, setQty] = useState<number>(buyerStoreConfig?.minOrderQty ?? 1);
   const [startingSession, setStartingSession] = useState(false);
   const [session, setSession] = useState<GatewaySessionState | null>(null);
   const [qrUrl, setQrUrl] = useState('');
@@ -1123,7 +1123,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                   No. of Gmails (₹{effectiveRate} × {qty} = ₹{totalCost})
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {[5, 10, 25, 50, 100].map((n) => (
+                  {[1, 2, 5, 10, 25, 50, 100].map((n) => (
                     <button
                       key={n}
                       type="button"

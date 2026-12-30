@@ -3539,6 +3539,7 @@ function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfi
     adminOtpCode: x.adminOtpCode ? String(x.adminOtpCode) : undefined,
     adminOtpHash: x.adminOtpHash ? String(x.adminOtpHash) : undefined,
     adminOtpSalt: x.adminOtpSalt ? String(x.adminOtpSalt) : undefined,
+    updatedAtMs: x.updatedAtMs !== undefined ? Number(x.updatedAtMs) : undefined,
   };
 }
 
@@ -3801,7 +3802,10 @@ export async function requestBuyerUpgradeDoc(
     gatewayPaid?: boolean;
   }
 ): Promise<void> {
-  const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
+  const hasValidPin = /^\d{12}$/.test(pin12.trim());
+  const { pinSalt, pinHash } = hasValidPin
+    ? await createSalted12DigitPinHash(pin12.trim())
+    : { pinSalt: '', pinHash: '' };
   const ms = Date.now();
   const feeAmount = Math.max(1, Number(feePayment?.feeAmount ?? 15));
   const rtdbBody = {
@@ -3810,7 +3814,7 @@ export async function requestBuyerUpgradeDoc(
     userEmail: clampStr(user.email, 160),
     userPhone: clampStr(user.phone, 24),
     status: 'Pending',
-    pinConfigured: true,
+    pinConfigured: hasValidPin,
     pinSalt,
     pinHash,
     upgradeFeePaid: Boolean(feePayment?.gatewayPaid || feePayment?.utrNumber),
@@ -3825,17 +3829,93 @@ export async function requestBuyerUpgradeDoc(
     assignedCount: 0,
     updatedAtMs: ms,
   };
+  const txnFallback = await upsertPaymentTransactionDoc({
+    id: feePayment?.gatewayOrderId ? `TXN-${feePayment.gatewayOrderId}` : `TXN-UPG-${ms}`,
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    purpose: 'buyer_upgrade',
+    purposeLabel: `Buyer Upgrade Fee (₹${feeAmount})`,
+    amount: feeAmount,
+    status: feePayment?.gatewayPaid ? 'Paid' : 'Pending',
+    method: feePayment?.gatewayPaid ? 'FamApp Gateway' : 'Manual UPI + UTR',
+    gatewayOrderId: feePayment?.gatewayOrderId,
+    gatewayTxId: feePayment?.gatewayTxId,
+    utrNumber: feePayment?.utrNumber,
+    screenshotDataUrl: feePayment?.screenshotDataUrl,
+    note: clampStr(note || 'Buyer Upgrade Fee Submitted', 200),
+    ...(feePayment?.gatewayPaid ? { paidAt: nowLabel() } : {}),
+  })
+    .then(() => true)
+    .catch(() => false);
+
   const [rtOk, fsOk] = await Promise.all([
     rtdbRequestJson(`buyerProfiles/${user.id}`, 'PUT', rtdbBody),
-    setDoc(doc(db, 'buyerProfiles', user.id), { ...rtdbBody, updatedAt: serverTimestamp() })
-      .then(() => true)
-      .catch(() => false),
+    hasValidPin
+      ? setDoc(doc(db, 'buyerProfiles', user.id), { ...rtdbBody, updatedAt: serverTimestamp() })
+          .then(() => true)
+          .catch(() => false)
+      : Promise.resolve(false),
   ]);
-  if (!rtOk && !fsOk) {
+  if (!rtOk && !fsOk && !txnFallback) {
     throw new Error('Could not save buyer request (Firestore quota or database rules blocked).');
   }
   const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
   cache[user.id] = rtdbBody;
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
+}
+
+export async function adminReconcilePaidUpgradeDoc(payload: {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  userPhone?: string;
+  feeAmount: number;
+  utrNumber?: string;
+  gatewayOrderId?: string;
+  screenshotDataUrl?: string;
+  note?: string;
+  requestedAt?: string;
+}): Promise<void> {
+  const uid = payload.uid;
+  if (!uid || uid === 'gateway') return;
+  const ms = Date.now();
+  const patch: Record<string, unknown> = {
+    uid,
+    userName: clampStr(payload.userName || 'Buyer', 80),
+    userEmail: clampStr(payload.userEmail || '', 160),
+    userPhone: clampStr(payload.userPhone || '', 24),
+    status: 'Pending',
+    pinConfigured: false,
+    upgradeFeePaid: true,
+    upgradeFeeAmount: Math.max(1, Number(payload.feeAmount) || 15),
+    upgradeGatewayOrderId: clampStr(payload.gatewayOrderId || '', 64),
+    upgradeUtr: clampStr(payload.utrNumber || payload.gatewayOrderId || '', 64),
+    ...(payload.screenshotDataUrl
+      ? { upgradeScreenshotUrl: String(payload.screenshotDataUrl).slice(0, 150000) }
+      : {}),
+    adminOtpRequired: false,
+    adminOtpVerified: true,
+    requestedAt: payload.requestedAt || nowLabel(),
+    note: clampStr(payload.note || '₹15 Upgrade Fee Auto-Detected (Gateway Paid)', 200),
+    assignedCount: 0,
+    updatedAtMs: ms,
+  };
+  await Promise.all([
+    rtdbRequestJson('', 'PATCH', {
+      [`buyerProfiles/${uid}`]: patch,
+      [`buyerProfilesDeleted/${uid}`]: null,
+    }),
+    setDoc(doc(db, 'buyerProfiles', uid), { ...patch, updatedAt: serverTimestamp() }, { merge: true }).catch(
+      () => {}
+    ),
+  ]);
+  const delCache = readLocalCacheMap<number>(LS_BUYER_DELETED);
+  delete delCache[uid];
+  writeLocalCacheMap(LS_BUYER_DELETED, delCache);
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[uid] = { ...(cache[uid] || {}), ...patch };
   writeLocalCacheMap(LS_BUYER_PROFILES, cache);
   notifyBuyerSyncListeners();
 }
@@ -4426,7 +4506,7 @@ const LS_BUYER_ORDERS_DELETED = 'oe_buyer_orders_deleted_v1';
 export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   unitPriceInr: 25,
   upgradeFeeInr: 15,
-  minOrderQty: 5,
+  minOrderQty: 1,
   maxOrderQty: 500,
   upiId: '8544253547@fam',
   payeeName: 'Sunny121521',
@@ -4443,10 +4523,14 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
     !rawGw || rawGw.includes('localhost') || rawGw.includes('127.0.0.1')
       ? DEFAULT_BUYER_STORE_CONFIG.gatewayUrl
       : rawGw;
+  const updatedMs = Number(x.updatedAtMs || 0);
+  // Migrate legacy default minOrderQty=5 saved before v1.3.1 -> minOrderQty=1
+  const resolvedMinQty =
+    updatedMs < 1798632000000 ? 1 : Math.max(1, Number(x.minOrderQty ?? 1));
   return {
     unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? DEFAULT_BUYER_STORE_CONFIG.unitPriceInr)),
     upgradeFeeInr: Math.max(1, Number(x.upgradeFeeInr ?? DEFAULT_BUYER_STORE_CONFIG.upgradeFeeInr ?? 15)),
-    minOrderQty: Math.max(1, Number(x.minOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.minOrderQty)),
+    minOrderQty: resolvedMinQty,
     maxOrderQty: Math.max(1, Number(x.maxOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.maxOrderQty)),
     upiId: String(x.upiId ?? DEFAULT_BUYER_STORE_CONFIG.upiId),
     payeeName: String(x.payeeName ?? DEFAULT_BUYER_STORE_CONFIG.payeeName),
@@ -4691,7 +4775,11 @@ export async function submitBuyerOrderDoc(payload: {
     unitPriceInr: unitPrice,
     totalPaidInr: totalPaid,
     utrNumber: clampStr(payload.utrNumber, 64),
-    screenshotDataUrl: String(payload.screenshotDataUrl || '').slice(0, 180000),
+    screenshotDataUrl: payload.screenshotDataUrl
+      ? String(payload.screenshotDataUrl).slice(0, 180000)
+      : payload.gatewayPaid
+      ? `gateway://auto-verified/${clampStr(payload.gatewayOrderId || id, 40)}`
+      : '',
     gatewayOrderId: clampStr(payload.gatewayOrderId || '', 64),
     gatewayTxId: clampStr(payload.gatewayTxId || '', 64),
     gatewayPaid: Boolean(payload.gatewayPaid),

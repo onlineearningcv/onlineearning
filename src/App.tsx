@@ -76,6 +76,7 @@ import {
   adminGrantManualBonus,
   adminMoveItemToRecycleBin,
   adminPayWithdrawal,
+  adminReconcilePaidUpgradeDoc,
   adminRejectBuyerOrderDoc,
   adminRejectSubmission,
   adminRejectWithdrawalBatch,
@@ -568,6 +569,124 @@ export default function App() {
     }
     return subscribeBuyerGmails(uid, isAdmin, setBuyerGmails);
   }, [authReady, uid, isAdmin, buyerProfile?.status]);
+
+  const reconciledPaidRef = useRef<Set<string>>(new Set());
+
+  // Auto-reconcile any Paid ₹15 Buyer Upgrade fee (from Payment Ledger or live Render Gateway)
+  // straight into Admin `buyerProfiles` so paid buyers never get missed in Admin -> Buyers.
+  useEffect(() => {
+    if (!authReady || !isAdmin) return;
+    let cancelled = false;
+
+    const reconcileOne = async (cand: {
+      key: string;
+      uid: string;
+      userName: string;
+      userEmail: string;
+      feeAmount: number;
+      utrNumber?: string;
+      gatewayOrderId?: string;
+      screenshotDataUrl?: string;
+      paidAt?: string;
+      tsMs: number;
+    }) => {
+      if (cancelled || !cand.uid || cand.uid === 'gateway') return;
+      if (reconciledPaidRef.current.has(cand.key)) return;
+      const existing = allBuyerProfiles.find((b) => b.uid === cand.uid);
+      if (existing && (existing.status === 'Approved' || existing.status === 'Pending') && existing.upgradeFeePaid) {
+        reconciledPaidRef.current.add(cand.key);
+        return;
+      }
+      if (existing && existing.status === 'Approved') {
+        reconciledPaidRef.current.add(cand.key);
+        return;
+      }
+      // Do not resurrect if explicitly updated AFTER payment timestamp
+      if (existing && existing.updatedAtMs && existing.updatedAtMs > cand.tsMs + 5000) {
+        reconciledPaidRef.current.add(cand.key);
+        return;
+      }
+      reconciledPaidRef.current.add(cand.key);
+      const userObj = allUsers.find((u) => u.id === cand.uid);
+      await adminReconcilePaidUpgradeDoc({
+        uid: cand.uid,
+        userName: userObj?.name || cand.userName,
+        userEmail: userObj?.email || cand.userEmail,
+        userPhone: userObj?.phone || '',
+        feeAmount: cand.feeAmount,
+        utrNumber: cand.utrNumber,
+        gatewayOrderId: cand.gatewayOrderId,
+        screenshotDataUrl: cand.screenshotDataUrl,
+        requestedAt: cand.paidAt,
+      }).catch(() => {});
+    };
+
+    // 1. From subscribed paymentTransactions
+    for (const tx of paymentTransactions) {
+      if (tx.purpose === 'buyer_upgrade' && tx.status === 'Paid' && tx.userId) {
+        void reconcileOne({
+          key: `txn:${tx.id}`,
+          uid: tx.userId,
+          userName: tx.userName,
+          userEmail: tx.userEmail,
+          feeAmount: tx.amount || 15,
+          utrNumber: tx.utrNumber,
+          gatewayOrderId: tx.gatewayOrderId,
+          screenshotDataUrl: tx.screenshotDataUrl,
+          paidAt: tx.paidAt || tx.createdAt,
+          tsMs: tx.updatedAtMs || Date.now(),
+        });
+      }
+    }
+
+    // 2. From live Render Gateway `/api/orders` (catches paid upgrades even if browser closed before TXN write!)
+    const pullGatewayPaidUpgrades = async () => {
+      try {
+        const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const apiKey = (() => {
+          try {
+            return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+          } catch {
+            return 'oe-famapp-test-2026';
+          }
+        })();
+        const res = await fetch(`${gwUrl}/api/orders`, { headers: { 'x-api-key': apiKey } });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const orders = Array.isArray(json?.orders) ? json.orders : [];
+        for (const o of orders) {
+          if (o?.status !== 'PAID') continue;
+          const meta = (o?.metadata || {}) as Record<string, unknown>;
+          if (meta.purpose !== 'buyer_upgrade') continue;
+          const uId = String(meta.userId || '').trim();
+          if (!uId) continue;
+          const paidMs = o.paidAt ? new Date(o.paidAt).getTime() : Date.now();
+          const oid = String(o.orderId || '');
+          const txId = o.transactionId ? String(o.transactionId) : '';
+          await reconcileOne({
+            key: `gw:${oid}`,
+            uid: uId,
+            userName: String(meta.userName || 'Paid Buyer'),
+            userEmail: String(meta.userEmail || ''),
+            feeAmount: Number(o.amount || 15),
+            utrNumber: txId || oid,
+            gatewayOrderId: oid,
+            paidAt: o.paidAt ? new Date(o.paidAt).toLocaleString() : undefined,
+            tsMs: paidMs,
+          });
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+
+    void pullGatewayPaidUpgrades();
+    const timer = window.setInterval(pullGatewayPaidUpgrades, 25000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [authReady, isAdmin, paymentTransactions, allBuyerProfiles, allUsers, buyerStoreConfig.gatewayUrl]);
 
   useEffect(() => {
     if (bioConfigLoaded && isAdmin && !bioConfig.enforceOnLogin) {

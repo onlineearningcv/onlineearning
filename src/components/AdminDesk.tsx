@@ -3446,6 +3446,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               buyerGmails={buyerGmailsList}
               buyerStoreConfig={state.buyerStoreConfig}
               buyerOrders={state.buyerOrders || []}
+              paymentTransactions={paymentTransactions}
               onSaveBuyerStoreConfig={onSaveBuyerStoreConfig || (async () => {})}
               onApproveBuyerOrder={onApproveBuyerOrder || (async () => {})}
               onRejectBuyerOrder={onRejectBuyerOrder || (async () => {})}

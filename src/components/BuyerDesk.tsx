@@ -67,6 +67,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   buyerStoreConfig,
   buyerOrders = [],
   onRequestUpgrade,
+  onSetupPinFirstTime,
   onSubmitBuyerOrder,
   onRecordPaymentTxn,
   onOpenPaymentsTab,
@@ -79,7 +80,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
 
   const unitPrice = buyerStoreConfig?.unitPriceInr ?? 25;
   const upgradeFee = buyerStoreConfig?.upgradeFeeInr ?? 15;
-  const minQty = buyerStoreConfig?.minOrderQty ?? 5;
+  const minQty = buyerStoreConfig?.minOrderQty ?? 1;
   const maxQty = buyerStoreConfig?.maxOrderQty ?? 500;
   const upiId = buyerStoreConfig?.upiId || '8544253547@fam';
   const payeeName = buyerStoreConfig?.payeeName || 'Sunny121521';
@@ -89,6 +90,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const [upgScreenshot, setUpgScreenshot] = useState('');
   const [upgQrUrl, setUpgQrUrl] = useState('');
   const [upgGwBusy, setUpgGwBusy] = useState(false);
+  const [upgAutoSubmittedId, setUpgAutoSubmittedId] = useState<string | null>(null);
   const [upgGwOrder, setUpgGwOrder] = useState<{
     orderId: string;
     amount: number;
@@ -99,7 +101,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     utr?: string | null;
   } | null>(null);
 
-  const [orderQty, setOrderQty] = useState<number>(Math.max(minQty, 10));
+  const [orderQty, setOrderQty] = useState<number>(Math.max(minQty, 1));
   const [utrNumber, setUtrNumber] = useState('');
   const [orderNote, setOrderNote] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
@@ -168,7 +170,21 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               paidAt: new Date().toLocaleString(),
             });
           }
-          onToast('₹15 Upgrade Fee Verified ✅ Ab 12-Digit Auth set karke Submit karein!');
+          // Auto-register buyer request immediately on PAID so Admin sees buyer without extra clicks!
+          if (upgAutoSubmittedId !== upgGwOrder.orderId) {
+            setUpgAutoSubmittedId(upgGwOrder.orderId);
+            const c1 = pin1.trim();
+            const pinReady = /^\d{12}$/.test(c1) && c1 === pin2.trim() ? c1 : '';
+            void onRequestUpgrade(pinReady, note.trim() || `Auto-verified ₹${upgGwOrder.amount}`, {
+              feeAmount: upgGwOrder.amount,
+              utrNumber: resolved,
+              screenshotDataUrl: upgScreenshot,
+              gatewayOrderId: upgGwOrder.orderId,
+              gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+              gatewayPaid: true,
+            });
+          }
+          onToast('₹15 Upgrade Fee Verified ✅ Request Admin Panel me bhej di gayi hai!');
         } else if (json.status === 'EXPIRED' || json.status === 'CANCELLED') {
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
@@ -808,9 +824,60 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             </strong>
             {buyerProfile.upgradeUtr ? ` (UTR: ${buyerProfile.upgradeUtr})` : ''}
           </div>
-          <div>12-Digit Auth: <strong className="text-emerald-400">Configured ✅</strong></div>
+          <div>12-Digit Auth: <strong className={buyerProfile.pinConfigured ? 'text-emerald-400' : 'text-amber-400'}>{buyerProfile.pinConfigured ? 'Configured ✅' : 'Set below before approval'}</strong></div>
           <div>Requested At: <span className="font-mono text-slate-300">{buyerProfile.requestedAt}</span></div>
         </div>
+        {!buyerProfile.pinConfigured && (
+          <div className="rounded-xl border border-indigo-400/35 bg-indigo-950/30 p-3.5 text-left space-y-2.5">
+            <div className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4" /> Set Your 12-Digit Buyer Security Code (Payment Done ✅)
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={12}
+                value={pin1}
+                onChange={(e) => setPin1(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                placeholder="Enter 12-digit code"
+                className="w-full h-9 px-3 rounded border border-indigo-400/35 bg-[#030a17] text-xs font-mono text-white"
+              />
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={12}
+                value={pin2}
+                onChange={(e) => setPin2(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                placeholder="Confirm 12-digit code"
+                className="w-full h-9 px-3 rounded border border-indigo-400/35 bg-[#030a17] text-xs font-mono text-white"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                if (!/^\d{12}$/.test(pin1) || pin1 !== pin2) {
+                  onToast('Dono boxes me exact same 12-digit number (0-9) daalein.');
+                  return;
+                }
+                setBusy(true);
+                try {
+                  const err = await onSetupPinFirstTime(pin1);
+                  if (err) onToast(err);
+                  else {
+                    setPin1('');
+                    setPin2('');
+                  }
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+            >
+              {busy ? 'Saving PIN...' : 'Save 12-Digit Code Now'}
+            </button>
+          </div>
+        )}
         {onOpenPaymentsTab && (
           <button
             type="button"
@@ -921,7 +988,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               Step 1: Choose No. of Approved Gmails (Min {minQty} • Max {maxQty})
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              {[5, 10, 25, 50, 100, 200]
+              {[1, 2, 5, 10, 25, 50, 100, 200]
                 .filter((q) => q >= minQty && q <= maxQty)
                 .map((q) => (
                   <button
@@ -1162,7 +1229,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
 
           <button
             type="submit"
-            disabled={orderBusy || !screenshotDataUrl}
+            disabled={orderBusy || (!screenshotDataUrl && gwOrder?.status !== 'PAID')}
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:brightness-110 disabled:opacity-45 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
           >
             <Receipt className="w-4 h-4" />
@@ -1206,13 +1273,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div className="flex items-center gap-3">
-                  {ord.screenshotDataUrl && (
+                  {(ord.screenshotDataUrl?.startsWith('data:image') || ord.screenshotDataUrl?.startsWith('http')) ? (
                     <img
                       src={ord.screenshotDataUrl}
                       alt="Order Proof"
                       className="w-12 h-12 rounded object-cover border border-slate-700 shrink-0"
                     />
-                  )}
+                  ) : null}
                   <div className="space-y-0.5">
                     <div className="font-bold text-white">
                       {ord.qtyRequested} Gmails • <span className="text-emerald-400">₹{ord.totalPaidInr}</span>

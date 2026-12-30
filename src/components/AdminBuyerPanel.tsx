@@ -28,6 +28,7 @@ import type {
   BuyerProfile,
   BuyerStatus,
   BuyerStoreConfig,
+  PaymentTransactionRecord,
   TaskSubmission,
   UserAccount,
 } from '../types';
@@ -39,6 +40,7 @@ interface AdminBuyerPanelProps {
   buyerGmails: BuyerGmailRecord[];
   buyerStoreConfig?: BuyerStoreConfig;
   buyerOrders?: BuyerOrderRecord[];
+  paymentTransactions?: PaymentTransactionRecord[];
   onSaveBuyerStoreConfig?: (cfg: BuyerStoreConfig) => Promise<void>;
   onApproveBuyerOrder?: (
     order: BuyerOrderRecord,
@@ -80,6 +82,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   buyerGmails,
   buyerStoreConfig,
   buyerOrders = [],
+  paymentTransactions = [],
   onSaveBuyerStoreConfig,
   onApproveBuyerOrder,
   onRejectBuyerOrder,
@@ -125,7 +128,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
 
   // Store Rate + Payment Config + Order Screenshot Verification State
   const [cfgUnitPrice, setCfgUnitPrice] = useState(String(buyerStoreConfig?.unitPriceInr ?? 25));
-  const [cfgMinQty, setCfgMinQty] = useState(String(buyerStoreConfig?.minOrderQty ?? 5));
+  const [cfgMinQty, setCfgMinQty] = useState(String(buyerStoreConfig?.minOrderQty ?? 1));
   const [cfgMaxQty, setCfgMaxQty] = useState(String(buyerStoreConfig?.maxOrderQty ?? 500));
   const [cfgUpi, setCfgUpi] = useState(buyerStoreConfig?.upiId || 'sunnyroy@upi');
   const [cfgPayee, setCfgPayee] = useState(buyerStoreConfig?.payeeName || 'Online Earning Desk');
@@ -149,10 +152,35 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     [buyerOrders]
   );
 
-  const pendingBuyers = useMemo(
-    () => buyerProfiles.filter((b) => b.status === 'Pending'),
-    [buyerProfiles]
-  );
+  const pendingBuyers = useMemo(() => {
+    const base = buyerProfiles.filter((b) => b.status === 'Pending');
+    const existingUids = new Set(buyerProfiles.map((b) => b.uid));
+    const extras: BuyerProfile[] = [];
+    for (const tx of paymentTransactions) {
+      if (tx.purpose === 'buyer_upgrade' && tx.status === 'Paid' && tx.userId && tx.userId !== 'gateway') {
+        if (!existingUids.has(tx.userId)) {
+          existingUids.add(tx.userId);
+          extras.push({
+            uid: tx.userId,
+            userName: tx.userName || 'Paid Buyer',
+            userEmail: tx.userEmail || '',
+            userPhone: '',
+            status: 'Pending',
+            pinConfigured: false,
+            requestedAt: tx.paidAt || tx.createdAt,
+            note: '₹15 Fee Auto-Detected from Payment Gateway / Ledger',
+            assignedCount: 0,
+            upgradeFeePaid: true,
+            upgradeFeeAmount: tx.amount || 15,
+            upgradeGatewayOrderId: tx.gatewayOrderId,
+            upgradeUtr: tx.utrNumber,
+            upgradeScreenshotUrl: tx.screenshotDataUrl,
+          });
+        }
+      }
+    }
+    return [...base, ...extras];
+  }, [buyerProfiles, paymentTransactions]);
   const approvedBuyers = useMemo(
     () => buyerProfiles.filter((b) => b.status === 'Approved'),
     [buyerProfiles]
@@ -442,7 +470,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 await onSaveBuyerStoreConfig({
                   ...(buyerStoreConfig || {}),
                   unitPriceInr: Math.max(1, Number(cfgUnitPrice) || 25),
-                  minOrderQty: Math.max(1, Number(cfgMinQty) || 5),
+                  minOrderQty: Math.max(1, Number(cfgMinQty) || 1),
                   maxOrderQty: Math.max(1, Number(cfgMaxQty) || 500),
                   upiId: cfgUpi.trim(),
                   payeeName: cfgPayee.trim(),
@@ -489,7 +517,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      {ord.screenshotDataUrl && (
+                      {(ord.screenshotDataUrl?.startsWith('data:image') || ord.screenshotDataUrl?.startsWith('http')) ? (
                         <button
                           type="button"
                           onClick={() => setProofModal(ord)}
@@ -505,7 +533,11 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                             <Eye className="w-4 h-4 text-white" />
                           </span>
                         </button>
-                      )}
+                      ) : ord.gatewayPaid ? (
+                        <span className="px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">
+                          Gateway ✅
+                        </span>
+                      ) : null}
                       <div className="space-y-0.5 min-w-0">
                         <div className="font-bold text-white truncate">
                           {ord.buyerName}{' '}
@@ -524,7 +556,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {ord.screenshotDataUrl && (
+                      {(ord.screenshotDataUrl?.startsWith('data:image') || ord.screenshotDataUrl?.startsWith('http')) && (
                         <button
                           type="button"
                           onClick={() => setProofModal(ord)}
