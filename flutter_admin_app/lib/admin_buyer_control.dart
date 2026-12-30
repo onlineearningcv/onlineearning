@@ -41,8 +41,7 @@ class AdminBuyerControlTab extends StatefulWidget {
 
 class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
   String _promoteUid = '';
-  String _selectedBuyerUid = '';
-  String _qtyText = '10';
+  String _selectedOrderId = '';
   String _poolSearch = '';
   final Set<String> _pickedSubIds = {};
 
@@ -177,9 +176,18 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
     }
   }
 
-  Future<void> _assignGmails(Map<String, dynamic> buyer, List<Map<String, dynamic>> pool) async {
+  Future<void> _assignGmails(Map<String, dynamic> order, Map<String, dynamic> buyer, List<Map<String, dynamic>> pool) async {
     final chosen = pool.where((s) => _pickedSubIds.contains((s['id'] ?? '').toString())).toList();
     if (chosen.isEmpty) return;
+
+    final orderId = (order['id'] ?? '').toString();
+    final orderQty = (order['qtyRequested'] as num?)?.toInt() ?? 0;
+    if (orderQty > 0 && chosen.length > orderQty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Paid Order sirf $orderQty Gmails ka hai — usse zyada select na karein.')),
+      );
+      return;
+    }
 
     final bUid = (buyer['uid'] ?? buyer['id'] ?? '').toString();
     final bName = (buyer['userName'] ?? 'Buyer').toString();
@@ -238,6 +246,23 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
         if (i + chunkSize >= chosen.length) {
           rtPatch['buyerProfiles/$bUid/assignedCount'] = seq;
           rtPatch['buyerProfiles/$bUid/updatedAtMs'] = ms;
+          if (orderId.isNotEmpty) {
+            rtPatch['buyerOrders/$orderId/status'] = 'Approved';
+            rtPatch['buyerOrders/$orderId/assignedCount'] = chosen.length;
+            rtPatch['buyerOrders/$orderId/reviewedAt'] = stamp;
+            rtPatch['buyerOrders/$orderId/updatedAtMs'] = ms;
+            batch.set(
+              db.collection('buyerOrders').doc(orderId),
+              {
+                'status': 'Approved',
+                'assignedCount': chosen.length,
+                'reviewedAt': stamp,
+                'updatedAtMs': ms,
+                'updatedAt': FieldValue.serverTimestamp(),
+              },
+              SetOptions(merge: true),
+            );
+          }
           batch.set(
             db.collection('buyerProfiles').doc(bUid),
             {'assignedCount': seq, 'updatedAtMs': ms, 'updatedAt': FieldValue.serverTimestamp()},
@@ -251,9 +276,12 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
       await _rtdbWrite('', 'PATCH', rtPatch);
       await widget.onRefreshRtdb();
       if (!mounted) return;
-      setState(() => _pickedSubIds.clear());
+      setState(() {
+        _pickedSubIds.clear();
+        _selectedOrderId = '';
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${chosen.length} Approved Gmail(s) assigned to $bName!')),
+        SnackBar(content: Text('Payment Verified ✅ ${chosen.length} Gmail(s) assigned to $bName!')),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -572,9 +600,6 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
             .where((s) => (s['submittedEmail'] ?? '').toString().toLowerCase().contains(_poolSearch.trim().toLowerCase()))
             .toList();
 
-    final activeBuyer = approvedBuyers.where((b) => (b['uid'] ?? b['id']) == _selectedBuyerUid).firstOrNull ??
-        approvedBuyers.firstOrNull;
-
     final nameByUid = {for (final b in widget.buyerProfiles) (b['uid'] ?? b['id'] ?? '').toString(): (b['userName'] ?? 'Buyer').toString()};
 
     final ledgerList = widget.buyerGmails.where((g) {
@@ -649,7 +674,6 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                               note: 'Approved by Admin App',
                             );
                             setState(() {
-                              _selectedBuyerUid = _promoteUid;
                               _promoteUid = '';
                             });
                           },
@@ -817,11 +841,6 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        if (status == 'Approved')
-                          OutlinedButton(
-                            onPressed: () => setState(() => _selectedBuyerUid = uid),
-                            child: const Text('+ Assign'),
-                          ),
                         OutlinedButton(
                           onPressed: () => _openManageDialog(b),
                           child: const Text('Manage'),
@@ -852,116 +871,109 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
             }),
 
           const SizedBox(height: 14),
-          // Assign Approved Gmails
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: _kSky.withValues(alpha: 0.4))),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Assign Approved Gmails (Pool: ${availablePool.length})', style: const TextStyle(fontWeight: FontWeight.w900, color: _kSky)),
-                const SizedBox(height: 8),
-                if (approvedBuyers.isNotEmpty) ...[
-                  DropdownButtonFormField<String>(
-                    initialValue: activeBuyer != null ? (activeBuyer['uid'] ?? activeBuyer['id'] ?? '').toString() : null,
-                    isExpanded: true,
-                    dropdownColor: _kCard,
-                    decoration: InputDecoration(
-                      labelText: 'Target Approved Buyer',
-                      filled: true,
-                      fillColor: _kBg,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          // Assign Approved Gmails (Strict Paid Order Required!)
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance.collection('buyerOrders').where('status', isEqualTo: 'Pending').snapshots(),
+            builder: (context, ordSnap) {
+              final pendingOrders = (ordSnap.data?.docs ?? []).map((d) => {...d.data(), 'id': d.id}).toList();
+              final activeOrd = pendingOrders.where((o) => (o['id'] ?? '').toString() == _selectedOrderId).firstOrNull ?? pendingOrders.firstOrNull;
+              final orderBuyer = activeOrd == null
+                  ? null
+                  : (widget.buyerProfiles.where((b) => (b['uid'] ?? b['id']) == activeOrd['buyerUid']).firstOrNull);
+
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: _kSky.withValues(alpha: 0.4))),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Assign Approved Gmails (Pool: ${availablePool.length})', style: const TextStyle(fontWeight: FontWeight.w900, color: _kSky)),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Strict Payment Rule: Bina Verified Paid Buyer Order ke directly Gmails assign nahi honge.',
+                      style: TextStyle(fontSize: 11, color: _kAmber, fontWeight: FontWeight.w700),
                     ),
-                    items: approvedBuyers
-                        .map((b) => DropdownMenuItem(
-                              value: (b['uid'] ?? b['id'] ?? '').toString(),
-                              child: Text('${b['userName']} (${b['userEmail']})', overflow: TextOverflow.ellipsis),
-                            ))
-                        .toList(),
-                    onChanged: (v) => setState(() => _selectedBuyerUid = v ?? ''),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ...[5, 10, 25, 50, 100].map((n) => ActionChip(
-                            label: Text('$n'),
-                            onPressed: () {
-                              final cap = n < filteredPool.length ? n : filteredPool.length;
-                              setState(() {
-                                _pickedSubIds
-                                  ..clear()
-                                  ..addAll(filteredPool.take(cap).map((e) => (e['id'] ?? '').toString()));
-                              });
-                            },
-                          )),
-                      ActionChip(
-                        label: Text('All (${filteredPool.length})'),
-                        onPressed: () => setState(() {
-                          _pickedSubIds
-                            ..clear()
-                            ..addAll(filteredPool.map((e) => (e['id'] ?? '').toString()));
-                        }),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          initialValue: _qtyText,
-                          keyboardType: TextInputType.number,
-                          onChanged: (v) => _qtyText = v,
-                          decoration: InputDecoration(
-                            labelText: 'Custom Qty',
-                            filled: true,
-                            fillColor: _kBg,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
+                    const SizedBox(height: 8),
+                    if (pendingOrders.isEmpty)
+                      const Text(
+                        'Abhi koi Pending Paid Buyer Order nahi hai. Buyer ₹25/Gmail pay karega tab yahan request dikhegi.',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      )
+                    else ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: activeOrd != null ? (activeOrd['id'] ?? '').toString() : null,
+                        isExpanded: true,
+                        dropdownColor: _kCard,
+                        decoration: InputDecoration(
+                          labelText: 'Select Paid Buyer Order Request',
+                          filled: true,
+                          fillColor: _kBg,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: () {
-                          final n = int.tryParse(_qtyText.trim()) ?? 0;
-                          final cap = n < filteredPool.length ? n : filteredPool.length;
+                        items: pendingOrders
+                            .map((o) => DropdownMenuItem(
+                                  value: (o['id'] ?? '').toString(),
+                                  child: Text(
+                                    '${o['buyerName']} — ${o['qtyRequested']} Gmails (₹${o['totalPaidInr']})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          final chosenOrd = pendingOrders.where((o) => (o['id'] ?? '').toString() == v).firstOrNull;
+                          final q = (chosenOrd?['qtyRequested'] as num?)?.toInt() ?? 0;
+                          final cap = q < filteredPool.length ? q : filteredPool.length;
                           setState(() {
+                            _selectedOrderId = v ?? '';
                             _pickedSubIds
                               ..clear()
                               ..addAll(filteredPool.take(cap).map((e) => (e['id'] ?? '').toString()));
                           });
                         },
-                        child: const Text('Pick Qty'),
+                      ),
+                      const SizedBox(height: 8),
+                      ElevatedButton(
+                        onPressed: activeOrd == null
+                            ? null
+                            : () {
+                                final n = (activeOrd['qtyRequested'] as num?)?.toInt() ?? 0;
+                                final cap = n < filteredPool.length ? n : filteredPool.length;
+                                setState(() {
+                                  _pickedSubIds
+                                    ..clear()
+                                    ..addAll(filteredPool.take(cap).map((e) => (e['id'] ?? '').toString()));
+                                });
+                              },
+                        child: Text('Auto-Pick ${(activeOrd?['qtyRequested'] ?? 0)} Paid Gmails'),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        onChanged: (v) => setState(() => _poolSearch = v),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          hintText: 'Search pool Gmail...',
+                          filled: true,
+                          fillColor: _kBg,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: _kEmerald, foregroundColor: Colors.white),
+                          onPressed: (_busy || _pickedSubIds.isEmpty || activeOrd == null || orderBuyer == null)
+                              ? null
+                              : () => _assignGmails(activeOrd, orderBuyer, availablePool),
+                          icon: const Icon(Icons.add_circle_outline),
+                          label: Text('Verify Order & Assign (${_pickedSubIds.length}) Gmails'),
+                        ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    onChanged: (v) => setState(() => _poolSearch = v),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search),
-                      hintText: 'Search pool Gmail...',
-                      filled: true,
-                      fillColor: _kBg,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(backgroundColor: _kEmerald, foregroundColor: Colors.white),
-                      onPressed: (_busy || _pickedSubIds.isEmpty || activeBuyer == null) ? null : () => _assignGmails(activeBuyer, availablePool),
-                      icon: const Icon(Icons.add_circle_outline),
-                      label: Text('Assign (${_pickedSubIds.length}) Gmails'),
-                    ),
-                  ),
-                ] else
-                  const Text('Pehle kisi buyer ko Approve karein.', style: TextStyle(color: _kAmber)),
-              ],
-            ),
+                  ],
+                ),
+              );
+            },
           ),
 
           const SizedBox(height: 14),

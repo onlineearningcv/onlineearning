@@ -49,6 +49,7 @@ export type AdminTab =
   | 'flags'
   | 'warnings'
   | 'apk_testing'
+  | 'payment_dashboard'
   | 'payment_testing';
 
 export type NoticeCategory = 'whats_new' | 'notification' | 'app_update';
@@ -417,6 +418,8 @@ export interface BuyerStoreConfig {
   payeeName: string;
   paymentNote?: string;
   bankDetails?: string;
+  gatewayUrl?: string;
+  gatewayEnabled?: boolean;
   updatedAtMs?: number;
 }
 
@@ -433,6 +436,9 @@ export interface BuyerOrderRecord {
   totalPaidInr: number;
   utrNumber: string;
   screenshotDataUrl: string;
+  gatewayOrderId?: string;
+  gatewayTxId?: string;
+  gatewayPaid?: boolean;
   note?: string;
   status: BuyerOrderStatus;
   assignedCount?: number;

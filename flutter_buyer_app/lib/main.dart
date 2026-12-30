@@ -315,15 +315,23 @@ class _BuyerRootShellState extends State<_BuyerRootShell> with WidgetsBindingObs
                         style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
                         onPressed: _startOta,
                         icon: const Icon(Icons.download_for_offline),
-                        label: const Text('Update Buyer APK Now', style: TextStyle(fontWeight: FontWeight.w800)),
+                        label: Text(_otaErr != null ? 'Retry Auto Update (In-App)' : 'Auto Update Buyer APK', style: const TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
-                    if (_otaErr != null)
-                      TextButton.icon(
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF38BDF8),
+                          side: const BorderSide(color: Color(0xFF38BDF8)),
+                        ),
                         onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
                         icon: const Icon(Icons.open_in_browser),
-                        label: const Text('Browser Fallback Download'),
+                        label: const Text('Manual Update (Browser Download)', style: TextStyle(fontWeight: FontWeight.w800)),
                       ),
+                    ),
                   ],
                 ],
               ),
@@ -629,6 +637,7 @@ class _BuyerAccessGateState extends State<_BuyerAccessGate> {
         return BuyerCopyOnlyVaultScreen(
           uid: widget.user.uid,
           buyerName: (data['userName'] ?? 'Buyer').toString(),
+          buyerEmail: (data['userEmail'] ?? widget.user.email ?? '').toString(),
           appVersion: BuyerFirebaseOptions.appVersion,
           onLock: () => setState(() => _pinUnlocked = false),
           onCheckUpdate: widget.onCheckUpdate,

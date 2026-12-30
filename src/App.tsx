@@ -1404,6 +1404,9 @@ export default function App() {
     qtyRequested: number;
     utrNumber: string;
     screenshotDataUrl: string;
+    gatewayOrderId?: string;
+    gatewayTxId?: string;
+    gatewayPaid?: boolean;
     note?: string;
   }): Promise<string | null> => {
     if (!hydratedUser) return 'Not signed in.';
@@ -1414,13 +1417,43 @@ export default function App() {
         unitPriceInr: buyerStoreConfig.unitPriceInr,
         utrNumber: payload.utrNumber,
         screenshotDataUrl: payload.screenshotDataUrl,
+        gatewayOrderId: payload.gatewayOrderId,
+        gatewayTxId: payload.gatewayTxId,
+        gatewayPaid: payload.gatewayPaid,
         note: payload.note,
       });
-      showToast(`Order (${payload.qtyRequested} Gmails) + Screenshot submitted for Admin verification!`);
+      showToast(`Order (${payload.qtyRequested} Gmails) submitted for Admin verification!`);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Failed to submit buyer order.';
     }
+  };
+
+  const handleCreateGatewayBuyerOrderFromAdmin = async (payload: {
+    buyer: BuyerProfile;
+    qtyRequested: number;
+    unitPriceInr: number;
+    utrNumber: string;
+    gatewayOrderId: string;
+    gatewayTxId?: string;
+    note?: string;
+  }) => {
+    await submitBuyerOrderDoc({
+      user: {
+        id: payload.buyer.uid,
+        name: payload.buyer.userName,
+        email: payload.buyer.userEmail,
+        phone: payload.buyer.userPhone || '',
+      },
+      qtyRequested: payload.qtyRequested,
+      unitPriceInr: payload.unitPriceInr,
+      utrNumber: payload.utrNumber,
+      screenshotDataUrl: '',
+      gatewayOrderId: payload.gatewayOrderId,
+      gatewayTxId: payload.gatewayTxId,
+      gatewayPaid: true,
+      note: payload.note,
+    });
   };
 
   const handleAdminSaveBuyerStoreConfig = async (cfg: BuyerStoreConfig) => {
@@ -1757,6 +1790,7 @@ export default function App() {
           onRegenerateBuyerOtp={handleAdminRegenerateBuyerOtp}
           onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
           onApproveBuyerOrder={handleAdminApproveBuyerOrder}
+          onCreateGatewayBuyerOrder={handleCreateGatewayBuyerOrderFromAdmin}
           onRejectBuyerOrder={handleAdminRejectBuyerOrder}
           onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
           onUpdateSettings={handleUpdateSettings}

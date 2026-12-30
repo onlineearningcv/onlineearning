@@ -101,6 +101,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   const [promoteBusy, setPromoteBusy] = useState(false);
 
   const [selectedBuyerUid, setSelectedBuyerUid] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [qtyInput, setQtyInput] = useState('10');
   const [poolSearch, setPoolSearch] = useState('');
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
@@ -195,10 +196,21 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     );
   }, [availableApprovedGmails, poolSearch]);
 
-  const activeBuyerObj = useMemo(
-    () => approvedBuyers.find((b) => b.uid === selectedBuyerUid) || approvedBuyers[0] || null,
-    [approvedBuyers, selectedBuyerUid]
+  const activeOrderForAssign = useMemo(
+    () => pendingOrders.find((o) => o.id === selectedOrderId) || pendingOrders[0] || null,
+    [pendingOrders, selectedOrderId]
   );
+
+  const activeBuyerObj = useMemo(() => {
+    if (activeOrderForAssign) {
+      return (
+        approvedBuyers.find((b) => b.uid === activeOrderForAssign.buyerUid) ||
+        buyerProfiles.find((b) => b.uid === activeOrderForAssign.buyerUid) ||
+        null
+      );
+    }
+    return approvedBuyers.find((b) => b.uid === selectedBuyerUid) || approvedBuyers[0] || null;
+  }, [activeOrderForAssign, approvedBuyers, buyerProfiles, selectedBuyerUid]);
 
   const controlBuyerObj = useMemo(
     () => buyerProfiles.find((b) => b.uid === controlBuyerUid) || null,
@@ -224,13 +236,21 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   };
 
   const handleAssignSubmit = async () => {
+    if (!activeOrderForAssign || !onApproveBuyerOrder) {
+      onToast('Strict Payment Rule: Pehle Buyer ka Paid Order select karein — bina payment ke Admin bhi directly Gmail assign nahi kar sakta.');
+      return;
+    }
     if (!activeBuyerObj) {
-      onToast('Pehle kisi Approved Buyer ko select karein.');
+      onToast('Buyer profile nahi mila — pehle buyer approve karein.');
       return;
     }
     const chosen = availableApprovedGmails.filter((s) => selectedSubIds.includes(s.id));
     if (chosen.length === 0) {
-      onToast('Kam se kam 1 Approved Gmail select karein.');
+      onToast(`Kam se kam 1 Approved Gmail select karein (Order qty: ${activeOrderForAssign.qtyRequested}).`);
+      return;
+    }
+    if (chosen.length > activeOrderForAssign.qtyRequested) {
+      onToast(`Paid Order sirf ${activeOrderForAssign.qtyRequested} Gmail(s) ka hai — usse zyada select na karein.`);
       return;
     }
     const currentAssigned = buyerGmails.filter((g) => g.buyerUid === activeBuyerObj.uid).length;
@@ -243,8 +263,9 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
     }
     setAssignBusy(true);
     try {
-      await onAssignGmailsToBuyer(activeBuyerObj, chosen);
+      await onApproveBuyerOrder(activeOrderForAssign, activeBuyerObj, chosen);
       setSelectedSubIds([]);
+      setSelectedOrderId('');
     } finally {
       setAssignBusy(false);
     }
@@ -422,6 +443,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
               setCfgBusy(true);
               try {
                 await onSaveBuyerStoreConfig({
+                  ...(buyerStoreConfig || {}),
                   unitPriceInr: Math.max(1, Number(cfgUnitPrice) || 25),
                   minOrderQty: Math.max(1, Number(cfgMinQty) || 5),
                   maxOrderQty: Math.max(1, Number(cfgMaxQty) || 500),
@@ -1091,7 +1113,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
         </div>
       )}
 
-      {/* 2. Select Quantity & Add Approved Gmails to Buyer */}
+      {/* 2. Select Quantity & Add Approved Gmails to Buyer (Strictly Paid Order Required!) */}
       <div className="oe-theme-card rounded-xl border border-sky-400/30 bg-[#060d1b] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1099,76 +1121,70 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
               <MailCheck className="w-5 h-5 text-sky-400" />
               Assign Approved Gmails to Buyer (Available: {availableApprovedGmails.length})
             </h2>
-            <p className="text-[11px] text-slate-300 mt-0.5">
-              Unlimited bulk assign (auto-chunked 200/batch). Sirf Approved aur unsold Gmails yahan dikhti hain.
+            <p className="text-[11px] text-amber-300 mt-0.5 font-semibold">
+              Strict Payment Rule: Bina Verified Paid Buyer Order ke Admin bhi directly Gmails assign nahi kar sakta.
             </p>
           </div>
         </div>
 
-        {approvedBuyers.length === 0 ? (
-          <div className="p-4 rounded bg-[#030a17] border border-amber-400/30 text-amber-300 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
-            <span>Pehle upar se kam se kam ek user ko Approved Buyer banayein.</span>
+        {pendingOrders.length === 0 ? (
+          <div className="p-4 rounded-lg bg-amber-950/25 border border-amber-400/40 text-amber-200 flex items-center gap-2.5">
+            <Lock className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>
+              Abhi koi Pending Paid Buyer Order queue me nahi hai. Jab Buyer ₹{buyerStoreConfig?.unitPriceInr ?? 25}/Gmail pay karke request bhejega, tabhi yahan se Gmails assign ho sakenge.
+            </span>
           </div>
         ) : (
           <>
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
-                <span className="font-bold text-slate-200">Select Target Approved Buyer</span>
+                <span className="font-bold text-slate-200">Select Paid Buyer Order Request</span>
                 <select
-                  value={activeBuyerObj?.uid || ''}
-                  onChange={(e) => setSelectedBuyerUid(e.target.value)}
-                  className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-white"
+                  value={activeOrderForAssign?.id || ''}
+                  onChange={(e) => {
+                    const ord = pendingOrders.find((o) => o.id === e.target.value);
+                    setSelectedOrderId(e.target.value);
+                    if (ord) {
+                      setSelectedBuyerUid(ord.buyerUid);
+                      handleSelectQuantity(ord.qtyRequested);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded border border-emerald-400/40 bg-[#030a17] text-white"
                 >
-                  {approvedBuyers.map((b) => {
-                    const cnt = buyerGmails.filter((g) => g.buyerUid === b.uid).length;
-                    const cap = Number(b.maxQuota ?? 0);
-                    return (
-                      <option key={b.uid} value={b.uid}>
-                        {b.userName} ({b.userEmail}) — {cnt}
-                        {cap > 0 ? `/${cap}` : ''} Assigned
-                      </option>
-                    );
-                  })}
+                  {pendingOrders.map((ord) => (
+                    <option key={ord.id} value={ord.id}>
+                      {ord.buyerName} — {ord.qtyRequested} Gmails (₹{ord.totalPaidInr}) {ord.gatewayPaid ? '✅ Gateway Paid' : `UTR: ${ord.utrNumber}`}
+                    </option>
+                  ))}
                 </select>
               </label>
 
               <div className="space-y-1">
                 <span className="font-bold text-slate-200 block">
-                  Quick Quantity Select &amp; Search
+                  Select Pool Gmails (Order Qty: {activeOrderForAssign?.qtyRequested ?? 0})
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {[5, 10, 25, 50, 100].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => handleSelectQuantity(n)}
-                      className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-sky-700 text-sky-200 font-bold cursor-pointer"
-                    >
-                      {n}
-                    </button>
-                  ))}
                   <button
                     type="button"
-                    onClick={() => handleSelectQuantity(filteredPoolGmails.length)}
-                    className="px-2.5 py-1.5 rounded bg-indigo-800 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                    onClick={() => handleSelectQuantity(activeOrderForAssign?.qtyRequested ?? 0)}
+                    className="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold cursor-pointer"
                   >
-                    All ({filteredPoolGmails.length})
+                    Auto-Pick {activeOrderForAssign?.qtyRequested ?? 0} Paid Qty
                   </button>
                   <input
                     type="number"
                     min={1}
-                    max={Math.max(1, filteredPoolGmails.length)}
+                    max={Math.max(1, activeOrderForAssign?.qtyRequested ?? 1)}
                     value={qtyInput}
                     onChange={(e) => setQtyInput(e.target.value)}
                     className="w-16 px-2 py-1.5 rounded border border-sky-400/30 bg-[#030a17] text-white font-mono"
                   />
                   <button
                     type="button"
-                    onClick={() => handleSelectQuantity(Number(qtyInput) || 0)}
+                    onClick={() => handleSelectQuantity(Math.min(activeOrderForAssign?.qtyRequested ?? 0, Number(qtyInput) || 0))}
                     className="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
                   >
-                    Select {qtyInput || 0}
+                    Pick
                   </button>
                   {selectedSubIds.length > 0 && (
                     <button

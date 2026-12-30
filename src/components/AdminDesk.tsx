@@ -81,6 +81,7 @@ import { AdminBuyerPanel } from './AdminBuyerPanel';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import { FamAppGatewayTester } from './FamAppGatewayTester';
+import { PaymentDashboard } from './PaymentDashboard';
 import type { ScreenPreviewMode } from './PortalOverlays';
 import type { MethodAvailability } from './WalletSection';
 
@@ -142,6 +143,15 @@ interface AdminDeskProps {
     poolToAssign: TaskSubmission[],
     adminRemark?: string
   ) => Promise<void>;
+  onCreateGatewayBuyerOrder?: (payload: {
+    buyer: BuyerProfile;
+    qtyRequested: number;
+    unitPriceInr: number;
+    utrNumber: string;
+    gatewayOrderId: string;
+    gatewayTxId?: string;
+    note?: string;
+  }) => Promise<void>;
   onRejectBuyerOrder?: (orderId: string, remark: string) => Promise<void>;
   onDeleteBuyerOrder?: (orderId: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
@@ -237,6 +247,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onRegenerateBuyerOtp,
     onSaveBuyerStoreConfig,
     onApproveBuyerOrder,
+    onCreateGatewayBuyerOrder,
     onRejectBuyerOrder,
     onDeleteBuyerOrder,
     onUpdateSettings,
@@ -271,7 +282,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
         'users', 'complaints', 'affiliate', 'referrals', 'bonuses', 'buyers', 'workers_create', 'workers_roster',
-        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing', 'payment_testing',
+        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing', 'payment_dashboard', 'payment_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
     } catch {
@@ -1428,6 +1439,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         }`}
       >
         <Smartphone className="w-4 h-4 shrink-0" /> APK &amp; Testing
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('payment_dashboard')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'payment_dashboard'
+            ? 'bg-emerald-600 text-white'
+            : 'text-emerald-300 hover:bg-emerald-500/15'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <Wallet className="w-4 h-4 shrink-0" /> Payments Dashboard
+        </span>
+        {(state.buyerOrders || []).filter((o) => o.status === 'Pending').length > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {(state.buyerOrders || []).filter((o) => o.status === 'Pending').length}
+          </span>
+        )}
       </button>
 
       <button
@@ -4957,7 +4987,33 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             </div>
           )}
 
-          {/* 17. FAMAPP PAYMENT GATEWAY TESTING */}
+          {/* 17. PAYMENT & BUYER REVENUE DASHBOARD */}
+          {tab === 'payment_dashboard' && (() => {
+            const soldIds = new Set(buyerGmailsList.map((g) => g.submissionId).filter(Boolean));
+            const availPool = state.submissions.filter(
+              (s) =>
+                s.status === 'Approved' &&
+                String(s.taskCode || '').toLowerCase().includes('gmail') &&
+                Boolean(s.submittedEmail) &&
+                !soldIds.has(s.id)
+            );
+            return (
+              <PaymentDashboard
+                buyerProfiles={buyerProfilesList}
+                buyerOrders={state.buyerOrders || []}
+                availableApprovedGmails={availPool}
+                buyerStoreConfig={state.buyerStoreConfig}
+                onSaveBuyerStoreConfig={onSaveBuyerStoreConfig || (async () => {})}
+                onCreateGatewayBuyerOrder={onCreateGatewayBuyerOrder || (async () => {})}
+                onApproveBuyerOrder={onApproveBuyerOrder || (async () => {})}
+                onRejectBuyerOrder={onRejectBuyerOrder || (async () => {})}
+                onOpenGatewayLab={() => navigate('payment_testing')}
+                onToast={onToast}
+              />
+            );
+          })()}
+
+          {/* 18. FAMAPP PAYMENT GATEWAY TESTING */}
           {tab === 'payment_testing' && <FamAppGatewayTester onToast={onToast} />}
         </main>
       </div>

@@ -38,6 +38,9 @@ interface BuyerDeskProps {
     qtyRequested: number;
     utrNumber: string;
     screenshotDataUrl: string;
+    gatewayOrderId?: string;
+    gatewayTxId?: string;
+    gatewayPaid?: boolean;
     note?: string;
   }) => Promise<string | null>;
   onVerifyAdminOtp?: (enteredCode: string) => Promise<string | null>;
@@ -72,9 +75,26 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const [adminOtpInput, setAdminOtpInput] = useState('');
   const [otpBusy, setOtpBusy] = useState(false);
   const [checkoutQrUrl, setCheckoutQrUrl] = useState('');
+  const [gwOrder, setGwOrder] = useState<{
+    orderId: string;
+    amount: number;
+    upiLink: string;
+    expiresAt?: string;
+    status: string;
+    transactionId?: string | null;
+    utr?: string | null;
+  } | null>(null);
+  const [gwBusy, setGwBusy] = useState(false);
+  const [gwCountdown, setGwCountdown] = useState('05:00');
+  const [gwAutoSentId, setGwAutoSentId] = useState<string | null>(null);
+
+  const cleanGatewayUrl = (buyerStoreConfig?.gatewayUrl || '').trim().replace(/\/+$/, '');
+  const liveGatewayActive = Boolean(buyerStoreConfig?.gatewayEnabled !== false && cleanGatewayUrl);
 
   const totalPayableLive = Math.max(0, Math.round(orderQty * unitPrice));
-  const upiUriLive = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${totalPayableLive}&cu=INR&tn=${encodeURIComponent(`Buy ${orderQty} Gmails`)}`;
+  const upiUriLive =
+    gwOrder?.upiLink ||
+    `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${totalPayableLive}&cu=INR&tn=${encodeURIComponent(`Buy ${orderQty} Gmails`)}`;
 
   useEffect(() => {
     let active = true;
@@ -87,6 +107,109 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       active = false;
     };
   }, [upiUriLive]);
+
+  const startLiveGatewayCheckout = async () => {
+    if (!cleanGatewayUrl) return;
+    if (orderQty < minQty || orderQty > maxQty) {
+      onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
+      return;
+    }
+    setGwBusy(true);
+    setGwAutoSentId(null);
+    try {
+      const res = await fetch(`${cleanGatewayUrl}/api/checkout/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: totalPayableLive,
+          note: `Buy ${orderQty} Gmails`,
+          uniquePaise: true,
+          deviceId: buyerProfile?.uid || 'BUYER_WEB',
+          metadata: {
+            buyerUid: buyerProfile?.uid,
+            buyerEmail: buyerProfile?.userEmail,
+            qtyRequested: orderQty,
+            unitPriceInr: unitPrice,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || !json.order) {
+        onToast(json?.error || 'Live payment session start nahi ho saka. Neeche manual UTR + Screenshot upload karein.');
+        return;
+      }
+      setGwOrder({
+        orderId: json.order.orderId,
+        amount: Number(json.order.amount),
+        upiLink: json.order.upiLink,
+        expiresAt: json.order.expiresAt,
+        status: json.order.status || 'PENDING',
+      });
+      onToast(`Live Payment Session Ready (${json.order.orderId} • ₹${json.order.amount})`);
+    } catch {
+      onToast('Payment gateway unreachable — direct UPI QR pay karke screenshot + UTR upload karein.');
+    } finally {
+      setGwBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!gwOrder || gwOrder.status !== 'PENDING') {
+      setGwCountdown(gwOrder?.status === 'PAID' ? 'PAID' : '05:00');
+      return;
+    }
+    const tick = () => {
+      if (!gwOrder.expiresAt) return;
+      const rem = Math.max(0, new Date(gwOrder.expiresAt).getTime() - Date.now());
+      const sec = Math.floor(rem / 1000);
+      setGwCountdown(`${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [gwOrder?.expiresAt, gwOrder?.status]);
+
+  useEffect(() => {
+    if (!gwOrder || gwOrder.status !== 'PENDING' || !cleanGatewayUrl) return;
+    const poll = async () => {
+      try {
+        const res = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(gwOrder.orderId)}`);
+        const json = await res.json();
+        if (!json?.ok) return;
+        setGwOrder((prev) =>
+          prev && prev.orderId === gwOrder.orderId
+            ? {
+                ...prev,
+                status: json.status,
+                transactionId: json.transactionId,
+                utr: json.utr,
+              }
+            : prev
+        );
+        if (json.status === 'PAID' && gwAutoSentId !== gwOrder.orderId && onSubmitBuyerOrder) {
+          setGwAutoSentId(gwOrder.orderId);
+          const resolvedUtr = String(json.utr || json.transactionId || gwOrder.orderId);
+          setUtrNumber(resolvedUtr);
+          const err = await onSubmitBuyerOrder({
+            qtyRequested: orderQty,
+            utrNumber: resolvedUtr,
+            screenshotDataUrl,
+            gatewayOrderId: gwOrder.orderId,
+            gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+            gatewayPaid: true,
+            note: orderNote.trim() || `Gateway Paid ₹${gwOrder.amount} (${gwOrder.orderId})`,
+          });
+          if (!err) {
+            onToast('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!');
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    };
+    const timer = window.setInterval(poll, 4000);
+    return () => window.clearInterval(timer);
+  }, [gwOrder?.orderId, gwOrder?.status, cleanGatewayUrl, gwAutoSentId]);
 
   const handleCompressScreenshot = (file: File) => {
     const reader = new FileReader();
@@ -154,8 +277,8 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
       return;
     }
-    if (!screenshotDataUrl) {
-      onToast('Payment screenshot upload karna zaroori hai.');
+    if (!screenshotDataUrl && gwOrder?.status !== 'PAID') {
+      onToast('Payment screenshot upload karein ya Live Auto-Verify Gateway se pay karein.');
       return;
     }
     if (utrNumber.trim().length < 4) {
@@ -168,6 +291,9 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         qtyRequested: orderQty,
         utrNumber: utrNumber.trim(),
         screenshotDataUrl,
+        gatewayOrderId: gwOrder?.status === 'PAID' ? gwOrder.orderId : undefined,
+        gatewayTxId: gwOrder?.status === 'PAID' ? (gwOrder.transactionId || undefined) : undefined,
+        gatewayPaid: gwOrder?.status === 'PAID',
         note: orderNote.trim(),
       });
       if (err) {
@@ -562,8 +688,31 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     href={upiUriLive}
                     className="w-full py-3 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{totalPayable} Now via UPI App
+                    <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{gwOrder ? gwOrder.amount.toFixed(2) : totalPayable} Now via UPI App
                   </a>
+                  {liveGatewayActive && (
+                    <div className="space-y-1.5">
+                      {gwOrder?.status === 'PAID' ? (
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3 py-2 text-emerald-800 font-bold text-center">
+                          ✅ Payment Auto-Verified ({gwOrder.orderId})! Request Admin ke paas ja chuki hai — Admin verify karke aapko Gmails assign karega.
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={gwBusy}
+                          onClick={startLiveGatewayCheckout}
+                          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-55 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          {gwBusy
+                            ? 'Starting Gateway Session...'
+                            : gwOrder
+                            ? `Live Auto-Verify Active (${gwOrder.orderId} • ${gwCountdown})`
+                            : `Start Auto-Verify Gateway (₹${totalPayable})`}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

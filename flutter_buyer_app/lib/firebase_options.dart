@@ -14,12 +14,12 @@ class BuyerFirebaseOptions {
       'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app';
 
   static const String buyerApkDownloadUrl =
-      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/OnlineEarningBuyer_v1.1.3.apk';
+      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/OnlineEarningBuyer_v1.1.4.apk';
 
   static const String trustedReleasePrefix =
       'https://github.com/onlineearningcv/onlineearning/releases/';
 
   static const String expectedPackage = 'cv.onlineearning.buyer';
-  static const String appVersion = 'v1.1.3';
+  static const String appVersion = 'v1.1.4';
   static const int versionEpoch = 3;
 }

@@ -547,17 +547,23 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
                       style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
                       onPressed: _startOta,
                       icon: const Icon(Icons.download_for_offline),
-                      label: Text(_otaError != null ? 'Retry In-App Update' : 'Update Admin APK Now', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      label: Text(_otaError != null ? 'Retry Auto Update (In-App)' : 'Auto Update Admin APK', style: const TextStyle(fontWeight: FontWeight.w800)),
                     ),
                   ),
-                  if (_otaError != null) ...[
-                    const SizedBox(height: 10),
-                    TextButton.icon(
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kSky,
+                        side: const BorderSide(color: kSky),
+                      ),
                       onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
                       icon: const Icon(Icons.open_in_browser, color: kSky),
-                      label: const Text('Fallback: Download APK in Browser', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                      label: const Text('Manual Update (Browser Download)', style: TextStyle(color: kSky, fontWeight: FontWeight.w800)),
                     ),
-                  ],
+                  ),
                 ],
               ],
             ),
@@ -1655,14 +1661,22 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
                         style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
                         onPressed: _startOta,
                         icon: const Icon(Icons.download_for_offline),
-                        label: const Text('Update Admin APK Now', style: TextStyle(fontWeight: FontWeight.w800)),
+                        label: const Text('Auto Update Admin APK', style: TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
-                      icon: const Icon(Icons.open_in_browser, color: kSky, size: 18),
-                      label: const Text('Browser Fallback Download', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: kSky,
+                          side: const BorderSide(color: kSky),
+                        ),
+                        onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                        icon: const Icon(Icons.open_in_browser, color: kSky, size: 18),
+                        label: const Text('Manual Update (Browser Download)', style: TextStyle(color: kSky, fontWeight: FontWeight.w800)),
+                      ),
                     ),
                   ],
                 ],

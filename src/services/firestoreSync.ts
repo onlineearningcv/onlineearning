@@ -4325,8 +4325,10 @@ export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   maxOrderQty: 500,
   upiId: '8544253547@fam',
   payeeName: 'Sunny121521',
-  paymentNote: 'Pay exact total via UPI and upload screenshot + UTR for instant Admin verification.',
+  paymentNote: 'Pay exact total via UPI Gateway or upload screenshot + UTR — Admin will verify and assign Gmails.',
   bankDetails: '',
+  gatewayUrl: 'http://localhost:3100',
+  gatewayEnabled: true,
 };
 
 function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): BuyerStoreConfig {
@@ -4339,6 +4341,8 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
     payeeName: String(x.payeeName ?? DEFAULT_BUYER_STORE_CONFIG.payeeName),
     paymentNote: x.paymentNote !== undefined ? String(x.paymentNote) : DEFAULT_BUYER_STORE_CONFIG.paymentNote,
     bankDetails: x.bankDetails ? String(x.bankDetails) : '',
+    gatewayUrl: x.gatewayUrl !== undefined ? String(x.gatewayUrl) : DEFAULT_BUYER_STORE_CONFIG.gatewayUrl,
+    gatewayEnabled: x.gatewayEnabled !== undefined ? Boolean(x.gatewayEnabled) : true,
     updatedAtMs: Number(x.updatedAtMs || 0),
   };
 }
@@ -4357,6 +4361,9 @@ function mapBuyerOrderDoc(id: string, x: Record<string, unknown>): BuyerOrderRec
     totalPaidInr: Math.max(1, Number(x.totalPaidInr ?? 1)),
     utrNumber: String(x.utrNumber || ''),
     screenshotDataUrl: String(x.screenshotDataUrl || ''),
+    gatewayOrderId: x.gatewayOrderId ? String(x.gatewayOrderId) : undefined,
+    gatewayTxId: x.gatewayTxId ? String(x.gatewayTxId) : undefined,
+    gatewayPaid: Boolean(x.gatewayPaid),
     note: x.note ? String(x.note) : undefined,
     status,
     assignedCount: x.assignedCount !== undefined ? Number(x.assignedCount) : undefined,
@@ -4432,6 +4439,8 @@ export async function adminSaveBuyerStoreConfig(cfg: BuyerStoreConfig): Promise<
     payeeName: clampStr(cfg.payeeName, 80),
     paymentNote: clampStr(cfg.paymentNote || '', 240),
     bankDetails: clampStr(cfg.bankDetails || '', 240),
+    gatewayUrl: clampStr(cfg.gatewayUrl || '', 240),
+    gatewayEnabled: Boolean(cfg.gatewayEnabled),
     updatedAtMs: Date.now(),
   };
   const [rtOk, fsOk] = await Promise.all([
@@ -4546,11 +4555,14 @@ export function subscribeBuyerOrders(
 }
 
 export async function submitBuyerOrderDoc(payload: {
-  user: UserAccount;
+  user: Pick<UserAccount, 'id' | 'name' | 'email' | 'phone'>;
   qtyRequested: number;
   unitPriceInr: number;
   utrNumber: string;
   screenshotDataUrl: string;
+  gatewayOrderId?: string;
+  gatewayTxId?: string;
+  gatewayPaid?: boolean;
   note?: string;
 }): Promise<void> {
   const ms = Date.now();
@@ -4568,6 +4580,9 @@ export async function submitBuyerOrderDoc(payload: {
     totalPaidInr: totalPaid,
     utrNumber: clampStr(payload.utrNumber, 64),
     screenshotDataUrl: String(payload.screenshotDataUrl || '').slice(0, 180000),
+    gatewayOrderId: clampStr(payload.gatewayOrderId || '', 64),
+    gatewayTxId: clampStr(payload.gatewayTxId || '', 64),
+    gatewayPaid: Boolean(payload.gatewayPaid),
     note: clampStr(payload.note || '', 200),
     status: 'Pending',
     createdAt: nowLabel(),

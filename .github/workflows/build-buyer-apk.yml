@@ -65,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.1.3.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.1.4.apk
 
       - name: Upload Buyer APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Buyer-APK
-          path: OnlineEarningBuyer_v1.1.3.apk
+          path: OnlineEarningBuyer_v1.1.4.apk
           retention-days: 30
 
       - name: Publish Buyer APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-buyer-apk
-          name: Online Earning Buyer APK (v1.1.3)
-          body: OE Buyer APK v1.1.3 — Mandatory One-Time Admin Verification Code Gate, Email+Password Login, 12-Digit Encrypted Vault Auth, 1-Time Mandatory Face Verify, Admin Vault Pause Enforcement, Strict Copy-Only Vault.
+          name: Online Earning Buyer APK (v1.1.4)
+          body: OE Buyer APK v1.1.4 — Dual Auto Update + Manual Browser Download Popup, Buy Gmails ₹25/Gmail Live Gateway Tab, Mandatory 1-Time Admin Code + 12-Digit Auth + Face Verify.
           files: |
             OnlineEarningBuyer.apk
-            OnlineEarningBuyer_v1.1.3.apk
+            OnlineEarningBuyer_v1.1.4.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

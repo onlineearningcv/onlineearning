@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 
@@ -503,11 +505,12 @@ class _Buyer12DigitAuthGateState extends State<Buyer12DigitAuthGate> {
 }
 
 // ----------------------------------------------------------------------------
-// Strict Copy-Only Approved Gmails Vault (NO View Plaintext, NO Download/Export)
+// Strict Copy-Only Approved Gmails Vault + Buy Gmails (₹25/Gmail -> Admin Assign)
 // ----------------------------------------------------------------------------
 class BuyerCopyOnlyVaultScreen extends StatefulWidget {
   final String uid;
   final String buyerName;
+  final String buyerEmail;
   final String appVersion;
   final VoidCallback onLock;
   final VoidCallback onCheckUpdate;
@@ -515,6 +518,7 @@ class BuyerCopyOnlyVaultScreen extends StatefulWidget {
     super.key,
     required this.uid,
     required this.buyerName,
+    this.buyerEmail = '',
     required this.appVersion,
     required this.onLock,
     required this.onCheckUpdate,
@@ -525,7 +529,28 @@ class BuyerCopyOnlyVaultScreen extends StatefulWidget {
 }
 
 class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
+  int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25)
   String _lastCopiedKey = '';
+
+  // Buy Gmails (₹25/Gmail) & Gateway state
+  int _buyQty = 10;
+  final _utrCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  bool _orderBusy = false;
+  bool _gwBusy = false;
+  String? _gwOrderId;
+  String? _gwUpiLink;
+  double? _gwAmount;
+  String _gwStatus = '';
+  Timer? _gwPollTimer;
+
+  @override
+  void dispose() {
+    _gwPollTimer?.cancel();
+    _utrCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
 
   String _maskEmail(String email) {
     final parts = email.split('@');
@@ -544,6 +569,344 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     );
   }
 
+  Future<void> _submitOrderToAdmin({
+    required int qty,
+    required int unitPrice,
+    required String utr,
+    String? gatewayOrderId,
+    String? gatewayTxId,
+    bool gatewayPaid = false,
+  }) async {
+    final ms = DateTime.now().millisecondsSinceEpoch;
+    final id = 'ORD-$ms-${Random().nextInt(9000) + 1000}';
+    final total = qty * unitPrice;
+    final now = DateTime.now();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    final stamp = '${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}, $h12:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'pm' : 'am'}';
+
+    final body = {
+      'buyerUid': widget.uid,
+      'buyerName': widget.buyerName,
+      'buyerEmail': widget.buyerEmail,
+      'buyerPhone': '',
+      'qtyRequested': qty,
+      'unitPriceInr': unitPrice,
+      'totalPaidInr': total,
+      'utrNumber': utr,
+      'screenshotDataUrl': '',
+      'gatewayOrderId': gatewayOrderId ?? '',
+      'gatewayTxId': gatewayTxId ?? '',
+      'gatewayPaid': gatewayPaid,
+      'note': _noteCtrl.text.trim(),
+      'status': 'Pending',
+      'createdAt': stamp,
+      'updatedAtMs': ms,
+    };
+
+    try {
+      await FirebaseFirestore.instance.collection('buyerOrders').doc(id).set({...body, 'createdAtServer': FieldValue.serverTimestamp()});
+    } catch (_) {}
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      final q = token != null && token.isNotEmpty ? '?auth=${Uri.encodeComponent(token)}' : '';
+      await http.put(
+        Uri.parse('${BuyerFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerOrders/$id.json$q'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _startGatewayPay(String gatewayUrl, int unitPrice) async {
+    final cleanGw = gatewayUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final total = _buyQty * unitPrice;
+    if (cleanGw.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gateway URL configured nahi hai — UPI pay karke UTR submit karein.')),
+      );
+      return;
+    }
+    setState(() => _gwBusy = true);
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$cleanGw/api/checkout/orders'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'amount': total,
+              'note': '${widget.buyerName} $_buyQty Gmails',
+              'uniquePaise': true,
+              'deviceId': widget.uid,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      final json = jsonDecode(res.body);
+      if (res.statusCode >= 200 && res.statusCode < 300 && json['ok'] == true && json['order'] != null) {
+        final ord = json['order'];
+        final oid = ord['orderId'].toString();
+        final ulink = ord['upiLink'].toString();
+        final amt = (ord['amount'] as num).toDouble();
+        setState(() {
+          _gwOrderId = oid;
+          _gwUpiLink = ulink;
+          _gwAmount = amt;
+          _gwStatus = 'PENDING';
+        });
+        _gwPollTimer?.cancel();
+        _gwPollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+          try {
+            final pr = await http.get(Uri.parse('$cleanGw/api/orders/$oid')).timeout(const Duration(seconds: 6));
+            final pj = jsonDecode(pr.body);
+            if (pj['ok'] == true && pj['status'] == 'PAID') {
+              _gwPollTimer?.cancel();
+              if (!mounted) return;
+              setState(() => _gwStatus = 'PAID');
+              final utr = (pj['utr'] ?? pj['transactionId'] ?? oid).toString();
+              await _submitOrderToAdmin(
+                qty: _buyQty,
+                unitPrice: unitPrice,
+                utr: utr,
+                gatewayOrderId: oid,
+                gatewayTxId: pj['transactionId']?.toString(),
+                gatewayPaid: true,
+              );
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!')),
+              );
+            }
+          } catch (_) {}
+        });
+        await launchUrl(Uri.parse(ulink), mode: LaunchMode.externalApplication);
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway session start nahi ho saka.')));
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway offline — manual UPI pay karke UTR daalein.')));
+      }
+    } finally {
+      if (mounted) setState(() => _gwBusy = false);
+    }
+  }
+
+  Widget _buildBuyGmailsTab() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('config').doc('buyerStore').snapshots(),
+      builder: (context, cfgSnap) {
+        final cfg = cfgSnap.data?.data() ?? {};
+        final unitPrice = ((cfg['unitPriceInr'] as num?)?.toInt() ?? 25).clamp(1, 5000);
+        final upiId = (cfg['upiId'] ?? '8544253547@fam').toString();
+        final payee = (cfg['payeeName'] ?? 'Sunny121521').toString();
+        final gwUrl = (cfg['gatewayUrl'] ?? '').toString();
+        final gwActive = cfg['gatewayEnabled'] != false && gwUrl.trim().isNotEmpty;
+        final total = _buyQty * unitPrice;
+        final fallbackUpi = 'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=${Uri.encodeComponent(payee)}&am=$total&cu=INR&tn=${Uri.encodeComponent('Buy $_buyQty Gmails')}';
+
+        return ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF072654), Color(0xFF12458F)]),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Buy Approved Gmails', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Colors.white)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: const Color(0xFF10B981).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(20)),
+                        child: Text('₹$unitPrice / Gmail', style: const TextStyle(color: Color(0xFF6EE7B7), fontWeight: FontWeight.w900, fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text('Total Payable: ₹$total ($_buyQty Gmails × ₹$unitPrice)', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text('UPI ID: $upiId • Payment ke baad request Admin ke paas jayegi.', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [5, 10, 25, 50, 100]
+                  .map(
+                    (q) => ChoiceChip(
+                      label: Text('$q (₹${q * unitPrice})', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      selected: _buyQty == q,
+                      selectedColor: const Color(0xFF2B84EA),
+                      onSelected: (_) => setState(() => _buyQty = q),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 14),
+            if (gwActive) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2B84EA), foregroundColor: Colors.white),
+                  onPressed: _gwBusy ? null : () => _startGatewayPay(gwUrl, unitPrice),
+                  icon: const Icon(Icons.payment),
+                  label: Text(
+                    _gwBusy ? 'Creating Gateway Order...' : 'Pay ₹$total via Auto-Verify Gateway',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+              if (_gwOrderId != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: _gwStatus == 'PAID' ? const Color(0xFF064E3B) : const Color(0xFF131C31),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _gwStatus == 'PAID' ? const Color(0xFF10B981) : const Color(0xFF38BDF8)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Session: $_gwOrderId • Amount: ₹${(_gwAmount ?? total).toStringAsFixed(2)} • $_gwStatus', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      if (_gwStatus != 'PAID' && _gwUpiLink != null)
+                        TextButton.icon(
+                          onPressed: () => launchUrl(Uri.parse(_gwUpiLink!), mode: LaunchMode.externalApplication),
+                          icon: const Icon(Icons.open_in_new, size: 16),
+                          label: const Text('Re-open UPI Payment App'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+            ],
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: const Color(0xFF131C31), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFF22304D))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Or Pay Direct UPI & Submit UTR to Admin', style: TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => launchUrl(Uri.parse(fallbackUpi), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.account_balance_wallet),
+                    label: Text('Pay ₹$total on UPI ($upiId)'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _utrCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'UTR / Transaction Ref No. *',
+                      filled: true,
+                      fillColor: const Color(0xFF070D1A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _noteCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Note (Optional)',
+                      filled: true,
+                      fillColor: const Color(0xFF070D1A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                      onPressed: _orderBusy
+                          ? null
+                          : () async {
+                              final utr = _utrCtrl.text.trim();
+                              if (utr.length < 6) {
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Valid UTR daalein (min 6 chars).')));
+                                return;
+                              }
+                              setState(() => _orderBusy = true);
+                              try {
+                                await _submitOrderToAdmin(qty: _buyQty, unitPrice: unitPrice, utr: utr);
+                                _utrCtrl.clear();
+                                _noteCtrl.clear();
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Order Request Admin ke paas bhej di gayi hai!')),
+                                  );
+                                }
+                              } finally {
+                                if (mounted) setState(() => _orderBusy = false);
+                              }
+                            },
+                      child: Text(_orderBusy ? 'Sending...' : 'Submit Payment Request to Admin', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text('My Orders (Admin Approval Status)', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF38BDF8))),
+            const SizedBox(height: 6),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('buyerOrders').where('buyerUid', isEqualTo: widget.uid).snapshots(),
+              builder: (_, ordSnap) {
+                final orders = (ordSnap.data?.docs ?? []).map((d) => {...d.data(), 'id': d.id}).toList()
+                  ..sort((a, b) => ((b['updatedAtMs'] as num?)?.toInt() ?? 0).compareTo((a['updatedAtMs'] as num?)?.toInt() ?? 0));
+                if (orders.isEmpty) {
+                  return const Text('Abhi koi purchase request nahi hai.', style: TextStyle(color: Colors.white54, fontSize: 12));
+                }
+                return Column(
+                  children: orders.map((o) {
+                    final st = (o['status'] ?? 'Pending').toString();
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: const Color(0xFF131C31), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFF22304D))),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${o['qtyRequested']} Gmails • ₹${o['totalPaidInr']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                                Text('UTR: ${o['utrNumber'] ?? ''} • ${o['createdAt'] ?? ''}', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            st == 'Approved' ? 'Approved ✅' : st,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: st == 'Approved' ? const Color(0xFF10B981) : (st == 'Rejected' ? const Color(0xFFF43F5E) : const Color(0xFFF59E0B)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -553,8 +916,8 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Approved Buyer Vault', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            Text('${widget.buyerName} • Copy-Only (${widget.appVersion})', style: const TextStyle(fontSize: 10.5, color: Color(0xFF34D399))),
+            const Text('Approved Buyer Portal', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            Text('${widget.buyerName} • ${widget.appVersion}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF34D399))),
           ],
         ),
         actions: [
@@ -563,7 +926,18 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
           IconButton(icon: const Icon(Icons.logout, color: Color(0xFFF43F5E)), tooltip: 'Logout', onPressed: () => FirebaseAuth.instance.signOut()),
         ],
       ),
-      body: Column(
+      bottomNavigationBar: BottomNavigationBar(
+        backgroundColor: const Color(0xFF0F172A),
+        selectedItemColor: const Color(0xFF10B981),
+        unselectedItemColor: Colors.white54,
+        currentIndex: _tabIndex,
+        onTap: (i) => setState(() => _tabIndex = i),
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.vpn_key), label: 'My Vault'),
+          BottomNavigationBarItem(icon: Icon(Icons.shopping_bag), label: 'Buy Gmails (₹25)'),
+        ],
+      ),
+      body: _tabIndex == 1 ? _buildBuyGmailsTab() : Column(
         children: [
           Container(
             width: double.infinity,
