@@ -122,12 +122,15 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const cleanGatewayUrl = (buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').trim().replace(/\/+$/, '');
   const liveGatewayActive = Boolean(buyerStoreConfig?.gatewayEnabled !== false && cleanGatewayUrl);
 
-  const upgFallbackUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${upgradeFee}&cu=INR&tn=${encodeURIComponent('Buyer Upgrade Fee')}`;
-  const upgUriLive = upgGwOrder?.upiLink || upgFallbackUri;
+  const upgUriLive = upgGwOrder?.upiLink || '';
 
   useEffect(() => {
+    if (!upgGwOrder?.upiLink) {
+      setUpgQrUrl('');
+      return;
+    }
     let active = true;
-    QRCode.toDataURL(upgUriLive, { width: 180, margin: 1, color: { dark: '#072654', light: '#ffffff' } })
+    QRCode.toDataURL(upgGwOrder.upiLink, { width: 360, margin: 2, color: { dark: '#072654', light: '#ffffff' } })
       .then((u) => {
         if (active) setUpgQrUrl(u);
       })
@@ -135,7 +138,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     return () => {
       active = false;
     };
-  }, [upgUriLive]);
+  }, [upgGwOrder?.upiLink]);
 
   useEffect(() => {
     if (!upgGwOrder || upgGwOrder.status !== 'PENDING' || !cleanGatewayUrl) return;
@@ -367,13 +370,15 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   };
 
   const totalPayableLive = Math.max(0, Math.round(orderQty * unitPrice));
-  const upiUriLive =
-    gwOrder?.upiLink ||
-    `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${totalPayableLive}&cu=INR&tn=${encodeURIComponent(`Buy ${orderQty} Gmails`)}`;
+  const upiUriLive = gwOrder?.upiLink || '';
 
   useEffect(() => {
+    if (!gwOrder?.upiLink) {
+      setCheckoutQrUrl('');
+      return;
+    }
     let active = true;
-    QRCode.toDataURL(upiUriLive, { width: 200, margin: 1, color: { dark: '#072654', light: '#ffffff' } })
+    QRCode.toDataURL(gwOrder.upiLink, { width: 360, margin: 2, color: { dark: '#072654', light: '#ffffff' } })
       .then((u) => {
         if (active) setCheckoutQrUrl(u);
       })
@@ -381,7 +386,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     return () => {
       active = false;
     };
-  }, [upiUriLive]);
+  }, [gwOrder?.upiLink]);
 
   const startLiveGatewayCheckout = async () => {
     if (!cleanGatewayUrl) return;
@@ -689,59 +694,107 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           )}
 
           <form onSubmit={handleUpgradeSubmit} className="space-y-4">
-            {/* Step A: Razorpay-style ₹15 One-Time Upgrade Fee Checkout */}
-            <div className="rounded-2xl overflow-hidden border border-slate-300/80 bg-[#f8fafc] text-slate-900 shadow-lg">
-              <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3 flex items-center justify-between">
+            {/* Step A: Razorpay-style ₹15 One-Time Upgrade Fee Checkout (QR reveals only after Pay Now click) */}
+            <div className="oe-light-surface rounded-2xl overflow-hidden border border-slate-300 bg-[#f8fafc] text-slate-900 shadow-xl">
+              <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3.5 flex items-center justify-between">
                 <div>
-                  <div className="font-extrabold text-sm">One-Time Buyer Upgrade Fee</div>
+                  <div className="font-extrabold text-sm flex items-center gap-1.5">
+                    One-Time Buyer Upgrade Fee
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-bold">
+                      Trusted Checkout
+                    </span>
+                  </div>
                   <div className="text-[11px] font-mono text-sky-200">{upiId} • {payeeName}</div>
                 </div>
                 <div className="text-xl font-black">₹{upgGwOrder ? upgGwOrder.amount.toFixed(2) : upgradeFee}</div>
               </div>
-              <div className="p-4 grid sm:grid-cols-12 gap-4 items-center bg-white text-xs">
-                <div className="sm:col-span-5 text-center space-y-1.5">
-                  {upgQrUrl && (
-                    <img src={upgQrUrl} alt="₹15 Upgrade QR" className="w-36 h-36 mx-auto rounded-xl border border-slate-200 p-1" />
-                  )}
-                  <div className="text-[10px] font-semibold text-slate-500">Scan via PhonePe / GPay / Paytm / FamApp</div>
-                </div>
-                <div className="sm:col-span-7 space-y-2.5">
-                  {upgGwOrder?.status === 'PAID' ? (
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 text-emerald-800 font-bold text-center">
-                      ✅ ₹{upgGwOrder.amount} Fee Verified! ({upgGwOrder.orderId})
-                    </div>
-                  ) : (
-                    <>
-                      {liveGatewayActive && (
-                        <button
-                          type="button"
-                          disabled={upgGwBusy}
-                          onClick={startUpgradeGatewaySession}
-                          className="w-full py-2.5 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white font-extrabold cursor-pointer"
-                        >
-                          {upgGwBusy
-                            ? 'Starting ₹15 Gateway...'
-                            : upgGwOrder
-                            ? `Auto-Verify Waiting (${upgGwOrder.orderId})...`
-                            : `Start ₹${upgradeFee} Auto-Verify Gateway QR`}
-                        </button>
-                      )}
-                      <div className="flex flex-wrap gap-1.5">
-                        <a
-                          href={upgUriLive}
-                          className="flex-1 py-2 px-3 rounded-lg bg-slate-900 text-white font-bold inline-flex items-center justify-center gap-1"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{upgGwOrder ? upgGwOrder.amount.toFixed(2) : upgradeFee} in App
-                        </a>
-                        <button
-                          type="button"
-                          onClick={markUpgradeFailedManually}
-                          className="py-2 px-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-bold cursor-pointer"
-                        >
-                          Failed? Record
-                        </button>
+
+              {!upgGwOrder ? (
+                <div className="p-5 bg-white space-y-3.5 text-xs">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                        Merchant UPI ID ({payeeName})
                       </div>
-                      {upgGwOrder && (
+                      <div className="font-mono font-extrabold text-sm text-slate-900">{upiId}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(upiId);
+                        onToast(`UPI ID copied: ${upiId}`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-400 hover:bg-slate-100 text-slate-800 font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy
+                    </button>
+                  </div>
+                  <div className="rounded-xl bg-blue-50/90 border border-blue-200 px-3.5 py-2.5 text-[#072654] font-semibold">
+                    Pay ₹{upgradeFee} Now par click karein — aapka Live Auto-Verify UPI QR khulega (PhonePe / GPay / Paytm / FamApp).
+                  </div>
+                  <button
+                    type="button"
+                    disabled={upgGwBusy || !liveGatewayActive}
+                    onClick={startUpgradeGatewaySession}
+                    className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#2b84ea] to-[#1d6cf5] hover:from-[#1d6cf5] hover:to-[#1558d6] disabled:opacity-55 text-white text-sm font-extrabold cursor-pointer shadow-md"
+                  >
+                    {upgGwBusy ? 'Generating Live ₹15 QR...' : `Pay ₹${upgradeFee} Now (Open Live QR)`}
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 grid sm:grid-cols-12 gap-4 items-center bg-white text-xs">
+                  <div className="sm:col-span-5 text-center space-y-2">
+                    {upgQrUrl ? (
+                      <div className="inline-block p-2 rounded-2xl border-2 border-sky-200 bg-white shadow-sm">
+                        <img
+                          src={upgQrUrl}
+                          alt="₹15 Upgrade QR"
+                          className="w-40 h-40 mx-auto"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-40 h-40 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 font-semibold">
+                        Loading Live QR...
+                      </div>
+                    )}
+                    <div className="text-[11px] font-bold text-slate-600">Scan via PhonePe / GPay / Paytm / FamApp</div>
+                  </div>
+                  <div className="sm:col-span-7 space-y-2.5">
+                    {upgGwOrder.status === 'PAID' ? (
+                      <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 text-emerald-800 font-bold text-center">
+                        ✅ ₹{upgGwOrder.amount} Fee Verified! ({upgGwOrder.orderId})
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-bold text-center">
+                          ⏳ Auto-Verify Active ({upgGwOrder.orderId}) — Statement checking...
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={upgUriLive}
+                            className="flex-1 py-2.5 px-3 rounded-lg bg-[#2b84ea] hover:bg-[#1d6cf5] text-white font-extrabold inline-flex items-center justify-center gap-1"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{upgGwOrder.amount.toFixed(2)} in App
+                          </a>
+                          <button
+                            type="button"
+                            onClick={markUpgradeFailedManually}
+                            className="py-2.5 px-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 font-bold cursor-pointer"
+                          >
+                            Failed? Record
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUpgGwOrder(null);
+                              setUpgClaimError(null);
+                            }}
+                            className="py-2.5 px-3 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 font-bold cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        </div>
                         <div className="mt-1 pt-2 border-t border-slate-200 space-y-1.5">
                           <div className="text-[11px] font-bold text-amber-800">
                             Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use):
@@ -769,11 +822,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                             </button>
                           </div>
                         </div>
-                      )}
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Step B: Mandatory 12-Digit Auth Code */}
@@ -958,7 +1011,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               Download Official Buyer Android App ({PORTAL_CONFIG.buyerApkVersion})
             </h2>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Neeche se Gmails buy karke payment screenshot upload karein. Admin payment verify karte hi Gmails aapke <strong>Official Buyer APK</strong> vault me assign kar dega (Web par credentials hidden rehte hain).
+              Neeche se Gmails select karke <strong>Pay Now</strong> par click karein — Live Auto-Verify UPI QR khul jayega. Payment verify hote hi Admin aapke <strong>Official Buyer APK</strong> vault me Gmails assign karega.
             </p>
           </div>
         </div>
@@ -1011,16 +1064,16 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         </div>
       </div>
 
-      {/* B. Buyer Buying System: Choose Qty -> Pay Total Amount -> Upload Screenshot */}
+      {/* B. Buyer Buying System: Choose Qty -> Pay Now -> Live Auto-Verify QR + UTR */}
       <div className="oe-theme-card rounded-2xl border border-sky-400/35 bg-[#060d1b] p-6 space-y-5 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 pb-3">
           <div>
             <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
               <IndianRupee className="w-5 h-5 text-sky-400" />
-              Buy Approved Gmails (Order &amp; Payment Proof)
+              Buy Approved Gmails (Instant Auto-Verify Checkout)
             </h3>
             <p className="text-xs text-slate-300 mt-0.5">
-              Quantity select karein, total ₹ amount pay karein, aur screenshot upload karein. Admin payment verify karne ke baad Gmails assign karega.
+              Quantity select karein aur <strong>Pay Now</strong> click karke Live UPI QR kholein — Auto-Verify hote hi order Admin ke paas jayega.
             </p>
           </div>
           <div className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
@@ -1041,14 +1094,20 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   <button
                     key={q}
                     type="button"
-                    onClick={() => setOrderQty(q)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                    onClick={() => {
+                      setOrderQty(q);
+                      if (gwOrder?.status !== 'PAID') {
+                        setGwOrder(null);
+                        setOrderClaimError(null);
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                       orderQty === q
-                        ? 'bg-sky-600 border-sky-400 text-white'
+                        ? 'bg-sky-600 border-sky-400 text-white shadow-sm'
                         : 'bg-[#030a17] border-sky-400/25 text-slate-200 hover:border-sky-400'
                     }`}
                   >
-                    {q} Gmails (₹{q * unitPrice})
+                    {q === 1 ? '1 Gmail' : `${q} Gmails`} (₹{q * unitPrice})
                   </button>
                 ))}
               <input
@@ -1056,64 +1115,52 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 min={minQty}
                 max={maxQty}
                 value={orderQty}
-                onChange={(e) => setOrderQty(Math.max(1, Number(e.target.value) || minQty))}
+                onChange={(e) => {
+                  setOrderQty(Math.max(1, Number(e.target.value) || minQty));
+                  if (gwOrder?.status !== 'PAID') {
+                    setGwOrder(null);
+                    setOrderClaimError(null);
+                  }
+                }}
                 className="w-24 px-3 py-1.5 rounded-lg border border-sky-400/35 bg-[#030a17] text-white font-mono text-xs"
               />
             </div>
           </div>
 
-          {/* 2. Razorpay-Style Trusted Checkout Box */}
-          <div className="rounded-2xl overflow-hidden border border-slate-300/80 bg-[#f8fafc] text-slate-900 shadow-2xl">
-            <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-white text-[#072654] font-black text-sm flex items-center justify-center shadow">
+          {/* 2. Razorpay-Style Trusted Checkout Box (High-Contrast Light Card + Pay Now triggers QR) */}
+          <div className="oe-light-surface rounded-2xl overflow-hidden border border-slate-300 bg-[#f8fafc] text-slate-900 shadow-2xl">
+            <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white text-[#072654] font-black text-sm flex items-center justify-center shadow">
                   OE
                 </div>
                 <div>
-                  <div className="font-extrabold text-sm flex items-center gap-1.5">
+                  <div className="font-extrabold text-sm flex items-center gap-2">
                     Online Earning Store
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-bold">
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-300/30 text-emerald-100 text-[10px] font-bold">
                       Trusted Checkout
                     </span>
                   </div>
-                  <div className="text-[11px] font-mono text-sky-200">{upiId} • {payeeName}</div>
+                  <div className="text-[11px] font-mono text-sky-100/95">{upiId} • {payeeName}</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xl font-black">₹{totalPayable}</div>
-                <div className="text-[10.5px] text-sky-200">
-                  {orderQty} Approved Gmails × ₹{unitPrice}
+                <div className="text-2xl font-black tracking-tight">₹{gwOrder ? gwOrder.amount.toFixed(2) : totalPayable}</div>
+                <div className="text-[11px] text-sky-100 font-semibold">
+                  {orderQty === 1 ? '1 Approved Gmail' : `${orderQty} Approved Gmails`} × ₹{unitPrice}
                 </div>
               </div>
             </div>
 
-            <div className="p-4 space-y-4">
-              <div className="grid sm:grid-cols-12 gap-4 items-center bg-white rounded-xl border border-slate-200 p-4">
-                <div className="sm:col-span-5 text-center space-y-2">
-                  {checkoutQrUrl ? (
-                    <img
-                      src={checkoutQrUrl}
-                      alt="UPI Checkout QR"
-                      className="w-40 h-40 mx-auto rounded-xl border border-slate-200 p-1 bg-white"
-                    />
-                  ) : (
-                    <div className="w-40 h-40 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-500">
-                      Loading QR...
-                    </div>
-                  )}
-                  <div className="flex items-center justify-center flex-wrap gap-1">
-                    <span className="px-2 py-0.5 rounded-full bg-[#5f259f]/10 text-[#5f259f] text-[10px] font-extrabold">PhonePe</span>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-700 text-[10px] font-extrabold">GPay</span>
-                    <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 text-[10px] font-extrabold">Paytm</span>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[10px] font-extrabold">FamApp</span>
-                  </div>
-                </div>
-
-                <div className="sm:col-span-7 space-y-3 text-xs">
-                  <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2.5 rounded-lg border border-slate-200">
+            <div className="p-4 sm:p-5 space-y-4">
+              {!gwOrder ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3 rounded-xl border border-slate-200">
                     <div>
-                      <div className="text-[10px] font-bold uppercase text-slate-400">Merchant UPI ID ({payeeName})</div>
-                      <div className="font-mono font-extrabold text-slate-800">{upiId}</div>
+                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Merchant UPI ID ({payeeName})
+                      </div>
+                      <div className="font-mono font-extrabold text-sm text-slate-900 mt-0.5">{upiId}</div>
                     </div>
                     <button
                       type="button"
@@ -1121,84 +1168,144 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                         navigator.clipboard?.writeText(upiId);
                         onToast(`UPI ID copied: ${upiId}`);
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-400 hover:bg-slate-100 text-slate-800 font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs text-xs"
                     >
                       <Copy className="w-3.5 h-3.5" /> Copy
                     </button>
                   </div>
 
                   {buyerStoreConfig?.bankDetails ? (
-                    <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 whitespace-pre-line">
+                    <div className="bg-slate-50 px-4 py-3 rounded-xl border border-slate-200 text-slate-800 text-xs font-medium whitespace-pre-line">
                       {buyerStoreConfig.bankDetails}
                     </div>
                   ) : (
-                    <div className="bg-blue-50 px-3 py-2 rounded-lg border border-blue-200 text-[#072654] font-medium">
-                      {buyerStoreConfig?.paymentNote ||
-                        'Scan QR or tap Pay Now below, then upload UTR + payment screenshot.'}
+                    <div className="bg-blue-50 px-4 py-3 rounded-xl border border-blue-200 text-[#072654] text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {buyerStoreConfig?.paymentNote && !/upload screenshot/i.test(buyerStoreConfig.paymentNote)
+                          ? buyerStoreConfig.paymentNote
+                          : 'Click "Pay Now" below to reveal your Live Auto-Verify UPI QR & verify payment automatically.'}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-[#5f259f]/15 text-[#5f259f] text-[10px] font-extrabold">PhonePe</span>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-600/15 text-blue-800 text-[10px] font-extrabold">GPay</span>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-800 text-[10px] font-extrabold">Paytm</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 text-[10px] font-extrabold">FamApp</span>
+                      </div>
                     </div>
                   )}
 
-                  <a
-                    href={upiUriLive}
-                    className="w-full py-3 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md"
+                  <button
+                    type="button"
+                    disabled={gwBusy || !liveGatewayActive}
+                    onClick={startLiveGatewayCheckout}
+                    className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-[#2b84ea] to-[#1d6cf5] hover:from-[#1d6cf5] hover:to-[#1558d6] disabled:opacity-55 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{gwOrder ? gwOrder.amount.toFixed(2) : totalPayable} Now via UPI App
-                  </a>
-                  {liveGatewayActive && (
-                    <div className="space-y-1.5">
-                      {gwOrder?.status === 'PAID' ? (
-                        <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3 py-2 text-emerald-800 font-bold text-center">
-                          ✅ Payment Auto-Verified ({gwOrder.orderId})! Request Admin ke paas ja chuki hai — Admin verify karke aapko Gmails assign karega.
+                    <ShieldCheck className="w-4 h-4" />
+                    {gwBusy
+                      ? 'Generating Live Auto-Verify QR...'
+                      : `Pay ₹${totalPayable} Now (Open Live UPI QR)`}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-12 gap-5 items-center bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
+                  <div className="sm:col-span-5 text-center space-y-2.5">
+                    {checkoutQrUrl ? (
+                      <div className="inline-block p-2.5 rounded-2xl border-2 border-sky-200 bg-white shadow-sm">
+                        <img
+                          src={checkoutQrUrl}
+                          alt="UPI Checkout QR"
+                          className="w-44 h-44 mx-auto"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-44 h-44 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-600 font-semibold">
+                        Loading Live QR...
+                      </div>
+                    )}
+                    <div className="flex items-center justify-center flex-wrap gap-1">
+                      <span className="px-2 py-0.5 rounded-full bg-[#5f259f]/15 text-[#5f259f] text-[10px] font-extrabold">PhonePe</span>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-600/15 text-blue-800 text-[10px] font-extrabold">GPay</span>
+                      <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-800 text-[10px] font-extrabold">Paytm</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 text-[10px] font-extrabold">FamApp</span>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-7 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2.5 rounded-lg border border-slate-200">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Merchant UPI ID ({payeeName})</div>
+                        <div className="font-mono font-extrabold text-slate-900">{upiId}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(upiId);
+                          onToast(`UPI ID copied: ${upiId}`);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-400 hover:bg-slate-100 text-slate-800 font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Copy
+                      </button>
+                    </div>
+
+                    {gwOrder.status === 'PAID' ? (
+                      <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-3 text-emerald-800 font-bold text-center">
+                        ✅ Payment Auto-Verified ({gwOrder.orderId})! Request Admin ke paas ja chuki hai — Admin verify karke aapko Gmails assign karega.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-bold text-center">
+                          ⏳ Live QR Active ({gwOrder.orderId} • {gwCountdown}) — Auto-Checking every 4s...
                         </div>
-                      ) : (
+
+                        <a
+                          href={upiUriLive}
+                          className="w-full py-3 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Open UPI App &amp; Pay ₹{gwOrder.amount.toFixed(2)}
+                        </a>
+
                         <div className="flex flex-wrap gap-1.5">
                           <button
                             type="button"
-                            disabled={gwBusy}
-                            onClick={startLiveGatewayCheckout}
-                            className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-55 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            onClick={() => {
+                              setGwOrder(null);
+                              setOrderClaimError(null);
+                            }}
+                            className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold cursor-pointer"
                           >
-                            <ShieldCheck className="w-4 h-4" />
-                            {gwBusy
-                              ? 'Starting Gateway Session...'
-                              : gwOrder
-                              ? `Auto-Verify Waiting (${gwOrder.orderId} • ${gwCountdown})`
-                              : `Start Auto-Verify Gateway (₹${totalPayable})`}
+                            Change Qty / Close QR
                           </button>
-                          {gwOrder && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  if (onRecordPaymentTxn) {
-                                    await onRecordPaymentTxn({
-                                      id: `TXN-${gwOrder.orderId}`,
-                                      userId: user.id,
-                                      userName: user.name,
-                                      userEmail: user.email,
-                                      purpose: 'gmail_order',
-                                      purposeLabel: `Buy ${orderQty} Gmails`,
-                                      amount: gwOrder.amount,
-                                      status: 'Failed',
-                                      method: 'FamApp Gateway',
-                                      gatewayOrderId: gwOrder.orderId,
-                                      note: 'User marked payment failed / debited issue',
-                                    });
-                                  }
-                                  setGwOrder(null);
-                                  onToast('Failed payment record save ho gaya!');
-                                  onOpenPaymentsTab?.();
-                                }}
-                                className="py-2.5 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer"
-                              >
-                                Failed? Complain
-                              </button>
-                            </>
-                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (onRecordPaymentTxn) {
+                                await onRecordPaymentTxn({
+                                  id: `TXN-${gwOrder.orderId}`,
+                                  userId: user.id,
+                                  userName: user.name,
+                                  userEmail: user.email,
+                                  purpose: 'gmail_order',
+                                  purposeLabel: `Buy ${orderQty} Gmails`,
+                                  amount: gwOrder.amount,
+                                  status: 'Failed',
+                                  method: 'FamApp Gateway',
+                                  gatewayOrderId: gwOrder.orderId,
+                                  note: 'User marked payment failed / debited issue',
+                                });
+                              }
+                              setGwOrder(null);
+                              onToast('Failed payment record save ho gaya!');
+                              onOpenPaymentsTab?.();
+                            }}
+                            className="flex-1 py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold cursor-pointer"
+                          >
+                            Failed? Complain
+                          </button>
                         </div>
-                      )}
-                      {gwOrder && gwOrder.status !== 'PAID' && (
-                        <div className="mt-2 pt-2 border-t border-slate-200 space-y-1.5">
+
+                        <div className="mt-1 pt-2.5 border-t border-slate-200 space-y-1.5">
                           <div className="text-[11px] font-bold text-amber-800">
                             Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use Anti-Fraud):
                           </div>
@@ -1219,22 +1326,22 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                               type="button"
                               disabled={orderClaimBusy}
                               onClick={verifyOrderUtrViaServer}
-                              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
+                              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
                             >
                               {orderClaimBusy ? 'Verifying...' : 'Verify UTR'}
                             </button>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            <div className="bg-slate-100 border-t border-slate-200 px-4 py-2 flex items-center justify-between text-[10px] text-slate-500 font-semibold">
-              <span>🔒 Auto-Verify UPI Gateway + Anti-Fraud UTR Lock</span>
-              <span className="font-bold text-[#072654]">Manual Payment Disabled • Instant Verify</span>
+            <div className="bg-slate-100 border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 font-semibold">
+              <span className="text-slate-700 font-bold">🔒 Auto-Verify UPI Gateway + Anti-Fraud UTR Lock</span>
+              <span className="font-extrabold text-[#072654]">Manual Payment Disabled • Instant Verify</span>
             </div>
           </div>
         </div>

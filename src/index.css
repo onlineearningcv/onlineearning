@@ -5,6 +5,14 @@ html, body {
   background-color: #030a17 !important;
   color: #f8fafc;
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+img[alt*="QR"], img[alt*="qr"], img[src*="qr"] {
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: pixelated;
 }
 
 /* Global Dark-Mode Legibility & Text Contrast Fix */
@@ -19,6 +27,39 @@ input, select, textarea {
 }
 input::placeholder, textarea::placeholder {
   color: #94a3b8 !important;
+}
+
+/* Restore crisp high-contrast typography inside explicit white/light checkout cards */
+.oe-light-surface {
+  color: #0f172a !important;
+  color-scheme: light;
+}
+.oe-light-surface .text-slate-400 {
+  color: #475569 !important;
+}
+.oe-light-surface .text-slate-500 {
+  color: #334155 !important;
+}
+.oe-light-surface .text-slate-600 {
+  color: #1e293b !important;
+}
+.oe-light-surface .text-slate-700 {
+  color: #0f172a !important;
+}
+.oe-light-surface .text-slate-800 {
+  color: #090d16 !important;
+}
+.oe-light-surface .text-slate-900 {
+  color: #020617 !important;
+}
+.oe-light-surface input,
+.oe-light-surface select,
+.oe-light-surface textarea {
+  color: #0f172a !important;
+}
+.oe-light-surface input::placeholder,
+.oe-light-surface textarea::placeholder {
+  color: #64748b !important;
 }
 /* Ensure tiny labels remain crisp and easy to read */
 .text-\[9px\] {

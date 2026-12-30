@@ -4510,7 +4510,7 @@ export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   maxOrderQty: 500,
   upiId: '8544253547@fam',
   payeeName: 'Sunny121521',
-  paymentNote: 'Pay exact total via UPI Gateway or upload screenshot + UTR — Admin will verify and assign Gmails.',
+  paymentNote: 'Click Pay Now to generate your Live Auto-Verify UPI QR & verify via instant auto-match or 12-digit UTR (manual payment is disabled).',
   bankDetails: '',
   gatewayUrl: 'https://onlineearning-portal.onrender.com',
   gatewayEnabled: true,
@@ -4527,6 +4527,11 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
   // Migrate legacy default minOrderQty=5 saved before v1.3.1 -> minOrderQty=1
   const resolvedMinQty =
     updatedMs < 1798632000000 ? 1 : Math.max(1, Number(x.minOrderQty ?? 1));
+  const rawNote = x.paymentNote !== undefined ? String(x.paymentNote) : '';
+  const resolvedNote =
+    !rawNote || /upload screenshot/i.test(rawNote)
+      ? DEFAULT_BUYER_STORE_CONFIG.paymentNote
+      : rawNote;
   return {
     unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? DEFAULT_BUYER_STORE_CONFIG.unitPriceInr)),
     upgradeFeeInr: Math.max(1, Number(x.upgradeFeeInr ?? DEFAULT_BUYER_STORE_CONFIG.upgradeFeeInr ?? 15)),
@@ -4534,7 +4539,7 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
     maxOrderQty: Math.max(1, Number(x.maxOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.maxOrderQty)),
     upiId: String(x.upiId ?? DEFAULT_BUYER_STORE_CONFIG.upiId),
     payeeName: String(x.payeeName ?? DEFAULT_BUYER_STORE_CONFIG.payeeName),
-    paymentNote: x.paymentNote !== undefined ? String(x.paymentNote) : DEFAULT_BUYER_STORE_CONFIG.paymentNote,
+    paymentNote: resolvedNote,
     bankDetails: x.bankDetails ? String(x.bankDetails) : '',
     gatewayUrl: resolvedGw,
     gatewayEnabled: x.gatewayEnabled !== undefined ? Boolean(x.gatewayEnabled) : true,

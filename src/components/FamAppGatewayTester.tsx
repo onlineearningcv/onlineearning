@@ -929,7 +929,7 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
           {/* Phone Outer Bezel */}
           <div className="w-full max-w-[375px] rounded-[34px] border-[6px] border-slate-800 bg-[#0b1220] p-2 shadow-2xl">
             {/* Razorpay Checkout Card Inside Phone */}
-            <div className="rounded-[24px] overflow-hidden bg-[#f8fafc] text-slate-900 shadow-lg">
+            <div className="oe-light-surface rounded-[24px] overflow-hidden bg-[#f8fafc] text-slate-900 shadow-lg">
               {/* Razorpay Signature Royal Navy Top Header */}
               <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-[10px] text-sky-200/90 font-semibold">
