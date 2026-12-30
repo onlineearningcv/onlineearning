@@ -10,7 +10,7 @@ const pollerState = {
   enabled: false,
   user: process.env.GMAIL_USER || '',
   hasPassword: Boolean(process.env.GMAIL_APP_PASSWORD),
-  intervalSec: Number(process.env.EMAIL_POLL_SECONDS) || 10,
+  intervalSec: Number(process.env.EMAIL_POLL_SECONDS) || 6,
   running: false,
   lastPollAt: null,
   lastError: null,
@@ -109,7 +109,7 @@ export async function testGmailImapLogin({ user, pass }) {
   return true;
 }
 
-export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceRescan = false }) {
+export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan = false }) {
   const client = new ImapFlow({
     host: 'imap.gmail.com',
     port: 993,
@@ -123,7 +123,8 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
   let scannedCount = 0;
 
   try {
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const lookbackHours = forceRescan ? 48 : 24;
+    const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
     const db = readDb();
     let dbChanged = expireOldOrders(db, expiryMinutes);
 
@@ -141,7 +142,7 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
 
       try {
         const uids = await client.search({ since });
-        const recentUids = uids.slice(-20);
+        const recentUids = uids.slice(forceRescan ? -45 : -25);
         if (recentUids.length === 0) continue;
 
         for await (const msg of client.fetch(recentUids, { envelope: true, source: true })) {
@@ -153,6 +154,9 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
           const subject = msg.envelope?.subject || '';
           const rawSource = msg.source ? msg.source.toString('utf8') : '';
           const cleanText = extractReadableEmailText(rawSource);
+          const envDate = msg.envelope?.date ? new Date(msg.envelope.date) : new Date();
+          const emailIso = Number.isFinite(envDate.getTime()) ? envDate.toISOString() : new Date().toISOString();
+          const emailDateMs = Number.isFinite(envDate.getTime()) ? envDate.getTime() : Date.now();
 
           if (!db.processedEmailIds.includes(msgId)) {
             db.processedEmailIds.push(msgId);
@@ -178,11 +182,14 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
             altUtrs: Array.isArray(parsed.altUtrs) ? parsed.altUtrs : parsed.utr ? [parsed.utr] : [],
             source: `email:${folder}`,
             raw: `${subject} | ${parsed.raw.slice(0, 600)}`,
-            receivedAt: new Date().toISOString(),
+            receivedAt: emailIso,
+            emailDateMs,
             matchedOrderId: null,
           };
 
-          const matchedOrder = matchOrderForTransaction(db, transaction);
+          const matchedOrder = matchOrderForTransaction(db, transaction, {
+            allowExtendedLate: forceRescan,
+          });
           if (matchedOrder) {
             matchedCount++;
           }
@@ -193,6 +200,16 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
         }
       } finally {
         lock.release();
+      }
+    }
+
+    // Always try re-matching any previously scanned but still un-matched transactions against PENDING/EXPIRED orders
+    for (const tx of db.transactions || []) {
+      if (tx.matchedOrderId) continue;
+      const m = matchOrderForTransaction(db, tx, { allowExtendedLate: forceRescan });
+      if (m) {
+        matchedCount++;
+        dbChanged = true;
       }
     }
 
@@ -215,7 +232,7 @@ export function getEmailPollerStatus() {
   return { ...pollerState };
 }
 
-export function startEmailPoller({ expiryMinutes = 15 } = {}) {
+export function startEmailPoller({ expiryMinutes = 2 } = {}) {
   if (activeTimer) {
     clearInterval(activeTimer);
     activeTimer = null;
@@ -223,7 +240,7 @@ export function startEmailPoller({ expiryMinutes = 15 } = {}) {
 
   const user = (process.env.GMAIL_USER || '').trim();
   const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
-  const intervalSec = Math.max(4, Number(process.env.EMAIL_POLL_SECONDS) || 10);
+  const intervalSec = Math.max(4, Number(process.env.EMAIL_POLL_SECONDS) || 6);
 
   pollerState.user = user;
   pollerState.hasPassword = Boolean(pass);

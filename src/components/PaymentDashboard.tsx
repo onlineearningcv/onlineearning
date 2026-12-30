@@ -30,9 +30,11 @@ import type {
   PaymentTransactionRecord,
   PaymentTxnStatus,
   TaskSubmission,
+  UserAccount,
 } from '../types';
 
 interface PaymentDashboardProps {
+  users?: UserAccount[];
   buyerProfiles: BuyerProfile[];
   buyerOrders: BuyerOrderRecord[];
   availableApprovedGmails: TaskSubmission[];
@@ -59,7 +61,16 @@ interface PaymentDashboardProps {
   onUpdatePaymentTxn?: (
     userId: string,
     txId: string,
-    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+    patch: Partial<
+      Pick<
+        PaymentTransactionRecord,
+        'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId' | 'paymentSignature' | 'recheckedAt'
+      >
+    >
+  ) => Promise<void>;
+  onReconcileVerifiedPayment?: (
+    tx: PaymentTransactionRecord,
+    verified: { utr?: string; gatewayTxId?: string; amount: number; paymentSignature?: string }
   ) => Promise<void>;
   onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
   onResolvePaymentComplaint?: (
@@ -87,6 +98,7 @@ interface GatewaySessionState {
 const LS_FAM_URL = 'oe_famapp_gateway_url_v1';
 
 export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
+  users = [],
   buyerProfiles,
   buyerOrders,
   availableApprovedGmails,
@@ -98,6 +110,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   onApproveBuyerOrder,
   onRejectBuyerOrder,
   onUpdatePaymentTxn,
+  onReconcileVerifiedPayment,
   onDeletePaymentTxn,
   onResolvePaymentComplaint,
   onOpenGatewayLab,
@@ -158,9 +171,48 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   const [startingSession, setStartingSession] = useState(false);
   const [session, setSession] = useState<GatewaySessionState | null>(null);
   const [qrUrl, setQrUrl] = useState('');
-  const [countdown, setCountdown] = useState('05:00');
+  const [countdown, setCountdown] = useState('02:00');
   const [submittedOrderForSession, setSubmittedOrderForSession] = useState<string | null>(null);
   const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
+
+  // Admin Secure Payment Re-Check Modal state
+  const [recheckModal, setRecheckModal] = useState<{
+    tx: PaymentTransactionRecord;
+    loading: boolean;
+    stageText: string;
+    manualUtrInput: string;
+    result?: {
+      ok: boolean;
+      paid: boolean;
+      message: string;
+      utr?: string;
+      gatewayTxId?: string;
+      scannedCount?: number;
+      paymentSignature?: string;
+    };
+  } | null>(null);
+
+  const userDirectory = useMemo(() => {
+    const map = new Map<string, { name: string; email: string; phone: string; status: string }>();
+    for (const u of users) {
+      map.set(u.id, {
+        name: u.name || 'Member',
+        email: u.email || '',
+        phone: u.phone || '',
+        status: u.status || 'active',
+      });
+    }
+    for (const b of buyerProfiles) {
+      const prev = map.get(b.uid);
+      map.set(b.uid, {
+        name: prev?.name || b.userName || 'Buyer',
+        email: prev?.email || b.userEmail || '',
+        phone: prev?.phone || b.userPhone || '',
+        status: prev?.status || b.status || 'active',
+      });
+    }
+    return map;
+  }, [users, buyerProfiles]);
 
   useEffect(() => {
     if (!buyerStoreConfig) return;
@@ -490,7 +542,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
   useEffect(() => {
     if (!session || session.status !== 'PENDING') {
-      setCountdown(session?.status === 'PAID' ? 'PAID' : '05:00');
+      setCountdown(session?.status === 'PAID' ? 'PAID' : '02:00');
       return;
     }
     const tick = () => {
@@ -554,6 +606,146 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     () => buyerOrders.filter((o) => o.status === 'Pending'),
     [buyerOrders]
   );
+
+  const runAdminSecureRecheck = async (tx: PaymentTransactionRecord, explicitUtr?: string) => {
+    const orderId = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
+    const apiKey = (() => {
+      try {
+        return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+      } catch {
+        return 'oe-famapp-test-2026';
+      }
+    })();
+
+    setRecheckModal({
+      tx,
+      loading: true,
+      stageText: 'Step 1/3: Connecting securely to Render Gateway & Anti-Fraud UTR Lock...',
+      manualUtrInput: explicitUtr || tx.utrNumber || '',
+    });
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    try {
+      await sleep(550);
+      setRecheckModal((p) =>
+        p ? { ...p, stageText: 'Step 2/3: Scanning FamApp / Merchant Gmail INBOX & Spam (last 48h)...' } : p
+      );
+
+      const res = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(orderId)}/recheck`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          expectedAmount: tx.amount,
+          createdAtMs: tx.updatedAtMs || Date.now(),
+          utrHint: (explicitUtr ?? tx.utrNumber ?? '').trim(),
+          metadata: {
+            userId: tx.userId,
+            userName: tx.userName,
+            userEmail: tx.userEmail,
+            purpose: tx.purpose,
+          },
+        }),
+      });
+
+      await sleep(600);
+      setRecheckModal((p) =>
+        p ? { ...p, stageText: 'Step 3/3: Validating Amount, Timestamp & HMAC Receipt Signature...' } : p
+      );
+      await sleep(500);
+
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        setRecheckModal((p) =>
+          p
+            ? {
+                ...p,
+                loading: false,
+                result: {
+                  ok: false,
+                  paid: false,
+                  message: json?.error || `Gateway returned HTTP ${res.status}`,
+                  scannedCount: json?.scannedCount,
+                },
+              }
+            : p
+        );
+        return;
+      }
+
+      if (json.paid) {
+        const resolvedUtr = String(json.utr || json.transactionId || orderId);
+        if (onUpdatePaymentTxn && tx.userId && tx.userId !== 'gateway') {
+          await onUpdatePaymentTxn(tx.userId, tx.id, {
+            status: 'Paid',
+            utrNumber: resolvedUtr,
+            gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+            paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
+            recheckedAt: new Date().toLocaleString(),
+            note: 'Verified by Admin Secure Re-Check ✅',
+          });
+        }
+        if (onReconcileVerifiedPayment) {
+          await onReconcileVerifiedPayment(tx, {
+            utr: resolvedUtr,
+            gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+            amount: Number(json.amount || tx.amount),
+            paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
+          });
+        }
+        void checkGatewayHealth();
+        setRecheckModal((p) =>
+          p
+            ? {
+                ...p,
+                loading: false,
+                result: {
+                  ok: true,
+                  paid: true,
+                  message: `Payment Verified ✅ ₹${json.amount || tx.amount} bank/FamApp statement me mil gaya!`,
+                  utr: resolvedUtr,
+                  gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+                  scannedCount: json.scannedCount,
+                  paymentSignature: json.paymentSignature,
+                },
+              }
+            : p
+        );
+        onToast(`Re-Check Success ✅ ${tx.userName} payment verified (UTR: ${resolvedUtr})`);
+      } else {
+        setRecheckModal((p) =>
+          p
+            ? {
+                ...p,
+                loading: false,
+                result: {
+                  ok: true,
+                  paid: false,
+                  message: `Gmail INBOX/Spam scan complete (${json.scannedCount ?? 0} recent emails checked) — ₹${tx.amount} ka koi unused credit abhi tak match nahi hua.`,
+                  scannedCount: json.scannedCount,
+                },
+              }
+            : p
+        );
+      }
+    } catch (err) {
+      setRecheckModal((p) =>
+        p
+          ? {
+              ...p,
+              loading: false,
+              result: {
+                ok: false,
+                paid: false,
+                message: err instanceof Error ? err.message : 'Network error during secure re-check',
+              },
+            }
+          : p
+      );
+    }
+  };
 
   return (
     <div className="space-y-5 text-xs">
@@ -761,33 +953,174 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
               </button>
             </div>
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {allTransactions.slice(0, 8).map((tx) => (
-                <div
-                  key={tx.id}
-                  className="p-2.5 rounded-lg bg-[#030a17] border border-slate-800 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="font-bold text-white truncate">
-                      {tx.userName} • <span className="text-emerald-400">₹{tx.amount}</span> ({tx.purposeLabel})
-                    </div>
-                    <div className="text-[10.5px] font-mono text-slate-400 truncate">
-                      {tx.id} {tx.utrNumber ? `• UTR: ${tx.utrNumber}` : ''}
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                      tx.status === 'Paid'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : tx.status === 'Pending'
-                        ? 'bg-amber-500/20 text-amber-300'
-                        : 'bg-rose-500/20 text-rose-300'
+              {allTransactions.slice(0, 10).map((tx) => {
+                const uInfo = userDirectory.get(tx.userId);
+                const isFail = tx.status === 'Failed' || tx.status === 'Expired' || tx.status === 'Cancelled';
+                return (
+                  <div
+                    key={tx.id}
+                    className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 ${
+                      isFail ? 'bg-rose-950/15 border-rose-400/30' : 'bg-[#030a17] border-slate-800'
                     }`}
                   >
-                    {tx.status}
-                  </span>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {uInfo?.name || tx.userName} • <span className="text-emerald-400">₹{tx.amount}</span> ({tx.purposeLabel})
+                      </div>
+                      <div className="text-[10.5px] text-sky-300 truncate">
+                        {uInfo?.email || tx.userEmail || tx.userId}
+                        {uInfo?.phone ? ` • 📞 ${uInfo.phone}` : ''}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400 truncate">
+                        {tx.id}
+                        {tx.gatewayOrderId ? ` • ${tx.gatewayOrderId}` : ''}
+                        {tx.utrNumber ? ` • UTR: ${tx.utrNumber}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {tx.status !== 'Paid' && tx.status !== 'Refunded' && (
+                        <button
+                          type="button"
+                          onClick={() => void runAdminSecureRecheck(tx)}
+                          className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                          title="Re-Check Gateway & Gmail Statement"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Re-Check
+                        </button>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                          tx.status === 'Paid'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : tx.status === 'Pending'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {tx.status}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+          </div>
+
+          {/* Direct Open Payment Complaints Panel inside Overview Dashboard */}
+          <div className="lg:col-span-12 oe-theme-card rounded-xl border border-amber-400/40 bg-[#060d1b] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <FileWarning className="w-4 h-4 text-amber-400" />
+                Payment Complaints on Dashboard ({paymentComplaints.filter((c) => c.status === 'Open').length} Open / {paymentComplaints.length} Total)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSubTab('complaints')}
+                className="text-amber-300 underline font-bold cursor-pointer"
+              >
+                Open Full Complaints Desk →
+              </button>
+            </div>
+            {paymentComplaints.length === 0 ? (
+              <div className="p-4 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
+                Abhi koi user/buyer payment complaint nahi aayi hai.
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
+                {paymentComplaints.slice(0, 6).map((c) => {
+                  const uInfo = userDirectory.get(c.userId);
+                  const linkedTx =
+                    allTransactions.find(
+                      (t) =>
+                        t.id === c.paymentTxnId ||
+                        (c.paymentOrderId &&
+                          (t.gatewayOrderId === c.paymentOrderId || t.id === `TXN-${c.paymentOrderId}`))
+                    ) || null;
+                  const recheckTarget: PaymentTransactionRecord = linkedTx || {
+                    id: c.paymentTxnId || c.paymentOrderId || c.id,
+                    userId: c.userId,
+                    userName: uInfo?.name || c.userName,
+                    userEmail: uInfo?.email || c.userEmail || '',
+                    purpose: (c.paymentAmount ?? 0) === effectiveUpgradeFee ? 'buyer_upgrade' : 'gmail_order',
+                    purposeLabel: c.paymentReason || c.subject,
+                    amount: Number(c.paymentAmount || 0),
+                    status: 'Pending',
+                    method: 'FamApp Gateway',
+                    gatewayOrderId: c.paymentOrderId,
+                    utrNumber: c.paymentUtr,
+                    createdAt: c.createdAt,
+                    updatedAtMs: Date.now(),
+                  };
+                  return (
+                    <div
+                      key={c.id}
+                      className={`p-3.5 rounded-xl border space-y-2 ${
+                        c.status === 'Open' ? 'border-amber-400/50 bg-amber-950/15' : 'border-slate-800 bg-[#030a17]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-extrabold text-white">
+                          {uInfo?.name || c.userName}{' '}
+                          <span className="text-emerald-400 font-black">
+                            ₹{linkedTx?.amount ?? c.paymentAmount ?? 0}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            c.status === 'Resolved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-sky-300 space-y-0.5">
+                        <div>
+                          👤 {uInfo?.email || c.userEmail || 'Email N/A'}
+                          {(uInfo?.phone || c.userPhone) ? ` • 📞 ${uInfo?.phone || c.userPhone}` : ''} • UID: {c.userId.slice(0, 10)}...
+                        </div>
+                        <div className="font-mono text-slate-300">
+                          TXN: {c.paymentTxnId || linkedTx?.id || 'N/A'}
+                          {linkedTx?.gatewayOrderId || c.paymentOrderId ? ` • Sess: ${linkedTx?.gatewayOrderId || c.paymentOrderId}` : ''}
+                          {linkedTx?.utrNumber || c.paymentUtr ? ` • UTR: ${linkedTx?.utrNumber || c.paymentUtr}` : ''}
+                        </div>
+                        <div className="text-amber-300 font-semibold">
+                          Reason: {c.paymentReason || c.subject}
+                          {c.otherReasonText ? ` (${c.otherReasonText})` : ''} • Status: {linkedTx?.status || c.paymentStatus || 'N/A'}
+                        </div>
+                      </div>
+                      <p className="text-slate-200 bg-[#060d1b] p-2 rounded border border-slate-800">
+                        {c.message}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void runAdminSecureRecheck(recheckTarget)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Re-Check Payment
+                        </button>
+                        {c.proofImage && (
+                          <button
+                            type="button"
+                            onClick={() => setProofPreview(c.proofImage || null)}
+                            className="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" /> Proof
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSubTab('complaints')}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold cursor-pointer ml-auto"
+                        >
+                          Action / Reply →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -847,25 +1180,38 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                   filteredTxns.map((tx) => {
                     const isFail = tx.status === 'Failed' || tx.status === 'Expired' || tx.status === 'Cancelled';
                     const isFirebaseTxn = Boolean(paymentTransactions.find((p) => p.id === tx.id));
+                    const uInfo = userDirectory.get(tx.userId);
                     return (
-                      <tr key={tx.id} className={isFail ? 'bg-rose-950/10' : ''}>
+                      <tr key={tx.id} className={isFail ? 'bg-rose-950/15' : ''}>
                         <td className="p-2.5">
-                          <div className="font-bold text-white">{tx.userName}</div>
-                          <div className="text-[10px] text-sky-300 font-mono">{tx.userEmail || tx.userId}</div>
+                          <div className="font-bold text-white">{uInfo?.name || tx.userName}</div>
+                          <div className="text-[10.5px] text-sky-300 font-mono">{uInfo?.email || tx.userEmail || 'Email N/A'}</div>
+                          <div className="text-[10px] text-slate-300 font-mono">
+                            {uInfo?.phone ? `📞 ${uInfo.phone} • ` : ''}
+                            UID: {tx.userId ? tx.userId.slice(0, 12) : 'N/A'}
+                            {uInfo?.status && uInfo.status !== 'active' ? ` (${uInfo.status})` : ''}
+                          </div>
                         </td>
                         <td className="p-2.5">
                           <div className="text-white font-semibold">{tx.purposeLabel}</div>
-                          <div className="text-[10px] text-slate-400">
+                          <div className="text-[10px] text-slate-300">
                             {tx.method} • {tx.createdAt}
                           </div>
+                          {tx.note && <div className="text-[10px] text-amber-300 mt-0.5">{tx.note}</div>}
+                          {tx.recheckedAt && (
+                            <div className="text-[10px] text-emerald-300">Rechecked: {tx.recheckedAt}</div>
+                          )}
                         </td>
                         <td className="p-2.5 text-right font-mono font-extrabold text-emerald-400">
                           ₹{tx.amount}
                         </td>
                         <td className="p-2.5 font-mono text-[10.5px] text-sky-300">
                           <div>{tx.id}</div>
-                          {tx.gatewayOrderId && <div className="text-slate-400">Sess: {tx.gatewayOrderId}</div>}
+                          {tx.gatewayOrderId && <div className="text-slate-300">Sess: {tx.gatewayOrderId}</div>}
                           {tx.utrNumber && <div className="text-emerald-300">UTR: {tx.utrNumber}</div>}
+                          {tx.paymentSignature && (
+                            <div className="text-[9.5px] text-emerald-400">🛡️ HMAC Signed</div>
+                          )}
                         </td>
                         <td className="p-2.5">
                           <span
@@ -883,6 +1229,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                           </span>
                         </td>
                         <td className="p-2.5 text-right space-x-1 space-y-1">
+                          {tx.status !== 'Paid' && tx.status !== 'Refunded' && (
+                            <button
+                              type="button"
+                              onClick={() => void runAdminSecureRecheck(tx)}
+                              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer inline-flex items-center gap-1"
+                              title="Re-Check Bank/Gmail Statement & Gateway"
+                            >
+                              <RefreshCw className="w-3 h-3" /> Re-Check
+                            </button>
+                          )}
                           {tx.screenshotDataUrl && (
                             <button
                               type="button"
@@ -970,113 +1326,165 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredComplaints.map((c) => (
-                <div
-                  key={c.id}
-                  className={`p-4 rounded-xl border space-y-3 ${
-                    c.status === 'Open' ? 'border-amber-400/50 bg-amber-950/15' : 'border-slate-800 bg-[#030a17]'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="font-extrabold text-white flex flex-wrap items-center gap-2">
-                        <span>{c.userName}</span>
-                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10.5px]">
-                          {c.paymentReason || c.subject}
-                        </span>
-                        {c.paymentAmount !== undefined && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
-                            ₹{c.paymentAmount}
+              {filteredComplaints.map((c) => {
+                const uInfo = userDirectory.get(c.userId);
+                const linkedTx =
+                  allTransactions.find(
+                    (t) =>
+                      t.id === c.paymentTxnId ||
+                      (c.paymentOrderId &&
+                        (t.gatewayOrderId === c.paymentOrderId || t.id === `TXN-${c.paymentOrderId}`))
+                  ) || null;
+                const recheckTarget: PaymentTransactionRecord = linkedTx || {
+                  id: c.paymentTxnId || c.paymentOrderId || c.id,
+                  userId: c.userId,
+                  userName: uInfo?.name || c.userName,
+                  userEmail: uInfo?.email || c.userEmail || '',
+                  purpose: (c.paymentAmount ?? 0) === effectiveUpgradeFee ? 'buyer_upgrade' : 'gmail_order',
+                  purposeLabel: c.paymentReason || c.subject,
+                  amount: Number(c.paymentAmount || 0),
+                  status: 'Pending',
+                  method: 'FamApp Gateway',
+                  gatewayOrderId: c.paymentOrderId,
+                  utrNumber: c.paymentUtr,
+                  createdAt: c.createdAt,
+                  updatedAtMs: Date.now(),
+                };
+                return (
+                  <div
+                    key={c.id}
+                    className={`p-4 rounded-xl border space-y-3 ${
+                      c.status === 'Open' ? 'border-amber-400/50 bg-amber-950/15' : 'border-slate-800 bg-[#030a17]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1.5 flex-1 min-w-[260px]">
+                        <div className="font-extrabold text-white flex flex-wrap items-center gap-2">
+                          <span>{uInfo?.name || c.userName}</span>
+                          <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10.5px]">
+                            {c.paymentReason || c.subject}
                           </span>
-                        )}
-                        {c.otherReasonText && (
-                          <span className="text-sky-300">Other: {c.otherReasonText}</span>
-                        )}
+                          {(linkedTx?.amount ?? c.paymentAmount) !== undefined && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
+                              ₹{linkedTx?.amount ?? c.paymentAmount}
+                            </span>
+                          )}
+                          {c.otherReasonText && (
+                            <span className="text-sky-300">Other: {c.otherReasonText}</span>
+                          )}
+                        </div>
+
+                        {/* Full User & Payment Details Card inside Complaint */}
+                        <div className="grid sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-[#060d1b] border border-sky-400/20 text-[11px]">
+                          <div className="space-y-0.5">
+                            <div className="text-[10px] font-bold uppercase text-slate-400">User Details</div>
+                            <div className="text-sky-300 font-mono">Email: {uInfo?.email || c.userEmail || 'N/A'}</div>
+                            <div className="text-slate-200 font-mono">Phone: {uInfo?.phone || c.userPhone || 'N/A'}</div>
+                            <div className="text-slate-400 font-mono">UID: {c.userId}</div>
+                          </div>
+                          <div className="space-y-0.5 font-mono">
+                            <div className="text-[10px] font-bold uppercase text-slate-400">Payment Details</div>
+                            <div className="text-sky-300">
+                              TXN: {c.paymentTxnId || linkedTx?.id || 'N/A'}
+                              {linkedTx?.gatewayOrderId || c.paymentOrderId ? ` • Sess: ${linkedTx?.gatewayOrderId || c.paymentOrderId}` : ''}
+                            </div>
+                            <div className="text-emerald-300">
+                              UTR: {linkedTx?.utrNumber || c.paymentUtr || 'Not Provided'} • Method: {linkedTx?.method || 'FamApp Gateway'}
+                            </div>
+                            <div className="text-amber-300">
+                              Live Status: {linkedTx?.status || c.paymentStatus || 'N/A'} • Filed: {c.createdAt}
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-slate-200 pt-0.5">{c.message}</p>
                       </div>
-                      <div className="text-[11px] font-mono text-sky-300">
-                        Ticket: {c.id} • TXN: {c.paymentTxnId || 'N/A'}
-                        {c.paymentUtr ? ` • UTR: ${c.paymentUtr}` : ''} • Status at Complain: {c.paymentStatus || 'N/A'}
-                      </div>
-                      <p className="text-slate-200">{c.message}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {c.proofImage && (
+                      <div className="flex flex-col items-end gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-extrabold text-[10.5px] ${
+                            c.status === 'Resolved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {c.status}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => setProofPreview(c.proofImage || null)}
-                          className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          onClick={() => void runAdminSecureRecheck(recheckTarget)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5" /> View Proof
+                          <RefreshCw className="w-3.5 h-3.5" /> Re-Check Gateway
                         </button>
-                      )}
-                      <span
-                        className={`px-2.5 py-1 rounded-full font-extrabold text-[10.5px] ${
-                          c.status === 'Resolved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-                        }`}
-                      >
-                        {c.status}
-                      </span>
+                        {c.proofImage && (
+                          <button
+                            type="button"
+                            onClick={() => setProofPreview(c.proofImage || null)}
+                            className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> View Proof
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {c.status === 'Open' && onResolvePaymentComplaint ? (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
-                      <input
-                        type="text"
-                        value={replyDraft[c.id] || ''}
-                        onChange={(e) => setReplyDraft((p) => ({ ...p, [c.id]: e.target.value }))}
-                        placeholder="Admin resolution reply / UTR check remark..."
-                        className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-sky-400/30 bg-[#060d1b] text-white"
-                      />
-                      <button
-                        type="button"
-                        disabled={complaintBusyId === c.id}
-                        onClick={async () => {
-                          setComplaintBusyId(c.id);
-                          try {
-                            await onResolvePaymentComplaint(
-                              c.id,
-                              (replyDraft[c.id] || 'Payment checked & resolved by Admin.').trim(),
-                              'Resolved'
-                            );
-                          } finally {
-                            setComplaintBusyId(null);
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                      >
-                        Mark Resolved ✅
-                      </button>
-                      <button
-                        type="button"
-                        disabled={complaintBusyId === c.id}
-                        onClick={async () => {
-                          setComplaintBusyId(c.id);
-                          try {
-                            await onResolvePaymentComplaint(
-                              c.id,
-                              (replyDraft[c.id] || 'Refund processed to user UPI/Bank.').trim(),
-                              'Refunded'
-                            );
-                            if (c.paymentTxnId && onUpdatePaymentTxn) {
-                              await onUpdatePaymentTxn(c.userId, c.paymentTxnId, { status: 'Refunded' });
+                    {c.status === 'Open' && onResolvePaymentComplaint ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                        <input
+                          type="text"
+                          value={replyDraft[c.id] || ''}
+                          onChange={(e) => setReplyDraft((p) => ({ ...p, [c.id]: e.target.value }))}
+                          placeholder="Admin resolution reply / UTR check remark..."
+                          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-sky-400/30 bg-[#060d1b] text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={complaintBusyId === c.id}
+                          onClick={async () => {
+                            setComplaintBusyId(c.id);
+                            try {
+                              await onResolvePaymentComplaint(
+                                c.id,
+                                (replyDraft[c.id] || 'Payment checked & resolved by Admin.').trim(),
+                                'Resolved'
+                              );
+                            } finally {
+                              setComplaintBusyId(null);
                             }
-                          } finally {
-                            setComplaintBusyId(null);
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
-                      >
-                        Mark Refunded 💸
-                      </button>
-                    </div>
-                  ) : c.reply ? (
-                    <div className="p-2.5 rounded bg-emerald-950/35 border border-emerald-400/35 text-emerald-200">
-                      <strong>Admin Reply{c.resolutionAction ? ` (${c.resolutionAction})` : ''}:</strong> {c.reply}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
+                          }}
+                          className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                        >
+                          Mark Resolved ✅
+                        </button>
+                        <button
+                          type="button"
+                          disabled={complaintBusyId === c.id}
+                          onClick={async () => {
+                            setComplaintBusyId(c.id);
+                            try {
+                              await onResolvePaymentComplaint(
+                                c.id,
+                                (replyDraft[c.id] || 'Refund processed to user UPI/Bank.').trim(),
+                                'Refunded'
+                              );
+                              if (c.paymentTxnId && onUpdatePaymentTxn) {
+                                await onUpdatePaymentTxn(c.userId, c.paymentTxnId, { status: 'Refunded' });
+                              }
+                            } finally {
+                              setComplaintBusyId(null);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                        >
+                          Mark Refunded 💸
+                        </button>
+                      </div>
+                    ) : c.reply ? (
+                      <div className="p-2.5 rounded bg-emerald-950/35 border border-emerald-400/35 text-emerald-200">
+                        <strong>Admin Reply{c.resolutionAction ? ` (${c.resolutionAction})` : ''}:</strong> {c.reply}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1372,6 +1780,119 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Secure Re-Check Verification Modal */}
+      {recheckModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => (!recheckModal.loading ? setRecheckModal(null) : undefined)}
+        >
+          <div
+            className="max-w-md w-full bg-[#060d1b] border border-amber-400/45 rounded-2xl p-5 space-y-4 text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="font-extrabold text-sm flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-amber-400" />
+                Secure Payment Statement Re-Check
+              </div>
+              {!recheckModal.loading && (
+                <button
+                  type="button"
+                  onClick={() => setRecheckModal(null)}
+                  className="p-1.5 rounded bg-slate-800 text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 text-[11.5px] space-y-1">
+              <div className="font-bold text-white">
+                {userDirectory.get(recheckModal.tx.userId)?.name || recheckModal.tx.userName} •{' '}
+                <span className="text-emerald-400">₹{recheckModal.tx.amount}</span>
+              </div>
+              <div className="font-mono text-sky-300">
+                {userDirectory.get(recheckModal.tx.userId)?.email || recheckModal.tx.userEmail || 'Email N/A'}
+                {userDirectory.get(recheckModal.tx.userId)?.phone
+                  ? ` • 📞 ${userDirectory.get(recheckModal.tx.userId)?.phone}`
+                  : ''}
+              </div>
+              <div className="font-mono text-slate-400">
+                Order: {recheckModal.tx.gatewayOrderId || recheckModal.tx.id} • Status: {recheckModal.tx.status}
+              </div>
+            </div>
+
+            {recheckModal.loading ? (
+              <div className="py-5 text-center space-y-3">
+                <div className="w-12 h-12 mx-auto rounded-full border-4 border-amber-400/25 border-t-amber-400 animate-spin" />
+                <div className="font-bold text-amber-300 text-xs">{recheckModal.stageText}</div>
+                <div className="text-[11px] text-slate-400">
+                  Securely checking Render Gateway + Gmail INBOX/Spam &amp; Anti-Fraud UTR Lock...
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div
+                  className={`p-3.5 rounded-xl border text-xs font-bold space-y-1.5 ${
+                    recheckModal.result?.paid
+                      ? 'bg-emerald-950/45 border-emerald-400/50 text-emerald-200'
+                      : 'bg-rose-950/40 border-rose-400/45 text-rose-200'
+                  }`}
+                >
+                  <div>{recheckModal.result?.message}</div>
+                  {recheckModal.result?.utr && (
+                    <div className="font-mono text-[11px] text-emerald-300">
+                      UTR: {recheckModal.result.utr} • TX: {recheckModal.result.gatewayTxId || 'Verified'}
+                    </div>
+                  )}
+                  {recheckModal.result?.paymentSignature && (
+                    <div className="font-mono text-[10px] text-sky-300 break-all">
+                      HMAC Sig: {recheckModal.result.paymentSignature.slice(0, 32)}...
+                    </div>
+                  )}
+                </div>
+
+                {!recheckModal.result?.paid && (
+                  <div className="space-y-2 pt-2 border-t border-slate-800">
+                    <div className="text-[11px] font-bold text-amber-300">
+                      UTR Number ke saath re-check karein (Optional):
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={recheckModal.manualUtrInput}
+                        onChange={(e) =>
+                          setRecheckModal((p) => (p ? { ...p, manualUtrInput: e.target.value } : p))
+                        }
+                        placeholder="Enter 12-Digit UTR..."
+                        className="flex-1 px-3 py-2 rounded-lg border border-sky-400/30 bg-[#030a17] text-white font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAdminSecureRecheck(recheckModal.tx, recheckModal.manualUtrInput)
+                        }
+                        className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer text-xs"
+                      >
+                        Check UTR
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setRecheckModal(null)}
+                  className="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer text-xs"
+                >
+                  Close
+                </button>
               </div>
             )}
           </div>

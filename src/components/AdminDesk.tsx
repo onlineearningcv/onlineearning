@@ -158,7 +158,16 @@ interface AdminDeskProps {
   onUpdatePaymentTxn?: (
     userId: string,
     txId: string,
-    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+    patch: Partial<
+      Pick<
+        PaymentTransactionRecord,
+        'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId' | 'paymentSignature' | 'recheckedAt'
+      >
+    >
+  ) => Promise<void>;
+  onReconcileVerifiedPayment?: (
+    tx: PaymentTransactionRecord,
+    verified: { utr?: string; gatewayTxId?: string; amount: number; paymentSignature?: string }
   ) => Promise<void>;
   onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
   onResolvePaymentComplaint?: (
@@ -263,6 +272,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onDeleteBuyerOrder,
     paymentTransactions = [],
     onUpdatePaymentTxn,
+    onReconcileVerifiedPayment,
     onDeletePaymentTxn,
     onResolvePaymentComplaint,
     onUpdateSettings,
@@ -5054,6 +5064,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             );
             return (
               <PaymentDashboard
+                users={state.users}
                 buyerProfiles={buyerProfilesList}
                 buyerOrders={state.buyerOrders || []}
                 availableApprovedGmails={availPool}
@@ -5065,6 +5076,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 onApproveBuyerOrder={onApproveBuyerOrder || (async () => {})}
                 onRejectBuyerOrder={onRejectBuyerOrder || (async () => {})}
                 onUpdatePaymentTxn={onUpdatePaymentTxn}
+                onReconcileVerifiedPayment={onReconcileVerifiedPayment}
                 onDeletePaymentTxn={onDeletePaymentTxn}
                 onResolvePaymentComplaint={onResolvePaymentComplaint}
                 onOpenGatewayLab={() => navigate('payment_testing')}

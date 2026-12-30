@@ -16,6 +16,15 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PORTAL_CONFIG } from '../store/portalStore';
+import {
+  findRecentMatchingGatewaySession,
+  isGatewayOrderFulfilled,
+  loadPendingGatewaySessionsForUser,
+  markGatewayOrderFulfilled,
+  removePendingGatewaySession,
+  savePendingGatewaySession,
+  type PendingGatewaySession,
+} from '../services/gatewayRecovery';
 import type {
   BuyerGmailRecord,
   BuyerOrderRecord,
@@ -90,6 +99,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const [upgClaimError, setUpgClaimError] = useState<string | null>(null);
   const [upgQrUrl, setUpgQrUrl] = useState('');
   const [upgGwBusy, setUpgGwBusy] = useState(false);
+  const [upgCountdown, setUpgCountdown] = useState('02:00');
   const [upgAutoSubmittedId, setUpgAutoSubmittedId] = useState<string | null>(null);
   const [upgGwOrder, setUpgGwOrder] = useState<{
     orderId: string;
@@ -116,8 +126,21 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     utr?: string | null;
   } | null>(null);
   const [gwBusy, setGwBusy] = useState(false);
-  const [gwCountdown, setGwCountdown] = useState('05:00');
+  const [gwCountdown, setGwCountdown] = useState('02:00');
   const [gwAutoSentId, setGwAutoSentId] = useState<string | null>(null);
+  const [bgSessions, setBgSessions] = useState<PendingGatewaySession[]>(() =>
+    loadPendingGatewaySessionsForUser(user.id)
+  );
+
+  useEffect(() => {
+    const refresh = () => setBgSessions(loadPendingGatewaySessionsForUser(user.id));
+    refresh();
+    window.addEventListener('oe-gw-sessions-changed', refresh);
+    return () => window.removeEventListener('oe-gw-sessions-changed', refresh);
+  }, [user.id]);
+
+  const bgUpgradeSession = bgSessions.find((s) => s.purpose === 'buyer_upgrade') || null;
+  const bgOrderSession = bgSessions.find((s) => s.purpose === 'gmail_order') || null;
 
   const cleanGatewayUrl = (buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').trim().replace(/\/+$/, '');
   const liveGatewayActive = Boolean(buyerStoreConfig?.gatewayEnabled !== false && cleanGatewayUrl);
@@ -141,6 +164,22 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   }, [upgGwOrder?.upiLink]);
 
   useEffect(() => {
+    if (!upgGwOrder || upgGwOrder.status !== 'PENDING') {
+      setUpgCountdown(upgGwOrder?.status === 'PAID' ? 'PAID' : '02:00');
+      return;
+    }
+    const tick = () => {
+      if (!upgGwOrder.expiresAt) return;
+      const rem = Math.max(0, new Date(upgGwOrder.expiresAt).getTime() - Date.now());
+      const sec = Math.floor(rem / 1000);
+      setUpgCountdown(`${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [upgGwOrder?.expiresAt, upgGwOrder?.status]);
+
+  useEffect(() => {
     if (!upgGwOrder || upgGwOrder.status !== 'PENDING' || !cleanGatewayUrl) return;
     const poll = async () => {
       try {
@@ -152,9 +191,10 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             ? { ...prev, status: json.status, transactionId: json.transactionId, utr: json.utr }
             : prev
         );
-        if (json.status === 'PAID') {
+        if (json.status === 'PAID' && Number(json.amount || 0) + 0.01 >= upgradeFee) {
           const resolved = String(json.utr || json.transactionId || upgGwOrder.orderId);
           setUpgUtr(resolved);
+          markGatewayOrderFulfilled(upgGwOrder.orderId);
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
               id: `TXN-${upgGwOrder.orderId}`,
@@ -163,22 +203,22 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               userEmail: user.email,
               purpose: 'buyer_upgrade',
               purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
-              amount: upgGwOrder.amount,
+              amount: Number(json.amount || upgGwOrder.amount),
               status: 'Paid',
               method: 'FamApp Gateway',
               gatewayOrderId: upgGwOrder.orderId,
               gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
               utrNumber: resolved,
+              paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
               paidAt: new Date().toLocaleString(),
             });
           }
-          // Auto-register buyer request immediately on PAID so Admin sees buyer without extra clicks!
-          if (upgAutoSubmittedId !== upgGwOrder.orderId) {
+          if (upgAutoSubmittedId !== upgGwOrder.orderId && !isGatewayOrderFulfilled(upgGwOrder.orderId + ':upg')) {
             setUpgAutoSubmittedId(upgGwOrder.orderId);
             const c1 = pin1.trim();
             const pinReady = /^\d{12}$/.test(c1) && c1 === pin2.trim() ? c1 : '';
             void onRequestUpgrade(pinReady, note.trim() || `Auto-verified ₹${upgGwOrder.amount}`, {
-              feeAmount: upgGwOrder.amount,
+              feeAmount: Number(json.amount || upgGwOrder.amount),
               utrNumber: resolved,
               gatewayOrderId: upgGwOrder.orderId,
               gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
@@ -187,6 +227,23 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           }
           onToast('₹15 Upgrade Fee Verified ✅ Request Admin Panel me bhej di gayi hai!');
         } else if (json.status === 'EXPIRED' || json.status === 'CANCELLED') {
+          // Run one immediate live IMAP recheck on expiry edge before recording Expired!
+          try {
+            const rc = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(upgGwOrder.orderId)}/recheck`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ expectedAmount: upgGwOrder.amount }),
+            });
+            const rj = await rc.json();
+            if (rj?.ok && rj?.paid) {
+              setUpgGwOrder((prev) =>
+                prev ? { ...prev, status: 'PAID', transactionId: rj.transactionId, utr: rj.utr } : prev
+              );
+              return;
+            }
+          } catch {
+            // ignore
+          }
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
               id: `TXN-${upgGwOrder.orderId}`,
@@ -199,7 +256,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               status: json.status === 'EXPIRED' ? 'Expired' : 'Cancelled',
               method: 'FamApp Gateway',
               gatewayOrderId: upgGwOrder.orderId,
-              note: `Session ${json.status} before verify`,
+              note: `Session ${json.status} — background verification still monitoring`,
             });
           }
         }
@@ -211,10 +268,73 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     return () => window.clearInterval(t);
   }, [upgGwOrder?.orderId, upgGwOrder?.status, cleanGatewayUrl]);
 
-  const startUpgradeGatewaySession = async () => {
+  const startUpgradeGatewaySession = async (forceNew = false) => {
     if (!cleanGatewayUrl) return;
     setUpgGwBusy(true);
     try {
+      // Anti-duplicate guard: Check existing active or recently paid upgrade session BEFORE creating a new QR!
+      if (!forceNew) {
+        const recent = findRecentMatchingGatewaySession(user.id, 'buyer_upgrade', upgradeFee);
+        if (recent) {
+          try {
+            const rc = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(recent.orderId)}/recheck`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ expectedAmount: recent.amount }),
+            });
+            const rj = await rc.json();
+            if (rj?.ok && rj?.paid) {
+              const resolved = String(rj.utr || rj.transactionId || recent.orderId);
+              markGatewayOrderFulfilled(recent.orderId);
+              setUpgUtr(resolved);
+              setUpgGwOrder({
+                orderId: recent.orderId,
+                amount: Number(rj.amount || recent.amount),
+                upiLink: recent.upiLink,
+                expiresAt: recent.expiresAt,
+                status: 'PAID',
+                transactionId: rj.transactionId,
+                utr: resolved,
+              });
+              if (onRecordPaymentTxn) {
+                void onRecordPaymentTxn({
+                  id: `TXN-${recent.orderId}`,
+                  userId: user.id,
+                  userName: user.name,
+                  userEmail: user.email,
+                  purpose: 'buyer_upgrade',
+                  purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
+                  amount: Number(rj.amount || recent.amount),
+                  status: 'Paid',
+                  method: 'FamApp Gateway',
+                  gatewayOrderId: recent.orderId,
+                  gatewayTxId: rj.transactionId ? String(rj.transactionId) : undefined,
+                  utrNumber: resolved,
+                  paymentSignature: rj.paymentSignature ? String(rj.paymentSignature) : undefined,
+                  paidAt: new Date().toLocaleString(),
+                });
+              }
+              onToast(`✅ Pehle wala payment (${recent.orderId}) background me verify ho gaya!`);
+              return;
+            }
+            if (rj?.ok && rj?.status === 'PENDING') {
+              setUpgClaimError(null);
+              setUpgGwOrder({
+                orderId: recent.orderId,
+                amount: Number(recent.amount),
+                upiLink: recent.upiLink,
+                expiresAt: recent.expiresAt,
+                status: 'PENDING',
+              });
+              onToast(`🔄 Active QR (${recent.orderId}) dobara khol diya gaya — pehle payment fail hone se bachaya!`);
+              return;
+            }
+          } catch {
+            // fallback to server session call
+          }
+        }
+      }
+
       const res = await fetch(`${cleanGatewayUrl}/api/checkout/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -222,18 +342,20 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           amount: upgradeFee,
           note: `Buyer Upgrade ${user.name}`,
           uniquePaise: true,
+          forceNew,
           deviceId: `UPG_${user.id.slice(0, 12)}`,
           metadata: {
             userId: user.id,
             userName: user.name,
             userEmail: user.email,
+            userPhone: user.phone || '',
             purpose: 'buyer_upgrade',
           },
         }),
       });
       const json = await res.json();
       if (!res.ok || !json.ok || !json.order) {
-        onToast(json?.error || 'Gateway session start nahi ho saka — direct UPI pay karke UTR upload karein.');
+        onToast(json?.error || 'Gateway session start nahi ho saka — thodi der baad retry karein.');
         return;
       }
       setUpgClaimError(null);
@@ -242,6 +364,21 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         amount: Number(json.order.amount),
         upiLink: json.order.upiLink,
         expiresAt: json.order.expiresAt,
+        status: json.order.status || 'PENDING',
+      });
+      savePendingGatewaySession({
+        orderId: json.order.orderId,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        purpose: 'buyer_upgrade',
+        purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
+        baseAmount: upgradeFee,
+        amount: Number(json.order.amount),
+        upiLink: json.order.upiLink,
+        expiresAt: json.order.expiresAt,
+        createdAtMs: Date.now(),
+        gatewayUrl: cleanGatewayUrl,
         status: json.order.status || 'PENDING',
       });
       if (onRecordPaymentTxn) {
@@ -256,10 +393,14 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           status: 'Pending',
           method: 'FamApp Gateway',
           gatewayOrderId: json.order.orderId,
-          note: '₹15 Buyer Upgrade payment initiated',
+          note: '₹15 Buyer Upgrade payment initiated (2m active + background verify)',
         });
       }
-      onToast(`₹${json.order.amount} Upgrade Fee QR ready (${json.order.orderId})`);
+      onToast(
+        json.reused
+          ? `🔄 Active Upgrade QR resumed (${json.order.orderId} • ₹${json.order.amount})`
+          : `₹${json.order.amount} Upgrade Fee QR ready (${json.order.orderId} • 2 Min Timer)`
+      );
     } catch {
       if (onRecordPaymentTxn) {
         void onRecordPaymentTxn({
@@ -305,6 +446,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         return;
       }
       const verifiedUtr = String(json.utr || clean);
+      markGatewayOrderFulfilled(upgGwOrder.orderId);
       setUpgUtr(verifiedUtr);
       setUpgClaimUtr('');
       setUpgGwOrder((p) =>
@@ -318,12 +460,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           userEmail: user.email,
           purpose: 'buyer_upgrade',
           purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
-          amount: upgGwOrder.amount,
+          amount: Number(json.amount || upgGwOrder.amount),
           status: 'Paid',
           method: 'FamApp Gateway (UTR Checked)',
           gatewayOrderId: upgGwOrder.orderId,
           gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
           utrNumber: verifiedUtr,
+          paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
           paidAt: new Date().toLocaleString(),
         });
       }
@@ -388,7 +531,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     };
   }, [gwOrder?.upiLink]);
 
-  const startLiveGatewayCheckout = async () => {
+  const startLiveGatewayCheckout = async (forceNew = false) => {
     if (!cleanGatewayUrl) return;
     if (orderQty < minQty || orderQty > maxQty) {
       onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
@@ -397,6 +540,80 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     setGwBusy(true);
     setGwAutoSentId(null);
     try {
+      // Anti-duplicate guard: Re-clicking Pay Now checks active/recently-paid session BEFORE making a new QR!
+      if (!forceNew) {
+        const recent = findRecentMatchingGatewaySession(user.id, 'gmail_order', totalPayableLive);
+        if (recent) {
+          try {
+            const rc = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(recent.orderId)}/recheck`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ expectedAmount: recent.amount }),
+            });
+            const rj = await rc.json();
+            if (rj?.ok && rj?.paid) {
+              const resolvedUtr = String(rj.utr || rj.transactionId || recent.orderId);
+              markGatewayOrderFulfilled(recent.orderId);
+              setGwAutoSentId(recent.orderId);
+              setGwOrder({
+                orderId: recent.orderId,
+                amount: Number(rj.amount || recent.amount),
+                upiLink: recent.upiLink,
+                expiresAt: recent.expiresAt,
+                status: 'PAID',
+                transactionId: rj.transactionId,
+                utr: resolvedUtr,
+              });
+              if (onRecordPaymentTxn) {
+                void onRecordPaymentTxn({
+                  id: `TXN-${recent.orderId}`,
+                  userId: user.id,
+                  userName: user.name,
+                  userEmail: user.email,
+                  purpose: 'gmail_order',
+                  purposeLabel: `Buy ${recent.qtyRequested || orderQty} Gmails`,
+                  amount: Number(rj.amount || recent.amount),
+                  status: 'Paid',
+                  method: 'FamApp Gateway',
+                  gatewayOrderId: recent.orderId,
+                  gatewayTxId: rj.transactionId ? String(rj.transactionId) : undefined,
+                  utrNumber: resolvedUtr,
+                  paymentSignature: rj.paymentSignature ? String(rj.paymentSignature) : undefined,
+                  paidAt: new Date().toLocaleString(),
+                });
+              }
+              if (onSubmitBuyerOrder) {
+                await onSubmitBuyerOrder({
+                  qtyRequested: recent.qtyRequested || orderQty,
+                  utrNumber: resolvedUtr,
+                  screenshotDataUrl: '',
+                  gatewayOrderId: recent.orderId,
+                  gatewayTxId: rj.transactionId ? String(rj.transactionId) : undefined,
+                  gatewayPaid: true,
+                  note: `Background Paid ₹${rj.amount || recent.amount} (${recent.orderId})`,
+                });
+              }
+              onToast(`✅ Pehle wala payment (${recent.orderId}) verify ho gaya — Order Admin ko bhej diya hai!`);
+              return;
+            }
+            if (rj?.ok && rj?.status === 'PENDING') {
+              setOrderClaimError(null);
+              setGwOrder({
+                orderId: recent.orderId,
+                amount: Number(recent.amount),
+                upiLink: recent.upiLink,
+                expiresAt: recent.expiresAt,
+                status: 'PENDING',
+              });
+              onToast(`🔄 Active QR (${recent.orderId}) resume ho gaya — pehle payment fail hone se bachaya!`);
+              return;
+            }
+          } catch {
+            // proceed to server
+          }
+        }
+      }
+
       const res = await fetch(`${cleanGatewayUrl}/api/checkout/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -404,10 +621,16 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           amount: totalPayableLive,
           note: `Buy ${orderQty} Gmails`,
           uniquePaise: true,
-          deviceId: buyerProfile?.uid || 'BUYER_WEB',
+          forceNew,
+          deviceId: buyerProfile?.uid || user.id || 'BUYER_WEB',
           metadata: {
-            buyerUid: buyerProfile?.uid,
-            buyerEmail: buyerProfile?.userEmail,
+            userId: user.id,
+            userName: user.name,
+            userEmail: user.email,
+            userPhone: user.phone || '',
+            purpose: 'gmail_order',
+            buyerUid: buyerProfile?.uid || user.id,
+            buyerEmail: buyerProfile?.userEmail || user.email,
             qtyRequested: orderQty,
             unitPriceInr: unitPrice,
           },
@@ -415,7 +638,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       });
       const json = await res.json();
       if (!res.ok || !json.ok || !json.order) {
-        onToast(json?.error || 'Live payment session start nahi ho saka. Neeche manual UTR + Screenshot upload karein.');
+        onToast(json?.error || 'Live payment session start nahi ho saka — kuch sec baad retry karein.');
         return;
       }
       setOrderClaimError(null);
@@ -424,6 +647,22 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         amount: Number(json.order.amount),
         upiLink: json.order.upiLink,
         expiresAt: json.order.expiresAt,
+        status: json.order.status || 'PENDING',
+      });
+      savePendingGatewaySession({
+        orderId: json.order.orderId,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        purpose: 'gmail_order',
+        purposeLabel: `Buy ${orderQty} Gmails`,
+        baseAmount: totalPayableLive,
+        amount: Number(json.order.amount),
+        qtyRequested: orderQty,
+        upiLink: json.order.upiLink,
+        expiresAt: json.order.expiresAt,
+        createdAtMs: Date.now(),
+        gatewayUrl: cleanGatewayUrl,
         status: json.order.status || 'PENDING',
       });
       if (onRecordPaymentTxn) {
@@ -438,10 +677,14 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           status: 'Pending',
           method: 'FamApp Gateway',
           gatewayOrderId: json.order.orderId,
-          note: `Gmail order checkout initiated`,
+          note: `Gmail order checkout initiated (2m active + background verify)`,
         });
       }
-      onToast(`Live Payment Session Ready (${json.order.orderId} • ₹${json.order.amount})`);
+      onToast(
+        json.reused
+          ? `🔄 Active Checkout QR resumed (${json.order.orderId} • ₹${json.order.amount})`
+          : `Live QR Ready (${json.order.orderId} • ₹${json.order.amount} • 2 Min Timer)`
+      );
     } catch {
       if (onRecordPaymentTxn) {
         void onRecordPaymentTxn({
@@ -487,6 +730,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         return;
       }
       const verifiedUtr = String(json.utr || clean);
+      markGatewayOrderFulfilled(gwOrder.orderId);
       setOrderClaimUtr('');
       setGwAutoSentId(gwOrder.orderId);
       setGwOrder((prev) =>
@@ -500,12 +744,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           userEmail: user.email,
           purpose: 'gmail_order',
           purposeLabel: `Buy ${orderQty} Gmails`,
-          amount: gwOrder.amount,
+          amount: Number(json.amount || gwOrder.amount),
           status: 'Paid',
           method: 'FamApp Gateway (UTR Checked)',
           gatewayOrderId: gwOrder.orderId,
           gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
           utrNumber: verifiedUtr,
+          paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
           paidAt: new Date().toLocaleString(),
         });
       }
@@ -532,7 +777,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
 
   useEffect(() => {
     if (!gwOrder || gwOrder.status !== 'PENDING') {
-      setGwCountdown(gwOrder?.status === 'PAID' ? 'PAID' : '05:00');
+      setGwCountdown(gwOrder?.status === 'PAID' ? 'PAID' : '02:00');
       return;
     }
     const tick = () => {
@@ -563,8 +808,9 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               }
             : prev
         );
-        if (json.status === 'PAID' && gwAutoSentId !== gwOrder.orderId && onSubmitBuyerOrder) {
+        if (json.status === 'PAID' && gwAutoSentId !== gwOrder.orderId && onSubmitBuyerOrder && Number(json.amount || 0) + 0.01 >= totalPayableLive) {
           setGwAutoSentId(gwOrder.orderId);
+          markGatewayOrderFulfilled(gwOrder.orderId);
           const resolvedUtr = String(json.utr || json.transactionId || gwOrder.orderId);
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
@@ -574,12 +820,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               userEmail: user.email,
               purpose: 'gmail_order',
               purposeLabel: `Buy ${orderQty} Gmails`,
-              amount: gwOrder.amount,
+              amount: Number(json.amount || gwOrder.amount),
               status: 'Paid',
               method: 'FamApp Gateway',
               gatewayOrderId: gwOrder.orderId,
               gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
               utrNumber: resolvedUtr,
+              paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
               paidAt: new Date().toLocaleString(),
             });
           }
@@ -590,12 +837,28 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             gatewayOrderId: gwOrder.orderId,
             gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
             gatewayPaid: true,
-            note: `Gateway Paid ₹${gwOrder.amount} (${gwOrder.orderId})`,
+            note: `Gateway Paid ₹${json.amount || gwOrder.amount} (${gwOrder.orderId})`,
           });
           if (!err) {
             onToast('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!');
           }
         } else if (json.status === 'EXPIRED' || json.status === 'CANCELLED') {
+          try {
+            const rc = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(gwOrder.orderId)}/recheck`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ expectedAmount: gwOrder.amount }),
+            });
+            const rj = await rc.json();
+            if (rj?.ok && rj?.paid) {
+              setGwOrder((prev) =>
+                prev ? { ...prev, status: 'PAID', transactionId: rj.transactionId, utr: rj.utr } : prev
+              );
+              return;
+            }
+          } catch {
+            // ignore
+          }
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
               id: `TXN-${gwOrder.orderId}`,
@@ -608,7 +871,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               status: json.status === 'EXPIRED' ? 'Expired' : 'Cancelled',
               method: 'FamApp Gateway',
               gatewayOrderId: gwOrder.orderId,
-              note: `Session ${json.status} without verify`,
+              note: `Session ${json.status} — background verification still monitoring`,
             });
           }
         }
@@ -730,15 +993,33 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     </button>
                   </div>
                   <div className="rounded-xl bg-blue-50/90 border border-blue-200 px-3.5 py-2.5 text-[#072654] font-semibold">
-                    Pay ₹{upgradeFee} Now par click karein — aapka Live Auto-Verify UPI QR khulega (PhonePe / GPay / Paytm / FamApp).
+                    Pay ₹{upgradeFee} Now par click karein — aapka Live Auto-Verify UPI QR khulega (2 Min Timer • Cut karne par bhi background verify chalega).
                   </div>
+                  {bgUpgradeSession && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-amber-900">
+                      <div className="font-bold">
+                        🔄 Background Check Active: {bgUpgradeSession.orderId} (₹{bgUpgradeSession.amount})
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void startUpgradeGatewaySession(false)}
+                        className="px-3 py-1 rounded-lg bg-amber-600 text-white font-extrabold cursor-pointer"
+                      >
+                        Resume / Check QR
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={upgGwBusy || !liveGatewayActive}
-                    onClick={startUpgradeGatewaySession}
+                    onClick={() => void startUpgradeGatewaySession(false)}
                     className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#2b84ea] to-[#1d6cf5] hover:from-[#1d6cf5] hover:to-[#1558d6] disabled:opacity-55 text-white text-sm font-extrabold cursor-pointer shadow-md"
                   >
-                    {upgGwBusy ? 'Generating Live ₹15 QR...' : `Pay ₹${upgradeFee} Now (Open Live QR)`}
+                    {upgGwBusy
+                      ? 'Checking Active / Live ₹15 QR...'
+                      : bgUpgradeSession
+                      ? `Resume Active ₹15 QR / Verify (${bgUpgradeSession.orderId})`
+                      : `Pay ₹${upgradeFee} Now (Open Live QR)`}
                   </button>
                 </div>
               ) : (
@@ -768,7 +1049,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     ) : (
                       <>
                         <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-bold text-center">
-                          ⏳ Auto-Verify Active ({upgGwOrder.orderId}) — Statement checking...
+                          ⏳ Auto-Verify Active ({upgGwOrder.orderId} • {upgCountdown}) — Statement checking...
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           <a
@@ -789,10 +1070,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                             onClick={() => {
                               setUpgGwOrder(null);
                               setUpgClaimError(null);
+                              onToast(`QR closed — ${upgGwOrder.orderId} background me check hota rahega!`);
                             }}
                             className="py-2.5 px-3 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 font-bold cursor-pointer"
                           >
-                            Close
+                            Hide (Verify in Bg)
                           </button>
                         </div>
                         <div className="mt-1 pt-2 border-t border-slate-200 space-y-1.5">
@@ -1194,15 +1476,37 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     </div>
                   )}
 
+                  {bgOrderSession && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-amber-900 text-xs">
+                      <div>
+                        <div className="font-extrabold">
+                          🔄 Background Verification Running: {bgOrderSession.orderId} (₹{bgOrderSession.amount})
+                        </div>
+                        <div className="text-[11px] font-semibold">
+                          Agar aapne payment kar diya hai to naya QR na banayein — pehle Check/Resume karein.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void startLiveGatewayCheckout(false)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
+                      >
+                        Resume &amp; Verify QR
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     disabled={gwBusy || !liveGatewayActive}
-                    onClick={startLiveGatewayCheckout}
+                    onClick={() => void startLiveGatewayCheckout(false)}
                     className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-[#2b84ea] to-[#1d6cf5] hover:from-[#1d6cf5] hover:to-[#1558d6] disabled:opacity-55 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer"
                   >
                     <ShieldCheck className="w-4 h-4" />
                     {gwBusy
-                      ? 'Generating Live Auto-Verify QR...'
+                      ? 'Checking Active / Live QR...'
+                      : bgOrderSession && Math.abs(bgOrderSession.baseAmount - totalPayable) < 0.01
+                      ? `Resume Active ₹${bgOrderSession.amount} QR (${bgOrderSession.orderId})`
                       : `Pay ₹${totalPayable} Now (Open Live UPI QR)`}
                   </button>
                 </div>
@@ -1272,10 +1576,22 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                             onClick={() => {
                               setGwOrder(null);
                               setOrderClaimError(null);
+                              onToast(`QR closed — ${gwOrder.orderId} background me verify hota rahega!`);
                             }}
                             className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold cursor-pointer"
                           >
-                            Change Qty / Close QR
+                            Hide (Verify in Bg)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removePendingGatewaySession(gwOrder.orderId);
+                              void startLiveGatewayCheckout(true);
+                            }}
+                            className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer"
+                            title="Sirf tab click karein agar aapne upar wale QR par payment nahi kiya hai"
+                          >
+                            New QR (Unpaid)
                           </button>
                           <button
                             type="button"

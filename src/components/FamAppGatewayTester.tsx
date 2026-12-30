@@ -110,7 +110,7 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const [recentTxns, setRecentTxns] = useState<Array<Record<string, unknown>>>([]);
   const [rawLog, setRawLog] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [countdownText, setCountdownText] = useState<string>('05:00');
+  const [countdownText, setCountdownText] = useState<string>('02:00');
 
   const baseUrl = gatewayUrl.trim().replace(/\/+$/, '');
 
@@ -449,7 +449,7 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
 
   useEffect(() => {
     if (!activeOrder?.expiresAt || activeOrder.status !== 'PENDING') {
-      setCountdownText(activeOrder?.status === 'PAID' ? 'PAID' : '05:00');
+      setCountdownText(activeOrder?.status === 'PAID' ? 'PAID' : '02:00');
       return;
     }
     const tick = () => {

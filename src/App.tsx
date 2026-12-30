@@ -54,6 +54,10 @@ import {
 } from './data/themes';
 import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
 import {
+  loadPendingGatewaySessionsForUser,
+  markGatewayOrderFulfilled,
+} from './services/gatewayRecovery';
+import {
   DEFAULT_ADMIN_BIOMETRIC_CONFIG,
   DEFAULT_BUYER_STORE_CONFIG,
   DEFAULT_SPECIAL_TASK_CONFIG,
@@ -702,6 +706,101 @@ export default function App() {
       .reduce((acc, s) => acc + s.amount, 0);
     return { ...currentUser, pendingHold: pendingSum };
   }, [currentUser, submissions]);
+
+  // Global Background Payment Watcher: keeps checking pending/recently-cut QR payments
+  // even when user closes the QR modal, switches tabs, or reloads the page!
+  useEffect(() => {
+    if (!authReady || !uid || isAdmin) return;
+    let cancelled = false;
+    const inflight = new Set<string>();
+
+    const checkPendingSessions = async () => {
+      const list = loadPendingGatewaySessionsForUser(uid);
+      if (list.length === 0) return;
+      for (const sess of list) {
+        if (cancelled || inflight.has(sess.orderId)) continue;
+        inflight.add(sess.orderId);
+        try {
+          const gwBase = (sess.gatewayUrl || buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com')
+            .trim()
+            .replace(/\/+$/, '');
+          const ageMs = Date.now() - Number(sess.createdAtMs || 0);
+          // Every 25s or around 2-min expiry, hit /recheck so live IMAP catches delayed credits even after QR close!
+          const useRecheck = ageMs >= 110_000 && (!sess.lastRecheckMs || Date.now() - sess.lastRecheckMs >= 25_000);
+          const res = useRecheck
+            ? await fetch(`${gwBase}/api/orders/${encodeURIComponent(sess.orderId)}/recheck`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expectedAmount: sess.amount }),
+              })
+            : await fetch(`${gwBase}/api/orders/${encodeURIComponent(sess.orderId)}`);
+          if (useRecheck) sess.lastRecheckMs = Date.now();
+          const json = await res.json();
+          if (!json?.ok || cancelled) continue;
+
+          if (json.paid && json.status === 'PAID' && Number(json.amount || 0) + 0.01 >= Number(sess.baseAmount || 1)) {
+            markGatewayOrderFulfilled(sess.orderId);
+            const resolvedUtr = String(json.utr || json.transactionId || sess.orderId);
+            await upsertPaymentTransactionDoc({
+              id: `TXN-${sess.orderId}`,
+              userId: uid,
+              userName: hydratedUser?.name || sess.userName,
+              userEmail: hydratedUser?.email || sess.userEmail,
+              purpose: sess.purpose,
+              purposeLabel: sess.purposeLabel,
+              amount: Number(json.amount || sess.amount),
+              status: 'Paid',
+              method: 'FamApp Gateway',
+              gatewayOrderId: sess.orderId,
+              gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+              utrNumber: resolvedUtr,
+              paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
+              paidAt: new Date().toLocaleString(),
+              note: 'Verified automatically in background ✅',
+            }).catch(() => {});
+
+            if (sess.purpose === 'buyer_upgrade' && hydratedUser) {
+              await requestBuyerUpgradeDoc(hydratedUser, '', `Background verified ₹${json.amount || sess.amount}`, {
+                feeAmount: Number(json.amount || sess.amount),
+                utrNumber: resolvedUtr,
+                gatewayOrderId: sess.orderId,
+                gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+                gatewayPaid: true,
+              }).catch(() => {});
+            } else if (sess.purpose === 'gmail_order' && hydratedUser) {
+              await submitBuyerOrderDoc({
+                user: hydratedUser,
+                qtyRequested: sess.qtyRequested || 1,
+                unitPriceInr: buyerStoreConfig.unitPriceInr || 25,
+                utrNumber: resolvedUtr,
+                screenshotDataUrl: '',
+                gatewayOrderId: sess.orderId,
+                gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+                gatewayPaid: true,
+                note: `Background Paid ₹${json.amount || sess.amount} (${sess.orderId})`,
+              }).catch(() => {});
+            }
+            showToast(`✅ Background Payment Verified (${sess.orderId} • ₹${json.amount || sess.amount})!`);
+          }
+        } catch {
+          // ignore transient network error during background poll
+        } finally {
+          inflight.delete(sess.orderId);
+        }
+      }
+    };
+
+    void checkPendingSessions();
+    const t = window.setInterval(() => {
+      void checkPendingSessions();
+    }, 6000);
+    window.addEventListener('oe-gw-sessions-changed', checkPendingSessions);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+      window.removeEventListener('oe-gw-sessions-changed', checkPendingSessions);
+    };
+  }, [authReady, uid, isAdmin, hydratedUser?.name, hydratedUser?.email, buyerStoreConfig.gatewayUrl, buyerStoreConfig.unitPriceInr]);
 
   const portalState: PortalState = useMemo(
     () => ({
@@ -1552,10 +1651,63 @@ export default function App() {
   const handleUpdatePaymentTxnAdmin = async (
     userId: string,
     txId: string,
-    patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+    patch: Partial<
+      Pick<
+        PaymentTransactionRecord,
+        'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId' | 'paymentSignature' | 'recheckedAt'
+      >
+    >
   ) => {
     await adminUpdatePaymentTransactionDoc(userId, txId, patch);
     showToast(`Transaction ${txId} updated (${patch.status || 'Saved'})!`);
+  };
+
+  const handleReconcileVerifiedPaymentAdmin = async (
+    tx: PaymentTransactionRecord,
+    verified: { utr?: string; gatewayTxId?: string; amount: number; paymentSignature?: string }
+  ) => {
+    if (!tx.userId || tx.userId === 'gateway') return;
+    const uObj = allUsers.find((u) => u.id === tx.userId);
+    const bObj = allBuyerProfiles.find((b) => b.uid === tx.userId);
+    if (tx.purpose === 'buyer_upgrade') {
+      await adminReconcilePaidUpgradeDoc({
+        uid: tx.userId,
+        userName: uObj?.name || tx.userName,
+        userEmail: uObj?.email || tx.userEmail,
+        userPhone: uObj?.phone || bObj?.userPhone || '',
+        feeAmount: verified.amount || tx.amount || buyerStoreConfig.upgradeFeeInr || 15,
+        utrNumber: verified.utr || tx.utrNumber,
+        gatewayOrderId: tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, ''),
+        requestedAt: new Date().toLocaleString(),
+      }).catch(() => {});
+    } else if (tx.purpose === 'gmail_order') {
+      const gwOid = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
+      const alreadyExists = buyerOrders.some(
+        (o) =>
+          (gwOid && o.gatewayOrderId === gwOid) ||
+          (verified.utr && o.utrNumber && o.utrNumber === verified.utr)
+      );
+      if (!alreadyExists) {
+        const unitRate = Math.max(1, buyerStoreConfig.unitPriceInr || 25);
+        const qtyEst = Math.max(1, Math.round((verified.amount || tx.amount) / unitRate));
+        await submitBuyerOrderDoc({
+          user: {
+            id: tx.userId,
+            name: uObj?.name || tx.userName,
+            email: uObj?.email || tx.userEmail,
+            phone: uObj?.phone || bObj?.userPhone || '',
+          },
+          qtyRequested: qtyEst,
+          unitPriceInr: unitRate,
+          utrNumber: verified.utr || verified.gatewayTxId || gwOid,
+          screenshotDataUrl: '',
+          gatewayOrderId: gwOid,
+          gatewayTxId: verified.gatewayTxId,
+          gatewayPaid: true,
+          note: `Reconciled via Admin Re-Check (₹${verified.amount})`,
+        }).catch(() => {});
+      }
+    }
   };
 
   const handleDeletePaymentTxnAdmin = async (userId: string, txId: string) => {
@@ -1968,6 +2120,7 @@ export default function App() {
           onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
           paymentTransactions={paymentTransactions}
           onUpdatePaymentTxn={handleUpdatePaymentTxnAdmin}
+          onReconcileVerifiedPayment={handleReconcileVerifiedPaymentAdmin}
           onDeletePaymentTxn={handleDeletePaymentTxnAdmin}
           onResolvePaymentComplaint={handleResolvePaymentComplaintAdmin}
           onUpdateSettings={handleUpdateSettings}

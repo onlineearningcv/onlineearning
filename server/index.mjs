@@ -10,10 +10,12 @@ import { parseWithAI } from './aiParser.mjs';
 import {
   claimUtrForOrder,
   expireOldOrders,
+  findReusablePendingOrder,
   isUtrAlreadyUsed,
   matchOrderForTransaction,
   normalizeUtr,
   readDb,
+  recheckOrderAgainstTransactions,
   writeDb,
 } from './store.mjs';
 import {
@@ -26,9 +28,37 @@ import {
 const app = express();
 const PORT = Number(process.env.PORT) || 3100;
 const API_KEY = process.env.API_KEY || 'oe-famapp-test-2026';
+const HMAC_SECRET = process.env.PAYMENT_HMAC_SECRET || `${API_KEY}:oe-hmac-v2`;
 const UPI_ID = process.env.UPI_ID || '8544253547@fam';
 const MERCHANT_NAME = process.env.MERCHANT_NAME || 'Sunny121521';
-const ORDER_EXPIRY_MINUTES = Number(process.env.ORDER_EXPIRY_MINUTES) || 5;
+// Enforce 2-minute strict active gateway window so pending payments don't hang too long
+const ORDER_EXPIRY_MINUTES = Math.min(2, Math.max(1, Number(process.env.ORDER_EXPIRY_MINUTES) || 2));
+
+const rateBuckets = new Map();
+function checkRateLimit(bucketKey, maxHits = 20, windowMs = 60_000) {
+  const now = Date.now();
+  const arr = (rateBuckets.get(bucketKey) || []).filter((ts) => now - ts < windowMs);
+  if (arr.length >= maxHits) {
+    rateBuckets.set(bucketKey, arr);
+    return false;
+  }
+  arr.push(now);
+  rateBuckets.set(bucketKey, arr);
+  return true;
+}
+
+function getClientIp(req) {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim();
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function signPaymentReceipt(order, matchedTx = null) {
+  if (!order || order.status !== 'PAID') return null;
+  const utr = String(order.claimedUtr || matchedTx?.utr || '');
+  const payload = `${order.orderId}|${Number(order.amount || 0).toFixed(2)}|${order.transactionId || ''}|${utr}`;
+  return crypto.createHmac('sha256', HMAC_SECRET).update(payload).digest('hex');
+}
 
 if (!process.env.GMAIL_USER) {
   process.env.GMAIL_USER = 'sunnykumar121521@gmail.com';
@@ -174,29 +204,52 @@ app.post('/api/verify/poll-now', requireApiKey, async (req, res) => {
   }
 });
 
-function createGatewayOrderSession({ amount, note = '', metadata = {}, uniquePaise = true, deviceId = null }) {
+function createGatewayOrderSession({
+  amount,
+  note = '',
+  metadata = {},
+  uniquePaise = true,
+  deviceId = null,
+  forceNew = false,
+}) {
   const parsedAmount = Number(amount);
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    return { error: 'Valid positive amount is required', status: 400 };
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 50000) {
+    return { error: 'Valid positive amount (₹1–₹50,000) is required', status: 400 };
   }
 
   const db = readDb();
-  expireOldOrders(db, ORDER_EXPIRY_MINUTES);
+  const expiredAny = expireOldOrders(db, ORDER_EXPIRY_MINUTES);
 
-  if (deviceId) {
-    for (const o of db.orders) {
-      if (o.status === 'PENDING' && o.deviceId === deviceId) {
-        o.status = 'EXPIRED';
-      }
+  const baseAmount = Math.round(parsedAmount * 100) / 100;
+  const userId = metadata?.userId || metadata?.buyerUid || null;
+  const purpose = metadata?.purpose || '';
+
+  // Reuse unexpired active PENDING session for this user/amount so re-clicking Pay Now never destroys a payment already sent!
+  if (!forceNew && (deviceId || userId)) {
+    const existingPending = findReusablePendingOrder(db, {
+      deviceId,
+      userId,
+      baseAmount,
+      purpose,
+    });
+    if (existingPending) {
+      if (expiredAny) writeDb(db);
+      return { order: existingPending, reused: true };
     }
   }
 
-  const baseAmount = Math.round(parsedAmount * 100) / 100;
   let finalAmount = baseAmount;
 
   if (uniquePaise) {
+    const collisionCutoff = Date.now() - 15 * 60 * 1000;
     const activeAmounts = new Set(
-      db.orders.filter((o) => o.status === 'PENDING').map((o) => o.amount.toFixed(2))
+      db.orders
+        .filter((o) => {
+          if (o.status === 'PENDING') return true;
+          const t = new Date(o.createdAt || 0).getTime();
+          return (o.status === 'EXPIRED' || o.status === 'CANCELLED') && t >= collisionCutoff;
+        })
+        .map((o) => Number(o.amount || 0).toFixed(2))
     );
     for (let p = 0; p <= 99; p++) {
       const candidate = Math.round((baseAmount + p / 100) * 100) / 100;
@@ -255,21 +308,41 @@ app.post('/api/orders', requireApiKey, (req, res) => {
 });
 
 app.post('/api/checkout/orders', (req, res) => {
-  const { amount, note = '', metadata = {}, uniquePaise = true, deviceId = null } = req.body || {};
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`checkout:${ip}`, 20, 60_000)) {
+    return res.status(429).json({ ok: false, error: 'Too many checkout requests. Please wait a few seconds.' });
+  }
+  const { amount, note = '', metadata = {}, uniquePaise = true, deviceId = null, forceNew = false } = req.body || {};
   const result = createGatewayOrderSession({
     amount,
     note,
-    metadata: { ...metadata, channel: 'buyer_checkout' },
+    metadata: { ...metadata, channel: 'buyer_checkout', clientIp: ip },
     uniquePaise,
     deviceId,
+    forceNew: Boolean(forceNew),
   });
   if (result.error) return res.status(result.status || 400).json({ ok: false, error: result.error });
-  return res.status(201).json({ ok: true, order: result.order });
+  return res.status(result.reused ? 200 : 201).json({
+    ok: true,
+    reused: Boolean(result.reused),
+    expiryMinutes: ORDER_EXPIRY_MINUTES,
+    order: result.order,
+  });
 });
 
 app.get('/api/orders/:orderId', (req, res) => {
   const db = readDb();
-  if (expireOldOrders(db, ORDER_EXPIRY_MINUTES)) {
+  let changed = expireOldOrders(db, ORDER_EXPIRY_MINUTES);
+
+  // Check if any already-scanned unmatched bank credit in cache belongs to this order (even if recently expired/cut!)
+  const recheckFast = recheckOrderAgainstTransactions(db, {
+    orderId: req.params.orderId,
+    allowCreateFallback: false,
+  });
+  if (recheckFast.ok && recheckFast.paid && !recheckFast.alreadyPaid) {
+    changed = true;
+  }
+  if (changed) {
     writeDb(db);
   }
 
@@ -293,8 +366,77 @@ app.get('/api/orders/:orderId', (req, res) => {
     expiresAt: order.expiresAt || null,
     paidAt: order.paidAt,
     transactionId: order.transactionId,
-    utr: matchedTx?.utr || null,
+    utr: order.claimedUtr || matchedTx?.utr || null,
     sender: matchedTx?.sender || null,
+    paymentSignature: signPaymentReceipt(order, matchedTx),
+  });
+});
+
+// Live Secure Re-Check Endpoint (Used by Background Grace Poller & Admin Re-Check Button!)
+app.post('/api/orders/:orderId/recheck', async (req, res) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`recheck:${ip}`, 18, 60_000)) {
+    return res.status(429).json({ ok: false, error: 'Rate limit exceeded for re-check. Wait a few seconds.' });
+  }
+
+  const providedKey = req.headers['x-api-key'] || req.query.apiKey;
+  const isAdminAuth = !API_KEY || providedKey === API_KEY;
+  const { expectedAmount, createdAtMs, utrHint, metadata } = req.body || {};
+
+  // Trigger a live IMAP INBOX + Spam scan before re-matching
+  let scanInfo = { matchedCount: 0, scannedCount: 0 };
+  const gmailUser = (process.env.GMAIL_USER || '').trim();
+  const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim();
+  if (gmailUser && gmailPass) {
+    try {
+      scanInfo = await pollGmailOnce({
+        user: gmailUser,
+        pass: gmailPass,
+        expiryMinutes: ORDER_EXPIRY_MINUTES,
+        forceRescan: Boolean(isAdminAuth),
+      });
+    } catch {
+      // continue with local cached transactions if IMAP temporarily hiccups
+    }
+  }
+
+  const db = readDb();
+  expireOldOrders(db, ORDER_EXPIRY_MINUTES);
+
+  const recheckRes = recheckOrderAgainstTransactions(db, {
+    orderId: req.params.orderId,
+    expectedAmount: Number(expectedAmount || 0),
+    createdAtMs: Number(createdAtMs || 0),
+    utrHint: utrHint ? String(utrHint) : '',
+    metadata: metadata || {},
+    allowCreateFallback: Boolean(isAdminAuth),
+  });
+
+  if (!recheckRes.ok) {
+    return res.status(recheckRes.fraud ? 409 : recheckRes.notFoundOrder ? 404 : 400).json({
+      ok: false,
+      fraud: Boolean(recheckRes.fraud),
+      error: recheckRes.error,
+      ...scanInfo,
+    });
+  }
+
+  writeDb(db);
+  const { order, transaction } = recheckRes;
+  return res.json({
+    ok: true,
+    paid: order.status === 'PAID',
+    status: order.status,
+    latePayment: Boolean(order.latePayment),
+    orderId: order.orderId,
+    amount: order.amount,
+    transactionId: order.transactionId,
+    utr: order.claimedUtr || transaction?.utr || null,
+    sender: transaction?.sender || null,
+    paidAt: order.paidAt,
+    paymentSignature: signPaymentReceipt(order, transaction),
+    ...scanInfo,
+    emailPoller: getEmailPollerStatus(),
   });
 });
 
@@ -342,6 +484,13 @@ app.post('/api/orders/:orderId/verify-manual', requireApiKey, (req, res) => {
 // Scans Gmail INBOX+Spam immediately if needed, checks global usedUtrs anti-fraud lock,
 // and ONLY marks order PAID if a real unused incoming credit of the same ₹ amount matches!
 app.post('/api/orders/:orderId/claim-utr', async (req, res) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`utr:${ip}`, 12, 60_000)) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Too many UTR attempts. Please wait 30 seconds before retrying.',
+    });
+  }
   const rawUtr = String(req.body?.utr || '').trim();
   const utr = normalizeUtr(rawUtr);
   if (utr.length < 6 || !/^[A-Z0-9]+$/.test(utr)) {
@@ -391,6 +540,7 @@ app.post('/api/orders/:orderId/claim-utr', async (req, res) => {
     amount: result.order.amount,
     transactionId: result.order.transactionId,
     utr: result.order.claimedUtr || result.transaction?.utr || utr,
+    paymentSignature: signPaymentReceipt(result.order, result.transaction),
   });
 });
 

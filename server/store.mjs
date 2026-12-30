@@ -45,7 +45,7 @@ export function writeDb(db) {
   fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
 }
 
-export function expireOldOrders(db, expiryMinutes = 5) {
+export function expireOldOrders(db, expiryMinutes = 2) {
   const now = Date.now();
   const cutoff = expiryMinutes * 60 * 1000;
   let changed = false;
@@ -53,15 +53,50 @@ export function expireOldOrders(db, expiryMinutes = 5) {
   for (const order of db.orders) {
     if (order.status === 'PENDING' && now - new Date(order.createdAt).getTime() > cutoff) {
       order.status = 'EXPIRED';
+      order.expiredAt = new Date(now).toISOString();
       changed = true;
     }
   }
   return changed;
 }
 
-export function matchOrderForTransaction(db, transaction) {
-  const amt = transaction.amount;
+export function findReusablePendingOrder(db, { deviceId, userId, baseAmount, purpose }) {
+  const targetBase = Math.round(Number(baseAmount || 0) * 100) / 100;
+  const normPurpose = String(purpose || '').trim();
+  const now = Date.now();
+  return (db.orders || []).find((o) => {
+    if (o.status !== 'PENDING') return false;
+    if (o.expiresAt && new Date(o.expiresAt).getTime() <= now + 3000) return false;
+    const oBase = Math.round(Number(o.baseAmount ?? o.amount ?? 0) * 100) / 100;
+    if (Math.abs(oBase - targetBase) >= 0.01) return false;
+    const oPurpose = String(o.metadata?.purpose || '').trim();
+    if (normPurpose && oPurpose && oPurpose !== normPurpose) return false;
+    const sameUid = userId && String(o.metadata?.userId || o.metadata?.buyerUid || '') === String(userId);
+    const sameDev = deviceId && o.deviceId === deviceId;
+    return Boolean(sameUid || sameDev);
+  }) || null;
+}
+
+function getTxTimeMs(transaction) {
+  if (Number.isFinite(Number(transaction?.emailDateMs))) return Number(transaction.emailDateMs);
+  const t = new Date(transaction?.receivedAt || 0).getTime();
+  return Number.isFinite(t) ? t : Date.now();
+}
+
+function isTxTimeCompatible(order, transaction, maxAfterMs = 6 * 60 * 60 * 1000) {
+  const orderMs = new Date(order.createdAt || 0).getTime();
+  if (!Number.isFinite(orderMs) || orderMs <= 0) return true;
+  const txMs = getTxTimeMs(transaction);
+  return txMs >= orderMs - 120 * 1000 && txMs <= orderMs + maxAfterMs;
+}
+
+export function matchOrderForTransaction(db, transaction, options = {}) {
+  const amt = Number(transaction.amount || 0);
   const rawUpper = (transaction.raw || '').toUpperCase();
+  const utrNorm = normalizeUtr(transaction.utr);
+  if (utrNorm && isUtrAlreadyUsed(db, utrNorm)) {
+    return null;
+  }
 
   // Priority 1: Direct session/orderId match if UPI note (tn) appeared in notification/email
   const idMatch = rawUpper.match(/FAM_[A-F0-9]{8}/);
@@ -69,51 +104,66 @@ export function matchOrderForTransaction(db, transaction) {
     const directOrder = db.orders.find(
       (o) =>
         o.orderId === idMatch[0] &&
-        (o.status === 'PENDING' || o.status === 'EXPIRED') &&
-        Math.abs(o.amount - amt) < 0.01
+        (o.status === 'PENDING' || o.status === 'EXPIRED' || o.status === 'CANCELLED') &&
+        Math.abs(o.amount - amt) < 0.01 &&
+        isTxTimeCompatible(o, transaction, 24 * 60 * 60 * 1000)
     );
     if (directOrder) {
-      directOrder.latePayment = directOrder.status === 'EXPIRED';
+      directOrder.latePayment = directOrder.status !== 'PENDING';
       directOrder.status = 'PAID';
       directOrder.paidAt = transaction.receivedAt;
       directOrder.transactionId = transaction.txId;
-      directOrder.claimedUtr = normalizeUtr(transaction.utr);
+      directOrder.claimedUtr = utrNorm || directOrder.claimedUtr || '';
       transaction.matchedOrderId = directOrder.orderId;
       recordUsedUtrs(db, directOrder, transaction);
       return directOrder;
     }
   }
 
-  // Priority 2: Match oldest PENDING order with exact amount
+  // Priority 2: Match oldest PENDING order with exact unique amount
   const pendingOrder = [...db.orders]
     .reverse()
-    .find((o) => o.status === 'PENDING' && Math.abs(o.amount - amt) < 0.01);
+    .find(
+      (o) =>
+        o.status === 'PENDING' &&
+        Math.abs(o.amount - amt) < 0.01 &&
+        isTxTimeCompatible(o, transaction, 30 * 60 * 1000)
+    );
 
   if (pendingOrder) {
     pendingOrder.status = 'PAID';
     pendingOrder.paidAt = transaction.receivedAt;
     pendingOrder.transactionId = transaction.txId;
-    pendingOrder.claimedUtr = normalizeUtr(transaction.utr);
+    pendingOrder.claimedUtr = utrNorm || pendingOrder.claimedUtr || '';
     pendingOrder.latePayment = false;
     transaction.matchedOrderId = pendingOrder.orderId;
     recordUsedUtrs(db, pendingOrder, transaction);
     return pendingOrder;
   }
 
-  // Priority 3: Recently expired (last 30 mins)
-  const lateCutoff = Date.now() - 30 * 60 * 1000;
-  const expiredOrder = db.orders.find(
-    (o) =>
-      o.status === 'EXPIRED' &&
-      Math.abs(o.amount - amt) < 0.01 &&
-      new Date(o.createdAt).getTime() >= lateCutoff
-  );
+  // Priority 3: Recently EXPIRED or user-cut CANCELLED order (bank/email delay catch-up)
+  const lateHours = options.allowExtendedLate ? 24 : 2;
+  const lateCutoff = Date.now() - lateHours * 60 * 60 * 1000;
+  const expiredOrder = db.orders.find((o) => {
+    if (o.status !== 'EXPIRED' && o.status !== 'CANCELLED') return false;
+    if (Math.abs(o.amount - amt) >= 0.01) return false;
+    const oMs = new Date(o.createdAt).getTime();
+    if (oMs < lateCutoff) return false;
+    if (!isTxTimeCompatible(o, transaction, lateHours * 60 * 60 * 1000)) return false;
+    // If same integer baseAmount (without unique paise), only auto-claim within 15m of order creation unless explicit recheck
+    const hasUniquePaise = Math.abs(o.amount - (o.baseAmount ?? o.amount)) >= 0.005;
+    if (!hasUniquePaise && !options.targetOrderId) {
+      return Date.now() - oMs <= 15 * 60 * 1000;
+    }
+    if (options.targetOrderId && o.orderId !== options.targetOrderId) return false;
+    return true;
+  });
 
   if (expiredOrder) {
     expiredOrder.status = 'PAID';
     expiredOrder.paidAt = transaction.receivedAt;
     expiredOrder.transactionId = transaction.txId;
-    expiredOrder.claimedUtr = normalizeUtr(transaction.utr);
+    expiredOrder.claimedUtr = utrNorm || expiredOrder.claimedUtr || '';
     expiredOrder.latePayment = true;
     transaction.matchedOrderId = expiredOrder.orderId;
     recordUsedUtrs(db, expiredOrder, transaction);
@@ -121,6 +171,80 @@ export function matchOrderForTransaction(db, transaction) {
   }
 
   return null;
+}
+
+export function recheckOrderAgainstTransactions(
+  db,
+  { orderId, expectedAmount = 0, createdAtMs = 0, utrHint = '', metadata = {}, allowCreateFallback = false }
+) {
+  let order = (db.orders || []).find((o) => o.orderId === orderId);
+  if (!order && allowCreateFallback && Number(expectedAmount) > 0) {
+    const safeCreatedIso =
+      Number.isFinite(Number(createdAtMs)) && Number(createdAtMs) > 0
+        ? new Date(Number(createdAtMs)).toISOString()
+        : new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    order = {
+      orderId,
+      sessionId: orderId,
+      deviceId: metadata?.userId ? `REC_${String(metadata.userId).slice(0, 12)}` : null,
+      baseAmount: Math.round(Number(expectedAmount) * 100) / 100,
+      amount: Math.round(Number(expectedAmount) * 100) / 100,
+      note: `Rechecked ${orderId}`,
+      metadata: { ...metadata, recoveredAfterRestart: true },
+      status: 'EXPIRED',
+      latePayment: true,
+      createdAt: safeCreatedIso,
+      expiresAt: safeCreatedIso,
+      paidAt: null,
+      transactionId: null,
+    };
+    db.orders.unshift(order);
+  }
+  if (!order) {
+    return { ok: false, notFoundOrder: true, error: 'Order session not found on gateway.' };
+  }
+  if (order.status === 'PAID') {
+    const matchedTx = (db.transactions || []).find((t) => t.txId === order.transactionId) || null;
+    return { ok: true, paid: true, alreadyPaid: true, order, transaction: matchedTx };
+  }
+
+  const cleanUtr = normalizeUtr(utrHint);
+  if (cleanUtr.length >= 6) {
+    const claimed = claimUtrForOrder(db, order.orderId, cleanUtr);
+    if (claimed.ok) {
+      order.recheckedAt = new Date().toISOString();
+      return { ok: true, paid: true, order: claimed.order, transaction: claimed.transaction };
+    }
+    if (claimed.fraud) {
+      return claimed;
+    }
+  }
+
+  // First try matching any un-matched incoming transaction already in db.transactions
+  for (const tx of db.transactions || []) {
+    if (tx.matchedOrderId) continue;
+    if (tx.utr && isUtrAlreadyUsed(db, tx.utr)) continue;
+    const rawUp = String(tx.raw || '').toUpperCase();
+    const hasDirectId = rawUp.includes(order.orderId.toUpperCase());
+    const exactPaise = Math.abs(Number(tx.amount) - Number(order.amount)) < 0.01;
+    const baseAmtMatch =
+      Math.abs(Number(tx.amount) - Number(order.baseAmount ?? order.amount)) < 0.01;
+    if (!(hasDirectId || exactPaise || (order.recoveredAfterRestart && baseAmtMatch))) continue;
+    if (!isTxTimeCompatible(order, tx, 48 * 60 * 60 * 1000)) continue;
+
+    order.latePayment = order.status !== 'PENDING';
+    order.status = 'PAID';
+    order.paidAt = tx.receivedAt || new Date().toISOString();
+    order.transactionId = tx.txId;
+    order.claimedUtr = normalizeUtr(tx.utr) || order.claimedUtr || '';
+    order.recheckedAt = new Date().toISOString();
+    tx.matchedOrderId = order.orderId;
+    recordUsedUtrs(db, order, tx);
+    return { ok: true, paid: true, matchedByRecheck: true, order, transaction: tx };
+  }
+
+  order.recheckedAt = new Date().toISOString();
+  return { ok: true, paid: false, order, transaction: null };
 }
 
 export function recordUsedUtrs(db, order, transaction, extraUtr = '') {

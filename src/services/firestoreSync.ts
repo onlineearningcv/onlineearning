@@ -1445,6 +1445,8 @@ export function subscribeComplaints(
     id,
     userId: String(x.userId || ''),
     userName: String(x.userName || ''),
+    userEmail: x.userEmail ? String(x.userEmail) : undefined,
+    userPhone: x.userPhone ? String(x.userPhone) : undefined,
     category: String(x.category || ''),
     subject: String(x.subject || ''),
     message: String(x.message || ''),
@@ -2151,6 +2153,8 @@ export async function createComplaintDoc(
     id,
     userId: user.id,
     userName: clampStr(user.name, 80),
+    userEmail: clampStr(user.email || '', 160),
+    userPhone: clampStr(user.phone || '', 24),
     category: clampStr(payload.category, 100),
     subject: clampStr(payload.subject, 120),
     message: clampStr(payload.message, 1200),
@@ -4928,6 +4932,8 @@ function mapPaymentTxnRecord(id: string, x: Record<string, unknown>): PaymentTra
     utrNumber: x.utrNumber ? String(x.utrNumber) : undefined,
     screenshotDataUrl: x.screenshotDataUrl ? String(x.screenshotDataUrl) : undefined,
     note: x.note ? String(x.note) : undefined,
+    paymentSignature: x.paymentSignature ? String(x.paymentSignature) : undefined,
+    recheckedAt: x.recheckedAt ? String(x.recheckedAt) : undefined,
     createdAt: String(x.createdAt || ''),
     paidAt: x.paidAt ? String(x.paidAt) : undefined,
     updatedAtMs: Number(x.updatedAtMs || 0),
@@ -4958,6 +4964,8 @@ export async function upsertPaymentTransactionDoc(
     ...(tx.utrNumber ? { utrNumber: clampStr(tx.utrNumber, 64) } : {}),
     ...(tx.screenshotDataUrl ? { screenshotDataUrl: String(tx.screenshotDataUrl).slice(0, 140000) } : {}),
     ...(tx.note ? { note: clampStr(tx.note, 220) } : {}),
+    ...(tx.paymentSignature ? { paymentSignature: clampStr(tx.paymentSignature, 128) } : {}),
+    ...(tx.recheckedAt ? { recheckedAt: clampStr(tx.recheckedAt, 60) } : {}),
     createdAt,
     ...(tx.paidAt ? { paidAt: clampStr(tx.paidAt, 60) } : {}),
     updatedAtMs: ms,
@@ -4985,7 +4993,12 @@ export async function upsertPaymentTransactionDoc(
 export async function adminUpdatePaymentTransactionDoc(
   userId: string,
   txId: string,
-  patch: Partial<Pick<PaymentTransactionRecord, 'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId'>>
+  patch: Partial<
+    Pick<
+      PaymentTransactionRecord,
+      'status' | 'utrNumber' | 'note' | 'paidAt' | 'gatewayTxId' | 'paymentSignature' | 'recheckedAt'
+    >
+  >
 ): Promise<void> {
   const ms = Date.now();
   const payload: Record<string, unknown> = {
@@ -5100,7 +5113,38 @@ export function subscribePaymentTransactions(
   const poll = window.setInterval(pullRtdb, 15000);
 
   let unsubFs = () => {};
-  if (!isAdmin) {
+  if (isAdmin) {
+    // One-time Firestore private/paymentTxns sweep per admin mount so transactions written to Firestore-only are never missed
+    void (async () => {
+      try {
+        const usersSnap = await getDocs(query(collection(db, 'users'), limit(120)));
+        if (!active) return;
+        const docs = await Promise.all(
+          usersSnap.docs.map((ud) =>
+            getDoc(doc(db, 'users', ud.id, 'private', 'paymentTxns'))
+              .then((ps) => ({ uId: ud.id, ps }))
+              .catch(() => null)
+          )
+        );
+        if (!active) return;
+        const nextFs: Record<string, Record<string, unknown>> = {};
+        for (const item of docs) {
+          if (!item || !item.ps.exists()) continue;
+          const map = item.ps.data()?.items as Record<string, Record<string, unknown>> | undefined;
+          if (!map || typeof map !== 'object') continue;
+          for (const [txId, txVal] of Object.entries(map)) {
+            if (txVal && typeof txVal === 'object') {
+              nextFs[txId] = { ...txVal, userId: txVal.userId || item.uId };
+            }
+          }
+        }
+        fsMap = nextFs;
+        emit();
+      } catch {
+        // fallback cleanly to RTDB
+      }
+    })();
+  } else {
     unsubFs = onSnapshot(
       doc(db, 'users', uid, 'private', 'paymentTxns'),
       (snap) => {

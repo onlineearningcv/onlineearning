@@ -14,7 +14,7 @@ services:
       - key: MERCHANT_NAME
         value: Sunny121521
       - key: ORDER_EXPIRY_MINUTES
-        value: "5"
+        value: "2"
       - key: API_KEY
         value: oe-famapp-test-2026
       - key: GMAIL_USER
@@ -22,4 +22,4 @@ services:
       - key: GMAIL_APP_PASSWORD
         sync: false
       - key: EMAIL_POLL_SECONDS
-        value: "10"
+        value: "6"

@@ -29,7 +29,7 @@ export const PAYMENT_COMPLAINT_REASONS = [
   'Amount Debited, Verification Pending / Stuck',
   'Double Payment Debited (Paid Twice)',
   'Paid Extra / Unique Paise Mismatch',
-  'Paid After 5-Min Timer Expired (Late Payment)',
+  'Paid After 2-Min Timer Expired (Late Payment)',
   '₹15 Buyer Upgrade Fee Paid, Upgrade Not Active',
   'Gmail Order Paid, Gmails Not Assigned',
   'Other (Specify Reason Below)',

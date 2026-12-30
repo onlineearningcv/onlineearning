@@ -258,7 +258,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Buyer Purchase Orders (Buyer uploads payment screenshot & qty; Admin verifies & auto-assigns Gmails)
+    // Buyer Purchase Orders (Auto-Verified Gateway / UTR Orders; Admin verifies & auto-assigns Gmails)
     match /buyerOrders/{orderId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid);
       allow create: if isSignedIn() &&
@@ -268,8 +268,10 @@ service cloud.firestore {
         request.resource.data.qtyRequested >= 1 &&
         request.resource.data.totalPaidInr is number &&
         request.resource.data.totalPaidInr > 0 &&
-        request.resource.data.screenshotDataUrl is string &&
-        request.resource.data.screenshotDataUrl.size() > 10;
+        (
+          (request.resource.data.screenshotDataUrl is string && request.resource.data.screenshotDataUrl.size() > 10) ||
+          (request.resource.data.gatewayPaid == true && request.resource.data.gatewayOrderId is string && request.resource.data.gatewayOrderId.size() > 4)
+        );
       allow update, delete: if isAdmin();
     }
 

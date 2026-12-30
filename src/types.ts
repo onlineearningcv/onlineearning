@@ -180,6 +180,8 @@ export interface PaymentTransactionRecord {
   utrNumber?: string;
   screenshotDataUrl?: string;
   note?: string;
+  paymentSignature?: string;
+  recheckedAt?: string;
   createdAt: string;
   paidAt?: string;
   updatedAtMs: number;
@@ -189,6 +191,8 @@ export interface ComplaintTicket {
   id: string;
   userId: string;
   userName: string;
+  userEmail?: string;
+  userPhone?: string;
   category: string;
   subject: string;
   message: string;
