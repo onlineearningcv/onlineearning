@@ -79,6 +79,7 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const [gmailAppPassInput, setGmailAppPassInput] = useState('');
   const [showGmailPass, setShowGmailPass] = useState(false);
   const [emailConfigBusy, setEmailConfigBusy] = useState(false);
+  const [emailConfigError, setEmailConfigError] = useState<string>('');
   const [pollNowBusy, setPollNowBusy] = useState(false);
   const [manualUtrInput, setManualUtrInput] = useState('');
   const [manualVerifyBusy, setManualVerifyBusy] = useState(false);
@@ -155,10 +156,13 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const handleSaveGmailConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPass = gmailAppPassInput.replace(/\s+/g, '').trim();
-    if (!gmailUserInput.trim().includes('@') || cleanPass.length < 8) {
-      onToast('Valid Gmail ID aur 16-digit Google App Password daalein.');
+    if (!gmailUserInput.trim().includes('@') || cleanPass.length < 4) {
+      const msg = 'Valid Gmail ID aur Google App Password daalein.';
+      setEmailConfigError(msg);
+      onToast(msg);
       return;
     }
+    setEmailConfigError('');
     setEmailConfigBusy(true);
     try {
       const res = await fetch(`${baseUrl}/api/config/email`, {
@@ -176,10 +180,13 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
       const json = await res.json();
       setRawLog(JSON.stringify(json, null, 2));
       if (!res.ok || !json.ok) {
-        onToast(json.error || 'Gmail IMAP login fail ho gaya.');
+        const msg = json.error || 'Gmail IMAP login fail ho gaya.';
+        setEmailConfigError(msg);
+        onToast(msg);
         return;
       }
       if (json.emailPoller) setEmailPoller(json.emailPoller);
+      setEmailConfigError('');
       setGmailAppPassInput('');
       onToast(
         json.matchedCount > 0
@@ -189,7 +196,9 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
       void fetchOrdersAndTxns();
       if (activeOrder?.orderId) void checkOrderStatus(activeOrder.orderId);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gmail config save failed');
+      const msg = err instanceof Error ? err.message : 'Gmail config save failed';
+      setEmailConfigError(msg);
+      onToast(msg);
     } finally {
       setEmailConfigBusy(false);
     }
@@ -605,15 +614,27 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
               >
                 <RefreshCw className="w-3 h-3" /> {pollNowBusy ? 'Scanning...' : 'Scan Gmail Now'}
               </button>
+              <a
+                href="https://myaccount.google.com/apppasswords"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" /> Open Google App Passwords
+              </a>
             </div>
-            <div className="text-[10.5px] text-slate-400 leading-relaxed">
-              <strong>App Password Kaise Banayein:</strong> Google Account → Security → <em>2-Step Verification ON</em> → Search <strong>App passwords</strong> → Name: <code>FamApp</code> → 16-letter code yahan paste karein.
+            <div className="text-[10.5px] text-slate-300 leading-relaxed">
+              <strong>Note:</strong> 2FA account me aapka normal Gmail login password (kam letters wala) Google block karta hai. Upar orange button dabakar 10 sec me <strong>16-letter App Password</strong> banayein (real Gmail password nahi badlega) aur yahan paste karein.
               {emailPoller?.lastPollAt ? (
                 <div className="mt-1 text-emerald-300">
                   Last scan: {new Date(emailPoller.lastPollAt).toLocaleTimeString()} • Scanned: {emailPoller.lastEmailsScanned ?? 0} • Matched: {emailPoller.lastMatchedCount ?? 0}
                 </div>
               ) : null}
-              {emailPoller?.lastError ? (
+              {emailConfigError ? (
+                <div className="mt-1.5 p-2 rounded bg-rose-950/60 border border-rose-400/40 text-rose-200 font-semibold">
+                  {emailConfigError}
+                </div>
+              ) : emailPoller?.lastError ? (
                 <div className="mt-1 text-rose-300 font-semibold">Error: {emailPoller.lastError}</div>
               ) : null}
             </div>
