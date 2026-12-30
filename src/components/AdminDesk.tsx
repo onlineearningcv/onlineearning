@@ -80,6 +80,7 @@ import { AdminBiometricManager } from './AdminBiometricModal';
 import { AdminBuyerPanel } from './AdminBuyerPanel';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
+import { FamAppGatewayTester } from './FamAppGatewayTester';
 import type { ScreenPreviewMode } from './PortalOverlays';
 import type { MethodAvailability } from './WalletSection';
 
@@ -266,7 +267,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
         'users', 'complaints', 'affiliate', 'referrals', 'bonuses', 'buyers', 'workers_create', 'workers_roster',
-        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
+        'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing', 'payment_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
     } catch {
@@ -1423,6 +1424,18 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         }`}
       >
         <Smartphone className="w-4 h-4 shrink-0" /> APK &amp; Testing
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('payment_testing')}
+        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'payment_testing'
+            ? 'bg-indigo-600 text-white'
+            : 'text-indigo-300 hover:bg-indigo-500/15'
+        }`}
+      >
+        <Wallet className="w-4 h-4 shrink-0" /> Payment Gateway Testing
       </button>
 
       <button
@@ -4933,6 +4946,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
             </div>
           )}
+
+          {/* 17. FAMAPP PAYMENT GATEWAY TESTING */}
+          {tab === 'payment_testing' && <FamAppGatewayTester onToast={onToast} />}
         </main>
       </div>
 

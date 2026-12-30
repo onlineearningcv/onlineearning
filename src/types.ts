@@ -48,7 +48,8 @@ export type AdminTab =
   | 'special_login'
   | 'flags'
   | 'warnings'
-  | 'apk_testing';
+  | 'apk_testing'
+  | 'payment_testing';
 
 export type NoticeCategory = 'whats_new' | 'notification' | 'app_update';
 
