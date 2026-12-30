@@ -56,13 +56,13 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const [gatewayUrl, setGatewayUrl] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(LS_FAM_URL);
-      if (saved) return saved;
+      if (saved && !saved.includes('localhost') && !saved.includes('127.0.0.1')) return saved;
       if (typeof window !== 'undefined' && window.location.hostname.endsWith('onrender.com')) {
         return window.location.origin;
       }
-      return 'http://localhost:3100';
+      return 'https://onlineearning-portal.onrender.com';
     } catch {
-      return 'http://localhost:3100';
+      return 'https://onlineearning-portal.onrender.com';
     }
   });
   const [apiKey, setApiKey] = useState<string>(() => {

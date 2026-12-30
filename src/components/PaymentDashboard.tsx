@@ -87,16 +87,19 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   const [upiId, setUpiId] = useState(buyerStoreConfig?.upiId || '8544253547@fam');
   const [payeeName, setPayeeName] = useState(buyerStoreConfig?.payeeName || 'Sunny121521');
   const [gatewayUrl, setGatewayUrl] = useState(() => {
-    if (buyerStoreConfig?.gatewayUrl && !buyerStoreConfig.gatewayUrl.includes('localhost')) {
-      return buyerStoreConfig.gatewayUrl;
+    const cfgGw = buyerStoreConfig?.gatewayUrl || '';
+    if (cfgGw && !cfgGw.includes('localhost') && !cfgGw.includes('127.0.0.1')) {
+      return cfgGw;
     }
     try {
       if (typeof window !== 'undefined' && window.location.hostname.endsWith('onrender.com')) {
         return window.location.origin;
       }
-      return localStorage.getItem(LS_FAM_URL) || buyerStoreConfig?.gatewayUrl || 'http://localhost:3100';
+      const ls = localStorage.getItem(LS_FAM_URL) || '';
+      if (ls && !ls.includes('localhost') && !ls.includes('127.0.0.1')) return ls;
+      return 'https://onlineearning-portal.onrender.com';
     } catch {
-      return buyerStoreConfig?.gatewayUrl || 'http://localhost:3100';
+      return 'https://onlineearning-portal.onrender.com';
     }
   });
   const [gatewayEnabled, setGatewayEnabled] = useState<boolean>(

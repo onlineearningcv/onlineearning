@@ -4327,12 +4327,17 @@ export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   payeeName: 'Sunny121521',
   paymentNote: 'Pay exact total via UPI Gateway or upload screenshot + UTR — Admin will verify and assign Gmails.',
   bankDetails: '',
-  gatewayUrl: 'http://localhost:3100',
+  gatewayUrl: 'https://onlineearning-portal.onrender.com',
   gatewayEnabled: true,
 };
 
 function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): BuyerStoreConfig {
   if (!x) return { ...DEFAULT_BUYER_STORE_CONFIG };
+  const rawGw = x.gatewayUrl !== undefined ? String(x.gatewayUrl).trim() : '';
+  const resolvedGw =
+    !rawGw || rawGw.includes('localhost') || rawGw.includes('127.0.0.1')
+      ? DEFAULT_BUYER_STORE_CONFIG.gatewayUrl
+      : rawGw;
   return {
     unitPriceInr: Math.max(1, Number(x.unitPriceInr ?? DEFAULT_BUYER_STORE_CONFIG.unitPriceInr)),
     minOrderQty: Math.max(1, Number(x.minOrderQty ?? DEFAULT_BUYER_STORE_CONFIG.minOrderQty)),
@@ -4341,7 +4346,7 @@ function mapBuyerStoreConfig(x: Record<string, unknown> | null | undefined): Buy
     payeeName: String(x.payeeName ?? DEFAULT_BUYER_STORE_CONFIG.payeeName),
     paymentNote: x.paymentNote !== undefined ? String(x.paymentNote) : DEFAULT_BUYER_STORE_CONFIG.paymentNote,
     bankDetails: x.bankDetails ? String(x.bankDetails) : '',
-    gatewayUrl: x.gatewayUrl !== undefined ? String(x.gatewayUrl) : DEFAULT_BUYER_STORE_CONFIG.gatewayUrl,
+    gatewayUrl: resolvedGw,
     gatewayEnabled: x.gatewayEnabled !== undefined ? Boolean(x.gatewayEnabled) : true,
     updatedAtMs: Number(x.updatedAtMs || 0),
   };
