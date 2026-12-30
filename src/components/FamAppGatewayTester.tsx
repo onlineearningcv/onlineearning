@@ -264,12 +264,12 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
 
   const envSample = `PORT=3100
 API_KEY=${apiKey.trim() || 'change-this-to-strong-secret'}
-UPI_ID=yourname@fam
-MERCHANT_NAME=OnlineEarning
+UPI_ID=8544253547@fam
+MERCHANT_NAME=Sunny121521
 ORDER_EXPIRY_MINUTES=5
 
 # Gmail IMAP Auto-Verify (INBOX + [Gmail]/Spam)
-GMAIL_USER=yourgmail@gmail.com
+GMAIL_USER=sunnykumar121521@gmail.com
 GMAIL_APP_PASSWORD=16-digit-google-app-password
 EMAIL_POLL_SECONDS=4`;
 

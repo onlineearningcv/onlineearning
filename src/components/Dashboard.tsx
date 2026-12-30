@@ -127,6 +127,7 @@ interface DashboardProps {
     screenshotDataUrl: string;
     note?: string;
   }) => Promise<string | null>;
+  onVerifyBuyerAdminOtp?: (enteredCode: string) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
   onMarkMobileVerified: (phone: string) => void;
@@ -920,6 +921,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 props.onSetupBuyerPinFirstTime || (async () => 'PIN setup handler not ready')
               }
               onSubmitBuyerOrder={props.onSubmitBuyerOrder}
+              onVerifyAdminOtp={props.onVerifyBuyerAdminOtp}
               onToast={onToast}
             />
           )}

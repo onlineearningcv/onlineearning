@@ -39,6 +39,7 @@ interface BuyerDeskProps {
     screenshotDataUrl: string;
     note?: string;
   }) => Promise<string | null>;
+  onVerifyAdminOtp?: (enteredCode: string) => Promise<string | null>;
   onToast: (msg: string) => void;
 }
 
@@ -48,6 +49,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   buyerOrders = [],
   onRequestUpgrade,
   onSubmitBuyerOrder,
+  onVerifyAdminOtp,
   onToast,
 }) => {
   const [pin1, setPin1] = useState('');
@@ -66,6 +68,8 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const [orderNote, setOrderNote] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
   const [orderBusy, setOrderBusy] = useState(false);
+  const [adminOtpInput, setAdminOtpInput] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
 
   const handleCompressScreenshot = (file: File) => {
     const reader = new FileReader();
@@ -271,6 +275,67 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           <div>12-Digit Auth: <strong className="text-emerald-400">Configured ✅</strong></div>
           <div>Requested At: <span className="font-mono text-slate-300">{buyerProfile.requestedAt}</span></div>
         </div>
+      </div>
+    );
+  }
+
+  // 2B. One-Time Admin Verification Code Gate (Protects Approved Buyer login)
+  const needsAdminOtp =
+    !buyerProfile.adminOtpVerified &&
+    (buyerProfile.adminOtpRequired !== false ||
+      Boolean(buyerProfile.adminOtpHash) ||
+      Boolean(buyerProfile.adminOtpCode));
+
+  if (needsAdminOtp) {
+    return (
+      <div className="max-w-md mx-auto oe-theme-card rounded-2xl border-2 border-amber-400/50 bg-[#060d1b] p-6 space-y-4 text-white shadow-2xl">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+          <Lock className="w-6 h-6 text-amber-400" />
+        </div>
+        <div className="text-center space-y-1">
+          <h2 className="font-display text-lg font-extrabold">
+            One-Time Admin Verification Code Required
+          </h2>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Aapka Buyer account Admin ne approve kar diya hai. Security ke liye pehli baar unlock karne ke liye Admin se mila <strong>6-Digit One-Time Code</strong> daalein.
+          </p>
+        </div>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!onVerifyAdminOtp) return;
+            setOtpBusy(true);
+            try {
+              const err = await onVerifyAdminOtp(adminOtpInput.trim());
+              if (err) onToast(err);
+              else setAdminOtpInput('');
+            } finally {
+              setOtpBusy(false);
+            }
+          }}
+          className="space-y-3"
+        >
+          <input
+            required
+            type="text"
+            inputMode="numeric"
+            maxLength={8}
+            value={adminOtpInput}
+            onChange={(e) => setAdminOtpInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
+            placeholder="Enter 6-Digit Admin Code"
+            className="w-full h-11 px-4 rounded-xl border border-amber-400/40 bg-[#030a17] text-center font-mono text-lg tracking-[0.35em] text-white"
+          />
+          <button
+            type="submit"
+            disabled={otpBusy || adminOtpInput.trim().length < 4}
+            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-sm font-extrabold cursor-pointer"
+          >
+            {otpBusy ? 'Verifying Code...' : 'Verify 1-Time Code & Unlock Buyer'}
+          </button>
+        </form>
+        <p className="text-[11px] text-center text-slate-400">
+          Ye code sirf 1 baar use hoga. Admin Portal → Buyers me Admin ye code dekh aur regenerate kar sakta hai.
+        </p>
       </div>
     );
   }

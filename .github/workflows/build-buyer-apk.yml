@@ -65,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.1.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.1.3.apk
 
       - name: Upload Buyer APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Buyer-APK
-          path: OnlineEarningBuyer_v1.1.0.apk
+          path: OnlineEarningBuyer_v1.1.3.apk
           retention-days: 30
 
       - name: Publish Buyer APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-buyer-apk
-          name: Online Earning Buyer APK (v1.1.0)
-          body: OE Buyer APK v1.1.0 — Unified Release, Email+Password Login, 12-Digit Encrypted Vault Auth, 1-Time Mandatory Face Verify, Admin Vault Pause/Control Enforcement, Strict Copy-Only Vault, Native In-App OTA Updater.
+          name: Online Earning Buyer APK (v1.1.3)
+          body: OE Buyer APK v1.1.3 — Mandatory One-Time Admin Verification Code Gate, Email+Password Login, 12-Digit Encrypted Vault Auth, 1-Time Mandatory Face Verify, Admin Vault Pause Enforcement, Strict Copy-Only Vault.
           files: |
             OnlineEarningBuyer.apk
-            OnlineEarningBuyer_v1.1.0.apk
+            OnlineEarningBuyer_v1.1.3.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

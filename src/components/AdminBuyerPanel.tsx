@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
+  Copy,
   Eye,
   IndianRupee,
   KeyRound,
@@ -69,6 +70,8 @@ interface AdminBuyerPanelProps {
     }
   ) => Promise<void>;
   onDeleteBuyerProfile: (uid: string) => Promise<void>;
+  onDeleteAllBuyers?: (targets: BuyerProfile[]) => Promise<void>;
+  onRegenerateBuyerOtp?: (uid: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -90,6 +93,8 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   onTransferBuyerGmails,
   onUpdateBuyerControls,
   onDeleteBuyerProfile,
+  onDeleteAllBuyers,
+  onRegenerateBuyerOtp,
   onToast,
 }) => {
   const [promoteUid, setPromoteUid] = useState('');
@@ -727,17 +732,48 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
 
         {/* Buyer Directory */}
         {buyerProfiles.length > 0 && (
-          <div className="overflow-x-auto rounded border border-sky-400/20">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
-                <tr>
-                  <th className="p-2.5">Buyer</th>
-                  <th className="p-2.5">12-Digit &amp; Face</th>
-                  <th className="p-2.5 text-right">Assigned / Quota</th>
-                  <th className="p-2.5">Status &amp; Access</th>
-                  <th className="p-2.5 text-right">Full Controls</th>
-                </tr>
-              </thead>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-200">
+                All Buyers Directory ({buyerProfiles.length})
+              </span>
+              {onDeleteAllBuyers && (
+                <button
+                  type="button"
+                  disabled={ctrlBusy}
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        `Kya aap sabhi ${buyerProfiles.length} Buyers ko permanently DELETE karna chahte hain? Unke sabhi assigned Gmails wapas pool me aa jayenge.`
+                      )
+                    ) {
+                      return;
+                    }
+                    setCtrlBusy(true);
+                    try {
+                      await onDeleteAllBuyers(buyerProfiles);
+                      setControlBuyerUid(null);
+                    } finally {
+                      setCtrlBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-rose-700 hover:bg-rose-600 text-white font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete All Buyers ({buyerProfiles.length})
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto rounded border border-sky-400/20">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#030a17] text-slate-300 border-b border-sky-400/20">
+                  <tr>
+                    <th className="p-2.5">Buyer</th>
+                    <th className="p-2.5">1-Time Admin Code &amp; Face</th>
+                    <th className="p-2.5 text-right">Assigned / Quota</th>
+                    <th className="p-2.5">Status &amp; Access</th>
+                    <th className="p-2.5 text-right">Full Controls</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-slate-800">
                 {buyerProfiles.map((b) => {
                   const deliveredCount = buyerGmails.filter((g) => g.buyerUid === b.uid).length;
@@ -776,10 +812,41 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="p-2.5 space-y-0.5">
+                      <td className="p-2.5 space-y-1">
+                        <div>
+                          {b.adminOtpVerified ? (
+                            <span className="text-emerald-400 font-bold">1-Time Code Verified ✅</span>
+                          ) : b.adminOtpCode ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-mono font-bold">
+                              OTP: {b.adminOtpCode}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(b.adminOtpCode || '');
+                                  onToast(`Copied 1-Time Code: ${b.adminOtpCode}`);
+                                }}
+                                title="Copy 1-Time Code"
+                                className="text-sky-300 hover:text-white cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="text-amber-300 font-semibold">Needs 1-Time Code</span>
+                          )}
+                          {onRegenerateBuyerOtp && (
+                            <button
+                              type="button"
+                              onClick={() => onRegenerateBuyerOtp(b.uid)}
+                              className="ml-1.5 text-[10px] underline text-sky-300 hover:text-white cursor-pointer"
+                            >
+                              {b.adminOtpCode ? 'New OTP' : 'Generate OTP'}
+                            </button>
+                          )}
+                        </div>
                         <div>
                           {b.pinConfigured ? (
-                            <span className="text-emerald-400 font-bold">PIN Set</span>
+                            <span className="text-emerald-400 font-bold">12-PIN Set</span>
                           ) : (
                             <span className="text-amber-300">Needs 1st-Time PIN</span>
                           )}
@@ -862,11 +929,29 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                           }
                           className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
                             b.status === 'Approved'
-                              ? 'bg-rose-600/80 hover:bg-rose-500 text-white'
+                              ? 'bg-amber-700/90 hover:bg-amber-600 text-white'
                               : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           }`}
                         >
                           {b.status === 'Approved' ? 'Revoke' : 'Approve'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !window.confirm(
+                                `Delete Buyer "${b.userName}" permanently? Unke ${deliveredCount} assigned Gmail(s) wapas Pool me aa jayenge.`
+                              )
+                            ) {
+                              return;
+                            }
+                            await onDeleteBuyerProfile(b.uid);
+                            if (controlBuyerUid === b.uid) setControlBuyerUid(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                          title="Delete Buyer"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
                         </button>
                       </td>
                     </tr>
@@ -874,6 +959,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
           </div>
         )}
       </div>

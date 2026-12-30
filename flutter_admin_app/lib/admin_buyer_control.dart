@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import 'admin_vault_and_bonus.dart';
 import 'firebase_options.dart';
 
 const Color _kBg = Color(0xFF030A17);
@@ -77,6 +81,22 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
     }
   }
 
+  Map<String, dynamic> _generateAdminOtpFields() {
+    final rng = Random.secure();
+    final code6 = (100000 + rng.nextInt(900000)).toString();
+    final saltBytes = Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
+    final salt = base64Encode(saltBytes);
+    final hash = sha256HexSync('$salt:OE-ADMIN-VAULT-2026-SEC-V3:$code6');
+    return {
+      'adminOtpRequired': true,
+      'adminOtpVerified': false,
+      'adminOtpVerifiedAt': '',
+      'adminOtpCode': code6,
+      'adminOtpSalt': salt,
+      'adminOtpHash': hash,
+    };
+  }
+
   Future<void> _reviewOrPromoteBuyer({
     required String uid,
     required String name,
@@ -90,7 +110,10 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
       final stamp = _nowStamp();
       final ms = DateTime.now().millisecondsSinceEpoch;
       final existing = widget.buyerProfiles.where((b) => (b['uid'] ?? b['id']) == uid).firstOrNull;
+      final needOtp = status == 'Approved' && existing?['adminOtpVerified'] != true && (existing?['adminOtpHash'] ?? '').toString().isEmpty;
+      final otpFields = needOtp ? _generateAdminOtpFields() : <String, dynamic>{};
       final payload = <String, dynamic>{
+        ...otpFields,
         'uid': uid,
         'userName': (existing?['userName'] ?? name).toString(),
         'userEmail': (existing?['userEmail'] ?? email).toString(),
@@ -358,7 +381,11 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
     if (ownGmails.isNotEmpty) {
       await _bulkUnassign(ownGmails);
     }
-    await _rtdbWrite('/buyerProfiles/$uid', 'DELETE');
+    final ms = DateTime.now().millisecondsSinceEpoch;
+    await _rtdbWrite('', 'PATCH', {
+      'buyerProfiles/$uid': null,
+      'buyerProfilesDeleted/$uid': ms,
+    });
     try {
       await FirebaseFirestore.instance.collection('buyerProfiles').doc(uid).delete();
     } catch (_) {}
@@ -367,6 +394,36 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Buyer "$name" deleted & Gmails returned to Pool.')),
       );
+    }
+  }
+
+  Future<void> _deleteAllBuyers() async {
+    if (widget.buyerProfiles.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      if (widget.buyerGmails.isNotEmpty) {
+        await _bulkUnassign(widget.buyerGmails);
+      }
+      final ms = DateTime.now().millisecondsSinceEpoch;
+      final rtPatch = <String, dynamic>{};
+      for (final b in widget.buyerProfiles) {
+        final uid = (b['uid'] ?? b['id'] ?? '').toString();
+        if (uid.isEmpty) continue;
+        rtPatch['buyerProfiles/$uid'] = null;
+        rtPatch['buyerProfilesDeleted/$uid'] = ms;
+        try {
+          await FirebaseFirestore.instance.collection('buyerProfiles').doc(uid).delete();
+        } catch (_) {}
+      }
+      await _rtdbWrite('', 'PATCH', rtPatch);
+      await widget.onRefreshRtdb();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('All Buyers deleted & all Gmails returned to Pool!')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -662,7 +719,19 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
             }),
           ],
 
-          Text('All Buyers (${widget.buyerProfiles.length})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('All Buyers (${widget.buyerProfiles.length})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+              if (widget.buyerProfiles.isNotEmpty)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: _kRose, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                  onPressed: _busy ? null : _deleteAllBuyers,
+                  icon: const Icon(Icons.delete_forever, size: 16),
+                  label: Text('Delete All (${widget.buyerProfiles.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                ),
+            ],
+          ),
           const SizedBox(height: 6),
           if (widget.buyerProfiles.isEmpty)
             const Padding(
@@ -676,6 +745,8 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
               final paused = b['vaultPaused'] == true;
               final cnt = widget.buyerGmails.where((g) => (g['buyerUid'] ?? '').toString() == uid).length;
               final cap = (b['maxQuota'] as num?)?.toInt() ?? 0;
+              final otpVerified = b['adminOtpVerified'] == true;
+              final otpCode = (b['adminOtpCode'] ?? '').toString();
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -709,7 +780,39 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                       'PIN: ${b['pinConfigured'] == true ? 'Set ✅' : 'Pending'} • Face: ${b['faceRegistered'] == true ? 'Verified ✅' : 'Pending'}',
                       style: const TextStyle(fontSize: 11, color: Colors.white70),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            otpVerified
+                                ? '1-Time Admin Code: Verified ✅'
+                                : otpCode.isNotEmpty
+                                    ? '1-Time Admin Code: $otpCode'
+                                    : '1-Time Admin Code: Not Generated',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: otpVerified ? _kEmerald : _kAmber),
+                          ),
+                        ),
+                        if (!otpVerified && otpCode.isNotEmpty)
+                          IconButton(
+                            icon: const Icon(Icons.copy, size: 16, color: _kSky),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: otpCode));
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied Code: $otpCode')));
+                            },
+                          ),
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () {
+                                  final f = _generateAdminOtpFields();
+                                  _updateControls(uid, f, 'New 1-Time Code: ${f['adminOtpCode']}');
+                                },
+                          child: Text(otpCode.isNotEmpty ? 'New OTP' : 'Gen OTP', style: const TextStyle(fontSize: 11)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
@@ -734,6 +837,12 @@ class _AdminBuyerControlTabState extends State<AdminBuyerControlTab> {
                                     status: status == 'Approved' ? 'Revoked' : 'Approved',
                                   ),
                           child: Text(status == 'Approved' ? 'Revoke' : 'Approve'),
+                        ),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: _kRose, foregroundColor: Colors.white),
+                          onPressed: _busy ? null : () => _deleteBuyer(uid, (b['userName'] ?? 'Buyer').toString()),
+                          icon: const Icon(Icons.delete, size: 14),
+                          label: const Text('Delete'),
                         ),
                       ],
                     ),

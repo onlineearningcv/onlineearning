@@ -65,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin_v1.1.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin_v1.1.3.apk
 
       - name: Upload Admin APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Admin-APK
-          path: OnlineEarningAdmin_v1.1.0.apk
+          path: OnlineEarningAdmin_v1.1.3.apk
           retention-days: 30
 
       - name: Publish Admin APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-admin-apk
-          name: Online Earning Admin APK (v1.1.0)
-          body: OE Admin APK v1.1.0 — Full Buyer Control System (Approve/Promote/Manage/Quota/Pause/Reset/Bulk Assign & Unassign/Transfer), Dual RTDB+Firestore Sync, 12-Digit Vault Lock & Face Compare, Native In-App OTA Updater.
+          name: Online Earning Admin APK (v1.1.3)
+          body: OE Admin APK v1.1.3 — Direct Delete Buyer + Delete All Buyers, One-Time Admin Verification Code Generator, Bulk Assign/Unassign Tombstones, Dual RTDB+Firestore Sync.
           files: |
             OnlineEarningAdmin.apk
-            OnlineEarningAdmin_v1.1.0.apk
+            OnlineEarningAdmin_v1.1.3.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

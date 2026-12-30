@@ -5,6 +5,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+
+import 'firebase_options.dart';
 
 const String _kBuyerVaultPepper = 'OE-ADMIN-VAULT-2026-SEC-V3';
 
@@ -69,6 +72,190 @@ String sha256BuyerHex(String input) {
     h[7] = (h[7] + hh) & 0xffffffff;
   }
   return h.map((v) => v.toRadixString(16).padLeft(8, '0')).join();
+}
+
+// ----------------------------------------------------------------------------
+// Gate 1C: One-Time Admin Verification Code Gate (Protects Approved Buyer)
+// ----------------------------------------------------------------------------
+class BuyerAdminOtpGate extends StatefulWidget {
+  final String uid;
+  final Map<String, dynamic> profile;
+  final VoidCallback onVerified;
+  final VoidCallback onLogout;
+  const BuyerAdminOtpGate({
+    super.key,
+    required this.uid,
+    required this.profile,
+    required this.onVerified,
+    required this.onLogout,
+  });
+
+  @override
+  State<BuyerAdminOtpGate> createState() => _BuyerAdminOtpGateState();
+}
+
+class _BuyerAdminOtpGateState extends State<BuyerAdminOtpGate> {
+  final _otpCtrl = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verifyOneTimeCode() async {
+    final entered = _otpCtrl.text.trim();
+    if (entered.length < 4) {
+      setState(() => _error = 'Admin se mila 6-Digit One-Time Code daalein.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final salt = (widget.profile['adminOtpSalt'] ?? '').toString();
+      final storedHash = (widget.profile['adminOtpHash'] ?? '').toString();
+      final storedCode = (widget.profile['adminOtpCode'] ?? '').toString();
+
+      bool ok = false;
+      if (salt.isNotEmpty && storedHash.isNotEmpty) {
+        ok = sha256BuyerHex('$salt:$_kBuyerVaultPepper:$entered') == storedHash;
+      }
+      if (!ok && storedCode.isNotEmpty && entered == storedCode.trim()) {
+        ok = true;
+      }
+      if (!ok) {
+        if (mounted) setState(() => _error = '❌ Galat One-Time Admin Code! Admin se sahi code lein.');
+        return;
+      }
+
+      final now = DateTime.now().toIso8601String().substring(0, 16).replaceAll('T', ' ');
+      final patch = {
+        'adminOtpRequired': false,
+        'adminOtpVerified': true,
+        'adminOtpVerifiedAt': now,
+        'adminOtpCode': '',
+        'adminOtpSalt': '',
+        'adminOtpHash': '',
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+      };
+      try {
+        await FirebaseFirestore.instance.collection('buyerProfiles').doc(widget.uid).set(
+          {...patch, 'updatedAt': FieldValue.serverTimestamp()},
+          SetOptions(merge: true),
+        );
+      } catch (_) {}
+      try {
+        final tok = await FirebaseAuth.instance.currentUser?.getIdToken();
+        final q = tok != null && tok.isNotEmpty ? '?auth=${Uri.encodeComponent(tok)}' : '';
+        await http.patch(
+          Uri.parse('${BuyerFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerProfiles/${widget.uid}.json$q'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(patch),
+        );
+      } catch (_) {}
+
+      widget.onVerified();
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Verification error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF070D1A),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 380),
+              padding: const EdgeInsets.all(26),
+              decoration: BoxDecoration(
+                color: const Color(0xFF131C31),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.55)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 62,
+                    height: 62,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                    ),
+                    child: const Icon(Icons.verified_user, color: Color(0xFFF59E0B), size: 32),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'One-Time Admin Verification',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w900, color: Colors.white),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Buyer protection active hai. Login unlock karne ke liye Admin se mila 6-Digit One-Time Verification Code daalein.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 16),
+                  if (_error != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12)),
+                    ),
+                  ],
+                  TextField(
+                    controller: _otpCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 8,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(letterSpacing: 6, fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      hintText: '6-Digit Code',
+                      filled: true,
+                      fillColor: Colors.white.withValues(alpha: 0.04),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                      onPressed: _busy ? null : _verifyOneTimeCode,
+                      child: Text(_busy ? 'Verifying...' : 'Verify 1-Time Admin Code', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: widget.onLogout,
+                    child: const Text('Logout', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ----------------------------------------------------------------------------

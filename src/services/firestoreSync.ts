@@ -26,7 +26,12 @@ import {
 } from '../firebase';
 import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import { normalizeBankAccountKey } from '../data/indianBanks';
-import { createSalted12DigitPinHash, decryptAdminVaultJson, encryptAdminVaultJson } from './adminCrypto';
+import {
+  createSalted12DigitPinHash,
+  decryptAdminVaultJson,
+  encryptAdminVaultJson,
+  verifySalted12DigitPinHash,
+} from './adminCrypto';
 import type {
   AdminBiometricConfig,
   AffiliateVideo,
@@ -3430,6 +3435,12 @@ function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfi
     buyerFacePreview: x.buyerFacePreview ? String(x.buyerFacePreview) : undefined,
     buyerFaceSig: Array.isArray(x.buyerFaceSig) ? x.buyerFaceSig.map((n) => Number(n) || 0) : undefined,
     buyerFaceRegisteredAt: x.buyerFaceRegisteredAt ? String(x.buyerFaceRegisteredAt) : undefined,
+    adminOtpRequired: x.adminOtpRequired !== undefined ? Boolean(x.adminOtpRequired) : true,
+    adminOtpVerified: Boolean(x.adminOtpVerified),
+    adminOtpVerifiedAt: x.adminOtpVerifiedAt ? String(x.adminOtpVerifiedAt) : undefined,
+    adminOtpCode: x.adminOtpCode ? String(x.adminOtpCode) : undefined,
+    adminOtpHash: x.adminOtpHash ? String(x.adminOtpHash) : undefined,
+    adminOtpSalt: x.adminOtpSalt ? String(x.adminOtpSalt) : undefined,
   };
 }
 
@@ -3758,9 +3769,25 @@ export async function adminReviewOrPromoteBuyerDoc(payload: {
     }
   }
 
+  const needsOtp =
+    payload.status === 'Approved' && existingData?.adminOtpVerified !== true;
+  let otpPatch: Record<string, unknown> = {};
+  if (needsOtp && !existingData?.adminOtpHash) {
+    const code6 = String(Math.floor(100000 + Math.random() * 900000));
+    const { pinSalt, pinHash } = await createSalted12DigitPinHash(code6);
+    otpPatch = {
+      adminOtpRequired: true,
+      adminOtpVerified: false,
+      adminOtpCode: code6,
+      adminOtpSalt: pinSalt,
+      adminOtpHash: pinHash,
+    };
+  }
+
   const nextObj: Record<string, unknown> = existingData
     ? {
         ...existingData,
+        ...otpPatch,
         uid,
         userName: existingData.userName || clampStr(payload.targetUser.name, 80),
         userEmail: existingData.userEmail || clampStr(payload.targetUser.email, 160),
@@ -3771,6 +3798,7 @@ export async function adminReviewOrPromoteBuyerDoc(payload: {
         updatedAtMs: ms,
       }
     : {
+        ...otpPatch,
         uid,
         userName: clampStr(payload.targetUser.name, 80),
         userEmail: clampStr(payload.targetUser.email, 160),
@@ -4177,6 +4205,115 @@ export async function adminDeleteBuyerProfileDoc(
   notifyBuyerSyncListeners();
 }
 
+export async function adminRegenerateBuyerOtpDoc(uid: string): Promise<string> {
+  const code6 = String(Math.floor(100000 + Math.random() * 900000));
+  const { pinSalt, pinHash } = await createSalted12DigitPinHash(code6);
+  const ms = Date.now();
+  const patch = {
+    adminOtpRequired: true,
+    adminOtpVerified: false,
+    adminOtpVerifiedAt: '',
+    adminOtpCode: code6,
+    adminOtpSalt: pinSalt,
+    adminOtpHash: pinHash,
+    updatedAtMs: ms,
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'PATCH', patch),
+    setDoc(doc(db, 'buyerProfiles', uid), { ...patch, updatedAt: serverTimestamp() }, { merge: true })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not generate 1-Time Admin Verification Code.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[uid] = { ...(cache[uid] || { uid }), ...patch };
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
+  return code6;
+}
+
+export async function verifyBuyerOneTimeAdminCodeDoc(
+  uid: string,
+  enteredCode: string,
+  profile: BuyerProfile
+): Promise<boolean> {
+  const clean = enteredCode.trim();
+  if (!clean) return false;
+  let valid = false;
+  if (profile.adminOtpSalt && profile.adminOtpHash) {
+    valid = await verifySalted12DigitPinHash(clean, profile.adminOtpSalt, profile.adminOtpHash);
+  }
+  if (!valid && profile.adminOtpCode && clean === profile.adminOtpCode.trim()) {
+    valid = true;
+  }
+  if (!valid) return false;
+
+  const ms = Date.now();
+  const stamp = nowLabel();
+  const consumePatch = {
+    adminOtpRequired: false,
+    adminOtpVerified: true,
+    adminOtpVerifiedAt: stamp,
+    adminOtpCode: '',
+    adminOtpSalt: '',
+    adminOtpHash: '',
+    updatedAtMs: ms,
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'PATCH', consumePatch),
+    setDoc(
+      doc(db, 'buyerProfiles', uid),
+      { ...consumePatch, updatedAt: serverTimestamp() },
+      { merge: true }
+    )
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not verify code cleanly. Please retry.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[uid] = { ...(cache[uid] || { uid }), ...consumePatch };
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
+  return true;
+}
+
+export async function adminDeleteMultipleBuyersDoc(
+  buyers: BuyerProfile[],
+  allBuyerGmails: BuyerGmailRecord[]
+): Promise<number> {
+  if (!buyers.length) return 0;
+  const uidSet = new Set(buyers.map((b) => b.uid));
+  const ownGmails = allBuyerGmails.filter((g) => uidSet.has(g.buyerUid));
+  if (ownGmails.length > 0) {
+    await adminBulkUnassignBuyerGmailsBatch(ownGmails);
+  }
+  const ms = Date.now();
+  const rtdbPatch: Record<string, unknown> = {};
+  const delCache = readLocalCacheMap<number>(LS_BUYER_DELETED);
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+
+  for (const b of buyers) {
+    rtdbPatch[`buyerProfiles/${b.uid}`] = null;
+    rtdbPatch[`buyerProfilesDeleted/${b.uid}`] = ms;
+    delCache[b.uid] = ms;
+    delete cache[b.uid];
+  }
+  const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
+  let fsOk = true;
+  await Promise.all(
+    buyers.map((b) =>
+      deleteDoc(doc(db, 'buyerProfiles', b.uid)).catch(() => {
+        fsOk = false;
+      })
+    )
+  );
+  if (!rtOk && !fsOk) throw new Error('Could not delete buyer profiles.');
+  writeLocalCacheMap(LS_BUYER_DELETED, delCache);
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
+  return buyers.length;
+}
+
 /* ── Buyer Store Pricing & Payment Proof Orders (Dual RTDB + Firestore) ── */
 const LS_BUYER_STORE_CFG = 'oe_buyer_store_cfg_v1';
 const LS_BUYER_ORDERS = 'oe_buyer_orders_v1';
@@ -4186,8 +4323,8 @@ export const DEFAULT_BUYER_STORE_CONFIG: BuyerStoreConfig = {
   unitPriceInr: 25,
   minOrderQty: 5,
   maxOrderQty: 500,
-  upiId: 'sunnyroy@upi',
-  payeeName: 'Online Earning Desk',
+  upiId: '8544253547@fam',
+  payeeName: 'Sunny121521',
   paymentNote: 'Pay exact total via UPI and upload screenshot + UTR for instant Admin verification.',
   bankDetails: '',
 };

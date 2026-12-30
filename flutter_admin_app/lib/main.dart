@@ -1256,14 +1256,22 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   Map<String, Map<String, dynamic>> _fsBuyerProfiles = {};
   Map<String, Map<String, dynamic>> _rtdbBuyerGmails = {};
   Map<String, Map<String, dynamic>> _fsBuyerGmails = {};
+  Map<String, int> _rtdbBuyersDeleted = {};
+  Map<String, int> _rtdbGmailsUnassigned = {};
   final Set<String> _checkedPrivUids = {};
 
   void _emitMergedBuyerProfiles() {
     final merged = <String, Map<String, dynamic>>{};
-    _rtdbBuyerProfiles.forEach((k, v) => merged[k] = v);
+    _rtdbBuyerProfiles.forEach((k, v) {
+      final delMs = _rtdbBuyersDeleted[k] ?? 0;
+      final ms = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (delMs <= 0 || delMs < ms) merged[k] = v;
+    });
     _fsBuyerProfiles.forEach((k, v) {
-      final prev = merged[k];
+      final delMs = _rtdbBuyersDeleted[k] ?? 0;
       final fsMs = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (delMs > 0 && delMs >= fsMs) return;
+      final prev = merged[k];
       final rtMs = (prev?['updatedAtMs'] as num?)?.toInt() ?? 0;
       if (prev == null || fsMs >= rtMs) merged[k] = v;
     });
@@ -1272,10 +1280,16 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
 
   void _emitMergedBuyerGmails() {
     final merged = <String, Map<String, dynamic>>{};
-    _rtdbBuyerGmails.forEach((k, v) => merged[k] = v);
+    _rtdbBuyerGmails.forEach((k, v) {
+      final uMs = _rtdbGmailsUnassigned[k] ?? 0;
+      final ms = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (uMs <= 0 || uMs < ms) merged[k] = v;
+    });
     _fsBuyerGmails.forEach((k, v) {
-      final prev = merged[k];
+      final uMs = _rtdbGmailsUnassigned[k] ?? 0;
       final fsMs = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (uMs > 0 && uMs >= fsMs) return;
+      final prev = merged[k];
       final rtMs = (prev?['updatedAtMs'] as num?)?.toInt() ?? 0;
       if (prev == null || fsMs >= rtMs) merged[k] = v;
     });
@@ -1288,13 +1302,30 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
     try {
       final token = await widget.adminUser.getIdToken();
       final q = token != null && token.isNotEmpty ? '?auth=$token' : '';
-      final [pRes, gRes] = await Future.wait([
+      final [pRes, gRes, dRes, uRes] = await Future.wait([
         http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerProfiles.json$q')).timeout(const Duration(seconds: 8)),
         http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerGmails.json$q')).timeout(const Duration(seconds: 8)),
+        http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerProfilesDeleted.json$q')).timeout(const Duration(seconds: 8)),
+        http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerUnassigned.json$q')).timeout(const Duration(seconds: 8)),
       ]);
+      if (dRes.statusCode == 200) {
+        final dd = jsonDecode(dRes.body);
+        if (dd is Map && !dd.containsKey('error')) {
+          _rtdbBuyersDeleted = {for (final e in dd.entries) e.key.toString(): (e.value as num?)?.toInt() ?? 0};
+        }
+      }
+      if (uRes.statusCode == 200) {
+        final ud = jsonDecode(uRes.body);
+        if (ud is Map && !ud.containsKey('error')) {
+          _rtdbGmailsUnassigned = {for (final e in ud.entries) e.key.toString(): (e.value as num?)?.toInt() ?? 0};
+        }
+      }
       if (pRes.statusCode == 200) {
         final pd = jsonDecode(pRes.body);
-        if (pd is Map && !pd.containsKey('error')) {
+        if (pd == null) {
+          _rtdbBuyerProfiles = {};
+          _emitMergedBuyerProfiles();
+        } else if (pd is Map && !pd.containsKey('error')) {
           _rtdbBuyerProfiles = {
             for (final e in pd.entries)
               if (e.value is Map)
@@ -1305,7 +1336,10 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
       }
       if (gRes.statusCode == 200) {
         final gd = jsonDecode(gRes.body);
-        if (gd is Map && !gd.containsKey('error')) {
+        if (gd == null) {
+          _rtdbBuyerGmails = {};
+          _emitMergedBuyerGmails();
+        } else if (gd is Map && !gd.containsKey('error')) {
           _rtdbBuyerGmails = {
             for (final e in gd.entries)
               if (e.value is Map)

@@ -391,6 +391,12 @@ export interface BuyerProfile {
   buyerFacePreview?: string;
   buyerFaceSig?: number[];
   buyerFaceRegisteredAt?: string;
+  adminOtpRequired?: boolean;
+  adminOtpVerified?: boolean;
+  adminOtpVerifiedAt?: string;
+  adminOtpCode?: string;
+  adminOtpHash?: string;
+  adminOtpSalt?: string;
 }
 
 export interface BuyerGmailRecord {

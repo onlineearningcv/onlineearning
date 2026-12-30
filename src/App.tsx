@@ -67,6 +67,8 @@ import {
   adminBulkUnassignBuyerGmailsBatch,
   adminDeleteBuyerOrderDoc,
   adminDeleteBuyerProfileDoc,
+  adminDeleteMultipleBuyersDoc,
+  adminRegenerateBuyerOtpDoc,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
   adminDeleteTaskDoc,
@@ -96,6 +98,7 @@ import {
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminVerifyReferralBonusBatch,
+  verifyBuyerOneTimeAdminCodeDoc,
   adminWarnUserDoc,
   createAffiliateVideoDoc,
   createComplaintDoc,
@@ -1367,6 +1370,36 @@ export default function App() {
     }
   };
 
+  const handleAdminDeleteAllBuyers = async (targets: BuyerProfile[]) => {
+    try {
+      const count = await adminDeleteMultipleBuyersDoc(targets, buyerGmails);
+      showToast(`${count} Buyer(s) deleted & all assigned Gmails returned to Pool!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete buyers.');
+    }
+  };
+
+  const handleAdminRegenerateBuyerOtp = async (uid: string) => {
+    try {
+      const code6 = await adminRegenerateBuyerOtpDoc(uid);
+      showToast(`Fresh 1-Time Admin Verification Code: ${code6}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not generate 1-time code.');
+    }
+  };
+
+  const handleVerifyBuyerOneTimeOtp = async (enteredCode: string): Promise<string | null> => {
+    if (!hydratedUser || !buyerProfile) return 'Buyer profile not loaded.';
+    try {
+      const ok = await verifyBuyerOneTimeAdminCodeDoc(hydratedUser.id, enteredCode, buyerProfile);
+      if (!ok) return '❌ Invalid One-Time Admin Verification Code. Check with Admin.';
+      showToast('🔐 One-Time Admin Verification Code verified!');
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Verification failed.';
+    }
+  };
+
   const handleSubmitBuyerOrder = async (payload: {
     qtyRequested: number;
     utrNumber: string;
@@ -1608,6 +1641,7 @@ export default function App() {
           onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
           onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
           onSubmitBuyerOrder={handleSubmitBuyerOrder}
+          onVerifyBuyerAdminOtp={handleVerifyBuyerOneTimeOtp}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
           onMarkMobileVerified={handleMarkMobileVerified}
@@ -1719,6 +1753,8 @@ export default function App() {
           onTransferBuyerGmails={handleAdminTransferBuyerGmails}
           onUpdateBuyerControls={handleAdminUpdateBuyerControls}
           onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
+          onDeleteAllBuyers={handleAdminDeleteAllBuyers}
+          onRegenerateBuyerOtp={handleAdminRegenerateBuyerOtp}
           onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
           onApproveBuyerOrder={handleAdminApproveBuyerOrder}
           onRejectBuyerOrder={handleAdminRejectBuyerOrder}

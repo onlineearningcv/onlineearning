@@ -133,6 +133,8 @@ interface AdminDeskProps {
     }
   ) => Promise<void>;
   onDeleteBuyerProfile?: (uid: string) => Promise<void>;
+  onDeleteAllBuyers?: (targets: BuyerProfile[]) => Promise<void>;
+  onRegenerateBuyerOtp?: (uid: string) => Promise<void>;
   onSaveBuyerStoreConfig?: (cfg: BuyerStoreConfig) => Promise<void>;
   onApproveBuyerOrder?: (
     order: BuyerOrderRecord,
@@ -231,6 +233,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onTransferBuyerGmails,
     onUpdateBuyerControls,
     onDeleteBuyerProfile,
+    onDeleteAllBuyers,
+    onRegenerateBuyerOtp,
     onSaveBuyerStoreConfig,
     onApproveBuyerOrder,
     onRejectBuyerOrder,
@@ -3379,6 +3383,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               }
               onDeleteBuyerProfile={
                 onDeleteBuyerProfile || (async () => {})
+              }
+              onDeleteAllBuyers={
+                onDeleteAllBuyers || (async () => {})
+              }
+              onRegenerateBuyerOtp={
+                onRegenerateBuyerOtp || (async () => {})
               }
               onToast={onToast}
             />

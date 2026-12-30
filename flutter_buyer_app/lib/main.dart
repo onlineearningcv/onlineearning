@@ -582,6 +582,20 @@ class _BuyerAccessGateState extends State<_BuyerAccessGate> {
           );
         }
 
+        // Gate 1C: One-Time Admin Verification Code
+        final needsAdminOtp = data['adminOtpVerified'] != true &&
+            (data['adminOtpRequired'] != false ||
+                (data['adminOtpHash'] ?? '').toString().isNotEmpty ||
+                (data['adminOtpCode'] ?? '').toString().isNotEmpty);
+        if (needsAdminOtp) {
+          return BuyerAdminOtpGate(
+            uid: widget.user.uid,
+            profile: data,
+            onVerified: () => setState(() {}),
+            onLogout: () => FirebaseAuth.instance.signOut(),
+          );
+        }
+
         // Gate 2: 12-Digit Buyer Security Code
         if (!_pinUnlocked) {
           return Buyer12DigitAuthGate(
