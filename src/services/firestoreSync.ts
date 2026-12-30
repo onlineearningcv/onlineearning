@@ -2953,23 +2953,29 @@ export async function adminPushApkVersionsToRtdb(
   adminVersion: string,
   buyerVersion: string = PORTAL_CONFIG.buyerApkVersion
 ): Promise<{ firestoreOk: boolean; rtdbOk: boolean; rtdbStatus: number }> {
-  await setDoc(
-    doc(db, 'settings', 'portal'),
-    {
-      appVersion: clampStr(PORTAL_CONFIG.appVersion, 24),
-      userApkVersion: clampStr(userVersion, 24),
-      adminApkVersion: clampStr(adminVersion, 24),
-      buyerApkVersion: clampStr(buyerVersion, 24),
-      versionEpoch: PORTAL_CONFIG.versionEpoch,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  let firestoreOk = false;
+  try {
+    await setDoc(
+      doc(db, 'settings', 'portal'),
+      {
+        appVersion: clampStr(PORTAL_CONFIG.appVersion, 24),
+        userApkVersion: clampStr(userVersion, 24),
+        adminApkVersion: clampStr(adminVersion, 24),
+        buyerApkVersion: clampStr(buyerVersion, 24),
+        versionEpoch: PORTAL_CONFIG.versionEpoch,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    firestoreOk = true;
+  } catch {
+    firestoreOk = false;
+  }
 
   const token = await auth.currentUser?.getIdToken();
   const q = token ? `?auth=${encodeURIComponent(token)}` : '';
   const base = 'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
-  const [uRes, aRes] = await Promise.all([
+  const [uRes, aRes, bRes] = await Promise.all([
     fetch(`${base}/appVersion.json${q}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -2985,7 +2991,7 @@ export async function adminPushApkVersionsToRtdb(
       body: JSON.stringify({
         version: clampStr(adminVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
-        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Native OTA Updater, Batched Recycle Bin, Face Compare & VPN/MAC Audit.`,
+        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Full Buyer Control System, Native OTA Updater & Face Compare.`,
       }),
     }).catch(() => null),
     fetch(`${base}/buyerAppVersion.json${q}`, {
@@ -2994,13 +3000,13 @@ export async function adminPushApkVersionsToRtdb(
       body: JSON.stringify({
         version: clampStr(buyerVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
-        notes: `Buyer APK Update ${clampStr(buyerVersion, 24)} available with Copy-Only Vault, 12-Digit Auth & Face Security.`,
+        notes: `Buyer APK Update ${clampStr(buyerVersion, 24)} available with Copy-Only Vault, 12-Digit Auth & Admin Lock Controls.`,
       }),
     }).catch(() => null),
   ]);
   return {
-    firestoreOk: true,
-    rtdbOk: Boolean(uRes?.ok && aRes?.ok),
+    firestoreOk,
+    rtdbOk: Boolean(uRes?.ok && aRes?.ok && bRes?.ok),
     rtdbStatus: uRes?.status ?? 0,
   };
 }
@@ -3318,7 +3324,82 @@ export async function recordAdminBiometricUnlock(
   }
 }
 
-/* ── Gmail Buyer System (Web Portal) ── */
+/* ── Gmail Buyer System (Dual Firestore + RTDB Mirror so Quota/Rules never lose data) ── */
+const RTDB_PLATFORM_BASE =
+  'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app/earningPlatform';
+const LS_BUYER_PROFILES = 'oe_admin_buyer_profiles_v1';
+const LS_BUYER_GMAILS = 'oe_admin_buyer_gmails_v1';
+
+const buyerListeners = new Set<() => void>();
+function notifyBuyerSyncListeners() {
+  buyerListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
+}
+
+async function getRtdbAuthQuery(): Promise<string> {
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    return token ? `?auth=${encodeURIComponent(token)}` : '';
+  } catch {
+    return '';
+  }
+}
+
+async function rtdbFetchJson<T>(pathSuffix: string): Promise<T | null> {
+  try {
+    const q = await getRtdbAuthQuery();
+    const res = await fetch(`${RTDB_PLATFORM_BASE}/${pathSuffix}.json${q}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || (typeof data === 'object' && 'error' in data)) return null;
+    return data as T;
+  } catch {
+    return null;
+  }
+}
+
+async function rtdbRequestJson(
+  pathSuffix: string,
+  method: 'PUT' | 'PATCH' | 'DELETE',
+  body?: unknown
+): Promise<boolean> {
+  try {
+    const q = await getRtdbAuthQuery();
+    const res = await fetch(`${RTDB_PLATFORM_BASE}/${pathSuffix}.json${q}`, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function readLocalCacheMap<T>(key: string): Record<string, T> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalCacheMap<T>(key: string, map: Record<string, T>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfile {
   const raw = String(x.status || 'Pending');
   const status: BuyerStatus =
@@ -3351,27 +3432,115 @@ export function subscribeBuyerProfile(
   uid: string,
   onData: (profile: BuyerProfile | null) => void
 ) {
-  return onSnapshot(
+  let active = true;
+  let fsRaw: Record<string, unknown> | null = null;
+  let rtdbRaw: Record<string, unknown> | null = null;
+
+  const emit = () => {
+    if (!active) return;
+    const fsMs = Number(fsRaw?.updatedAtMs || 0);
+    const rtMs = Number(rtdbRaw?.updatedAtMs || 0);
+    const chosen = rtMs > fsMs ? rtdbRaw : fsRaw || rtdbRaw;
+    if (!chosen) {
+      const cached = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES)[uid];
+      onData(cached ? mapBuyerProfileDoc(uid, cached) : null);
+      return;
+    }
+    const allCache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+    allCache[uid] = chosen;
+    writeLocalCacheMap(LS_BUYER_PROFILES, allCache);
+    onData(mapBuyerProfileDoc(uid, chosen));
+  };
+
+  const pullRtdb = () => {
+    rtdbFetchJson<Record<string, unknown>>(`buyerProfiles/${uid}`).then((d) => {
+      if (!active) return;
+      if (d) {
+        rtdbRaw = d;
+        emit();
+      }
+    });
+  };
+
+  pullRtdb();
+  const unsubFs = onSnapshot(
     doc(db, 'buyerProfiles', uid),
     (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
-      }
-      onData(mapBuyerProfileDoc(snap.id, snap.data() as Record<string, unknown>));
+      fsRaw = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      emit();
     },
-    () => onData(null)
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.GET, `buyerProfiles/${uid}`);
+      pullRtdb();
+    }
   );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    buyerListeners.delete(pullRtdb);
+    unsubFs();
+  };
 }
 
 export function subscribeAllBuyerProfilesAdmin(onData: (items: BuyerProfile[]) => void) {
-  return onSnapshot(
+  let active = true;
+  let fsMap: Record<string, Record<string, unknown>> = {};
+  let rtdbMap: Record<string, Record<string, unknown>> = {};
+
+  const emit = () => {
+    if (!active) return;
+    const merged: Record<string, Record<string, unknown>> = {};
+    const cached = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+    // Use cache only if neither remote source has populated yet
+    if (Object.keys(fsMap).length === 0 && Object.keys(rtdbMap).length === 0) {
+      const list = Object.entries(cached).map(([id, v]) => mapBuyerProfileDoc(id, v));
+      if (list.length > 0) onData(list);
+    }
+    for (const [id, v] of Object.entries(rtdbMap)) merged[id] = v;
+    for (const [id, v] of Object.entries(fsMap)) {
+      const prev = merged[id];
+      const fsMs = Number(v.updatedAtMs || 0);
+      const rtMs = Number(prev?.updatedAtMs || 0);
+      if (!prev || fsMs >= rtMs) merged[id] = v;
+    }
+    writeLocalCacheMap(LS_BUYER_PROFILES, merged);
+    onData(Object.entries(merged).map(([id, v]) => mapBuyerProfileDoc(id, v)));
+  };
+
+  const pullRtdb = () => {
+    rtdbFetchJson<Record<string, Record<string, unknown>>>('buyerProfiles').then((d) => {
+      if (!active) return;
+      if (d && typeof d === 'object') {
+        rtdbMap = d;
+        emit();
+      } else if (d === null && Object.keys(fsMap).length === 0) {
+        emit();
+      }
+    });
+  };
+
+  pullRtdb();
+  const poll = window.setInterval(pullRtdb, 15000);
+  const unsubFs = onSnapshot(
     query(collection(db, 'buyerProfiles'), limit(300)),
     (snap) => {
-      onData(snap.docs.map((d) => mapBuyerProfileDoc(d.id, d.data() as Record<string, unknown>)));
+      const next: Record<string, Record<string, unknown>> = {};
+      for (const d of snap.docs) next[d.id] = d.data() as Record<string, unknown>;
+      fsMap = next;
+      emit();
     },
-    () => onData([])
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.LIST, 'buyerProfiles/admin');
+      pullRtdb();
+    }
   );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    window.clearInterval(poll);
+    buyerListeners.delete(pullRtdb);
+    unsubFs();
+  };
 }
 
 export function subscribeBuyerGmails(
@@ -3379,31 +3548,87 @@ export function subscribeBuyerGmails(
   isAdmin: boolean,
   onData: (items: BuyerGmailRecord[]) => void
 ) {
+  let active = true;
+  let fsMap: Record<string, Record<string, unknown>> = {};
+  let rtdbMap: Record<string, Record<string, unknown>> = {};
+
+  const toRecord = (id: string, x: Record<string, unknown>): BuyerGmailRecord => ({
+    id,
+    buyerUid: String(x.buyerUid || ''),
+    submissionId: String(x.submissionId || ''),
+    seqNo: Number(x.seqNo ?? 0),
+    email: String(x.email || ''),
+    password: String(x.password || ''),
+    assignedAt: String(x.assignedAt || ''),
+  });
+
+  const emit = () => {
+    if (!active) return;
+    const merged: Record<string, Record<string, unknown>> = {};
+    for (const [id, v] of Object.entries(rtdbMap)) merged[id] = v;
+    for (const [id, v] of Object.entries(fsMap)) {
+      const prev = merged[id];
+      const fsMs = Number(v.updatedAtMs || 0);
+      const rtMs = Number(prev?.updatedAtMs || 0);
+      if (!prev || fsMs >= rtMs) merged[id] = v;
+    }
+    if (isAdmin) writeLocalCacheMap(LS_BUYER_GMAILS, merged);
+    const list = Object.entries(merged)
+      .map(([id, v]) => toRecord(id, v))
+      .filter((g) => isAdmin || g.buyerUid === uid)
+      .sort((a, b) => a.seqNo - b.seqNo);
+    onData(list);
+  };
+
+  const pullRtdb = () => {
+    const suffix = isAdmin
+      ? 'buyerGmails'
+      : `buyerGmails?orderBy="buyerUid"&equalTo="${encodeURIComponent(uid)}"`;
+    const run = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const sep = suffix.includes('?') ? '&' : '?';
+        const q = token ? `${sep}auth=${encodeURIComponent(token)}` : '';
+        const res = await fetch(`${RTDB_PLATFORM_BASE}/${suffix}.json${q}`);
+        if (!res.ok || !active) return;
+        const d = await res.json();
+        if (d && typeof d === 'object' && !('error' in d)) {
+          rtdbMap = d as Record<string, Record<string, unknown>>;
+          emit();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void run();
+  };
+
+  pullRtdb();
+  const poll = window.setInterval(pullRtdb, 15000);
   const q = isAdmin
     ? query(collection(db, 'buyerGmails'), limit(1000))
     : query(collection(db, 'buyerGmails'), where('buyerUid', '==', uid), limit(500));
 
-  return onSnapshot(
+  const unsubFs = onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs
-        .map((d) => {
-          const x = d.data();
-          return {
-            id: d.id,
-            buyerUid: String(x.buyerUid || ''),
-            submissionId: String(x.submissionId || ''),
-            seqNo: Number(x.seqNo ?? 0),
-            email: String(x.email || ''),
-            password: String(x.password || ''),
-            assignedAt: String(x.assignedAt || ''),
-          };
-        })
-        .sort((a, b) => a.seqNo - b.seqNo);
-      onData(list);
+      const next: Record<string, Record<string, unknown>> = {};
+      for (const d of snap.docs) next[d.id] = d.data() as Record<string, unknown>;
+      fsMap = next;
+      emit();
     },
-    () => onData([])
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.LIST, 'buyerGmails');
+      pullRtdb();
+    }
   );
+  buyerListeners.add(pullRtdb);
+  return () => {
+    active = false;
+    window.clearInterval(poll);
+    buyerListeners.delete(pullRtdb);
+    unsubFs();
+  };
 }
 
 export async function requestBuyerUpgradeDoc(
@@ -3412,7 +3637,8 @@ export async function requestBuyerUpgradeDoc(
   note: string
 ): Promise<void> {
   const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
-  await setDoc(doc(db, 'buyerProfiles', user.id), {
+  const ms = Date.now();
+  const rtdbBody = {
     uid: user.id,
     userName: clampStr(user.name, 80),
     userEmail: clampStr(user.email, 160),
@@ -3424,18 +3650,42 @@ export async function requestBuyerUpgradeDoc(
     requestedAt: nowLabel(),
     note: clampStr(note, 200),
     assignedCount: 0,
-    updatedAt: serverTimestamp(),
-  });
+    updatedAtMs: ms,
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${user.id}`, 'PUT', rtdbBody),
+    setDoc(doc(db, 'buyerProfiles', user.id), { ...rtdbBody, updatedAt: serverTimestamp() })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) {
+    throw new Error('Could not save buyer request (Firestore quota or database rules blocked).');
+  }
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[user.id] = rtdbBody;
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
 }
 
 export async function saveBuyer12DigitPinDoc(uid: string, pin12: string): Promise<void> {
   const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
-  await updateDoc(doc(db, 'buyerProfiles', uid), {
+  const patch = {
     pinConfigured: true,
     pinSalt,
     pinHash,
-    updatedAt: serverTimestamp(),
-  });
+    updatedAtMs: Date.now(),
+  };
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'PATCH', patch),
+    updateDoc(doc(db, 'buyerProfiles', uid), { ...patch, updatedAt: serverTimestamp() })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not save 12-digit buyer PIN.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[uid] = { ...(cache[uid] || { uid }), ...patch };
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
 }
 
 export async function adminReviewOrPromoteBuyerDoc(payload: {
@@ -3444,30 +3694,60 @@ export async function adminReviewOrPromoteBuyerDoc(payload: {
   note?: string;
 }): Promise<void> {
   const stamp = nowLabel();
-  const ref = doc(db, 'buyerProfiles', payload.targetUser.uid);
-  const existing = await getDoc(ref);
-  if (!existing.exists()) {
-    await setDoc(ref, {
-      uid: payload.targetUser.uid,
-      userName: clampStr(payload.targetUser.name, 80),
-      userEmail: clampStr(payload.targetUser.email, 160),
-      userPhone: clampStr(payload.targetUser.phone, 24),
-      status: payload.status,
-      pinConfigured: false,
-      requestedAt: stamp,
-      ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
-      ...(payload.note ? { note: clampStr(payload.note, 200) } : {}),
-      assignedCount: 0,
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    await updateDoc(ref, {
-      status: payload.status,
-      ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
-      ...(payload.note !== undefined ? { note: clampStr(payload.note, 200) } : {}),
-      updatedAt: serverTimestamp(),
-    });
+  const ms = Date.now();
+  const uid = payload.targetUser.uid;
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  let existingData: Record<string, unknown> | null = cache[uid] || null;
+  if (!existingData) {
+    existingData = await rtdbFetchJson<Record<string, unknown>>(`buyerProfiles/${uid}`);
   }
+  if (!existingData) {
+    try {
+      const snap = await getDoc(doc(db, 'buyerProfiles', uid));
+      if (snap.exists()) existingData = snap.data() as Record<string, unknown>;
+    } catch {
+      // ignore if Firestore quota hit
+    }
+  }
+
+  const nextObj: Record<string, unknown> = existingData
+    ? {
+        ...existingData,
+        uid,
+        userName: existingData.userName || clampStr(payload.targetUser.name, 80),
+        userEmail: existingData.userEmail || clampStr(payload.targetUser.email, 160),
+        userPhone: existingData.userPhone || clampStr(payload.targetUser.phone, 24),
+        status: payload.status,
+        ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
+        ...(payload.note !== undefined ? { note: clampStr(payload.note, 200) } : {}),
+        updatedAtMs: ms,
+      }
+    : {
+        uid,
+        userName: clampStr(payload.targetUser.name, 80),
+        userEmail: clampStr(payload.targetUser.email, 160),
+        userPhone: clampStr(payload.targetUser.phone, 24),
+        status: payload.status,
+        pinConfigured: false,
+        requestedAt: stamp,
+        ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
+        ...(payload.note ? { note: clampStr(payload.note, 200) } : {}),
+        assignedCount: 0,
+        updatedAtMs: ms,
+      };
+
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'PATCH', nextObj),
+    setDoc(doc(db, 'buyerProfiles', uid), { ...nextObj, updatedAt: serverTimestamp() }, { merge: true })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) {
+    throw new Error('Buyer approve failed: Firestore quota full & RTDB rules not published.');
+  }
+  cache[uid] = nextObj;
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
 }
 
 export async function adminAssignGmailsToBuyerBatch(
@@ -3481,24 +3761,35 @@ export async function adminAssignGmailsToBuyerBatch(
   if (!eligible.length) return 0;
 
   const stamp = nowLabel();
+  const ms = Date.now();
   let seq = startSeq;
-  // Chunk at 200 items per Firestore batch (<= 400 writes + profile update) to stay below the 500-op limit
+  const rtdbPatch: Record<string, unknown> = {};
+  const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+
   const CHUNK_SIZE = 200;
+  let fsOk = true;
   for (let i = 0; i < eligible.length; i += CHUNK_SIZE) {
     const chunk = eligible.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
     for (const sub of chunk) {
       seq += 1;
       const itemId = `BG-${buyer.uid}-${sub.id}`;
-      batch.set(doc(db, 'buyerGmails', itemId), {
+      const record = {
         buyerUid: buyer.uid,
         submissionId: sub.id,
         seqNo: seq,
         email: clampStr(sub.submittedEmail || '', 160),
         password: clampStr(sub.submittedPassword || '', 120),
         assignedAt: stamp,
-        assignedAtServer: serverTimestamp(),
-      });
+        updatedAtMs: ms,
+      };
+      rtdbPatch[`buyerGmails/${itemId}`] = record;
+      rtdbPatch[`submissions/${sub.id}/soldToBuyerUid`] = buyer.uid;
+      rtdbPatch[`submissions/${sub.id}/soldToBuyerName`] = clampStr(buyer.userName, 80);
+      rtdbPatch[`submissions/${sub.id}/soldAt`] = stamp;
+      cacheGmails[itemId] = record;
+
+      batch.set(doc(db, 'buyerGmails', itemId), { ...record, assignedAtServer: serverTimestamp() });
       batch.set(
         doc(db, 'submissions', sub.id),
         {
@@ -3511,33 +3802,84 @@ export async function adminAssignGmailsToBuyerBatch(
       );
     }
     if (i + CHUNK_SIZE >= eligible.length) {
+      rtdbPatch[`buyerProfiles/${buyer.uid}/assignedCount`] = seq;
+      rtdbPatch[`buyerProfiles/${buyer.uid}/updatedAtMs`] = ms;
       batch.set(
         doc(db, 'buyerProfiles', buyer.uid),
-        {
-          assignedCount: seq,
-          updatedAt: serverTimestamp(),
-        },
+        { assignedCount: seq, updatedAtMs: ms, updatedAt: serverTimestamp() },
         { merge: true }
       );
     }
-    await batch.commit();
+    await batch.commit().catch(() => {
+      fsOk = false;
+    });
   }
+  const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
+  if (!rtOk && !fsOk) {
+    throw new Error('Could not assign Gmails (Firestore quota & RTDB rules blocked).');
+  }
+  writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
+  const cacheProfiles = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  if (cacheProfiles[buyer.uid]) {
+    cacheProfiles[buyer.uid] = { ...cacheProfiles[buyer.uid], assignedCount: seq, updatedAtMs: ms };
+    writeLocalCacheMap(LS_BUYER_PROFILES, cacheProfiles);
+  }
+  notifyBuyerSyncListeners();
   return eligible.length;
 }
 
 async function recalcBuyerAssignedCount(buyerUid: string): Promise<void> {
-  const snap = await getDocs(query(collection(db, 'buyerGmails'), where('buyerUid', '==', buyerUid)));
-  await setDoc(
-    doc(db, 'buyerProfiles', buyerUid),
-    {
-      assignedCount: snap.size,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  ).catch(() => {});
+  const ms = Date.now();
+  let count: number | null = null;
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const q = token ? `&auth=${encodeURIComponent(token)}` : '';
+    const res = await fetch(
+      `${RTDB_PLATFORM_BASE}/buyerGmails.json?orderBy="buyerUid"&equalTo="${encodeURIComponent(buyerUid)}"${q}`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data === 'object' && !('error' in data)) {
+        count = Object.keys(data).length;
+      } else if (data === null) {
+        count = 0;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  if (count === null) {
+    try {
+      const snap = await getDocs(query(collection(db, 'buyerGmails'), where('buyerUid', '==', buyerUid)));
+      count = snap.size;
+    } catch {
+      return;
+    }
+  }
+  await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${buyerUid}`, 'PATCH', { assignedCount: count, updatedAtMs: ms }),
+    setDoc(
+      doc(db, 'buyerProfiles', buyerUid),
+      { assignedCount: count, updatedAtMs: ms, updatedAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
+  const cacheProfiles = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  if (cacheProfiles[buyerUid]) {
+    cacheProfiles[buyerUid] = { ...cacheProfiles[buyerUid], assignedCount: count, updatedAtMs: ms };
+    writeLocalCacheMap(LS_BUYER_PROFILES, cacheProfiles);
+  }
 }
 
 export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Promise<void> {
+  const rtdbPatch: Record<string, unknown> = {};
+  rtdbPatch[`buyerGmails/${item.id}`] = null;
+  if (item.submissionId) {
+    rtdbPatch[`submissions/${item.submissionId}/soldToBuyerUid`] = '';
+    rtdbPatch[`submissions/${item.submissionId}/soldToBuyerName`] = '';
+    rtdbPatch[`submissions/${item.submissionId}/soldAt`] = '';
+  }
+
   const batch = writeBatch(db);
   batch.delete(doc(db, 'buyerGmails', item.id));
   if (item.submissionId) {
@@ -3552,10 +3894,18 @@ export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Prom
       { merge: true }
     );
   }
-  await batch.commit();
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson('', 'PATCH', rtdbPatch),
+    batch.commit().then(() => true).catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not unassign Gmail.');
+  const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  delete cacheGmails[item.id];
+  writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   if (item.buyerUid) {
     await recalcBuyerAssignedCount(item.buyerUid);
   }
+  notifyBuyerSyncListeners();
 }
 
 export async function adminBulkUnassignBuyerGmailsBatch(
@@ -3564,13 +3914,22 @@ export async function adminBulkUnassignBuyerGmailsBatch(
   if (!items.length) return 0;
   const CHUNK_SIZE = 200;
   const touchedBuyers = new Set<string>();
+  const rtdbPatch: Record<string, unknown> = {};
+  const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  let fsOk = true;
+
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
     const chunk = items.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
     for (const item of chunk) {
       if (item.buyerUid) touchedBuyers.add(item.buyerUid);
+      rtdbPatch[`buyerGmails/${item.id}`] = null;
+      delete cacheGmails[item.id];
       batch.delete(doc(db, 'buyerGmails', item.id));
       if (item.submissionId) {
+        rtdbPatch[`submissions/${item.submissionId}/soldToBuyerUid`] = '';
+        rtdbPatch[`submissions/${item.submissionId}/soldToBuyerName`] = '';
+        rtdbPatch[`submissions/${item.submissionId}/soldAt`] = '';
         batch.set(
           doc(db, 'submissions', item.submissionId),
           {
@@ -3583,11 +3942,17 @@ export async function adminBulkUnassignBuyerGmailsBatch(
         );
       }
     }
-    await batch.commit();
+    await batch.commit().catch(() => {
+      fsOk = false;
+    });
   }
+  const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
+  if (!rtOk && !fsOk) throw new Error('Bulk unassign failed.');
+  writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   for (const uid of touchedBuyers) {
     await recalcBuyerAssignedCount(uid);
   }
+  notifyBuyerSyncListeners();
   return items.length;
 }
 
@@ -3598,9 +3963,13 @@ export async function adminTransferBuyerGmailsBatch(
 ): Promise<number> {
   if (!items.length) return 0;
   const stamp = nowLabel();
+  const ms = Date.now();
   let seq = startSeq;
-  const CHUNK_SIZE = 160; // up to 3 ops per item (delete old + create new + submission update)
+  const CHUNK_SIZE = 160;
   const sourceUids = new Set<string>();
+  const rtdbPatch: Record<string, unknown> = {};
+  const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+  let fsOk = true;
 
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
     const chunk = items.slice(i, i + CHUNK_SIZE);
@@ -3612,17 +3981,26 @@ export async function adminTransferBuyerGmailsBatch(
       const newItemId = item.submissionId
         ? `BG-${toBuyer.uid}-${item.submissionId}`
         : `BG-${toBuyer.uid}-${Date.now()}-${seq}`;
-      batch.delete(doc(db, 'buyerGmails', item.id));
-      batch.set(doc(db, 'buyerGmails', newItemId), {
+      const record = {
         buyerUid: toBuyer.uid,
         submissionId: item.submissionId || '',
         seqNo: seq,
         email: clampStr(item.email, 160),
         password: clampStr(item.password, 120),
         assignedAt: stamp,
-        assignedAtServer: serverTimestamp(),
-      });
+        updatedAtMs: ms,
+      };
+      rtdbPatch[`buyerGmails/${item.id}`] = null;
+      rtdbPatch[`buyerGmails/${newItemId}`] = record;
+      delete cacheGmails[item.id];
+      cacheGmails[newItemId] = record;
+
+      batch.delete(doc(db, 'buyerGmails', item.id));
+      batch.set(doc(db, 'buyerGmails', newItemId), { ...record, assignedAtServer: serverTimestamp() });
       if (item.submissionId) {
+        rtdbPatch[`submissions/${item.submissionId}/soldToBuyerUid`] = toBuyer.uid;
+        rtdbPatch[`submissions/${item.submissionId}/soldToBuyerName`] = clampStr(toBuyer.userName, 80);
+        rtdbPatch[`submissions/${item.submissionId}/soldAt`] = stamp;
         batch.set(
           doc(db, 'submissions', item.submissionId),
           {
@@ -3635,12 +4013,18 @@ export async function adminTransferBuyerGmailsBatch(
         );
       }
     }
-    await batch.commit();
+    await batch.commit().catch(() => {
+      fsOk = false;
+    });
   }
+  const rtOk = await rtdbRequestJson('', 'PATCH', rtdbPatch);
+  if (!rtOk && !fsOk) throw new Error('Transfer failed.');
+  writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
   await recalcBuyerAssignedCount(toBuyer.uid);
   for (const uid of sourceUids) {
     await recalcBuyerAssignedCount(uid);
   }
+  notifyBuyerSyncListeners();
   return items.length;
 }
 
@@ -3655,8 +4039,9 @@ export async function adminUpdateBuyerControlsDoc(
     resetFace?: boolean;
   }
 ): Promise<void> {
+  const ms = Date.now();
   const payload: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
+    updatedAtMs: ms,
   };
   if (patch.status !== undefined) {
     payload.status = patch.status;
@@ -3685,7 +4070,17 @@ export async function adminUpdateBuyerControlsDoc(
     payload.buyerFaceSig = [];
     payload.buyerFaceRegisteredAt = '';
   }
-  await setDoc(doc(db, 'buyerProfiles', uid), payload, { merge: true });
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'PATCH', payload),
+    setDoc(doc(db, 'buyerProfiles', uid), { ...payload, updatedAt: serverTimestamp() }, { merge: true })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not update buyer controls.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  cache[uid] = { ...(cache[uid] || { uid }), ...payload };
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
 }
 
 export async function adminDeleteBuyerProfileDoc(
@@ -3696,5 +4091,13 @@ export async function adminDeleteBuyerProfileDoc(
   if (ownItems.length > 0) {
     await adminBulkUnassignBuyerGmailsBatch(ownItems);
   }
-  await deleteDoc(doc(db, 'buyerProfiles', uid));
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`buyerProfiles/${uid}`, 'DELETE'),
+    deleteDoc(doc(db, 'buyerProfiles', uid)).then(() => true).catch(() => false),
+  ]);
+  if (!rtOk && !fsOk) throw new Error('Could not delete buyer profile.');
+  const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_PROFILES);
+  delete cache[uid];
+  writeLocalCacheMap(LS_BUYER_PROFILES, cache);
+  notifyBuyerSyncListeners();
 }

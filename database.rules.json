@@ -114,6 +114,22 @@
             ".write": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
           }
         }
+      },
+      "buyerProfiles": {
+        ".read": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$uid": {
+          ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+          ".write": "auth != null && ((auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true) || (auth.uid === $uid && (!data.exists() ? (newData.child('status').val() === 'Pending' && newData.child('uid').val() === auth.uid) : newData.child('status').val() === data.child('status').val())))"
+        }
+      },
+      "buyerGmails": {
+        ".indexOn": ["buyerUid"],
+        ".read": "auth != null && ((query.orderByChild === 'buyerUid' && query.equalTo === auth.uid) || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true",
+        "$itemId": {
+          ".read": "auth != null && (data.child('buyerUid').val() === auth.uid || (auth.token.email === 'sunnyroy121521@gmail.com' && auth.token.email_verified === true))"
+        }
       }
     }
   }

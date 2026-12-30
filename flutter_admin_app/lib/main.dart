@@ -14,6 +14,7 @@ import 'firebase_options.dart';
 import 'face_verify.dart';
 import 'security_guard.dart';
 import 'admin_vault_and_bonus.dart';
+import 'admin_buyer_control.dart';
 
 const int kAdminVersionEpoch = 3;
 
@@ -1187,6 +1188,7 @@ enum AdminSection {
   tasks,
   referrals,
   bonuses,
+  buyers,
   flags,
   warnings,
   tickets,
@@ -1227,6 +1229,8 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   List<Map<String, dynamic>> _bonusClaims = [];
   List<Map<String, dynamic>> _notices = [];
   List<Map<String, dynamic>> _recycleBin = [];
+  List<Map<String, dynamic>> _buyerProfiles = [];
+  List<Map<String, dynamic>> _buyerGmails = [];
   Map<String, dynamic> _portalSettings = {};
 
   @override
@@ -1248,7 +1252,70 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   List<Map<String, dynamic>> _fsWithdrawals = [];
   List<Map<String, dynamic>> _rtdbSubmissions = [];
   List<Map<String, dynamic>> _fsSubmissions = [];
+  Map<String, Map<String, dynamic>> _rtdbBuyerProfiles = {};
+  Map<String, Map<String, dynamic>> _fsBuyerProfiles = {};
+  Map<String, Map<String, dynamic>> _rtdbBuyerGmails = {};
+  Map<String, Map<String, dynamic>> _fsBuyerGmails = {};
   final Set<String> _checkedPrivUids = {};
+
+  void _emitMergedBuyerProfiles() {
+    final merged = <String, Map<String, dynamic>>{};
+    _rtdbBuyerProfiles.forEach((k, v) => merged[k] = v);
+    _fsBuyerProfiles.forEach((k, v) {
+      final prev = merged[k];
+      final fsMs = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      final rtMs = (prev?['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (prev == null || fsMs >= rtMs) merged[k] = v;
+    });
+    if (mounted) setState(() => _buyerProfiles = merged.values.toList());
+  }
+
+  void _emitMergedBuyerGmails() {
+    final merged = <String, Map<String, dynamic>>{};
+    _rtdbBuyerGmails.forEach((k, v) => merged[k] = v);
+    _fsBuyerGmails.forEach((k, v) {
+      final prev = merged[k];
+      final fsMs = (v['updatedAtMs'] as num?)?.toInt() ?? 0;
+      final rtMs = (prev?['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (prev == null || fsMs >= rtMs) merged[k] = v;
+    });
+    final list = merged.values.toList()
+      ..sort((a, b) => ((a['seqNo'] as num?)?.toInt() ?? 0).compareTo((b['seqNo'] as num?)?.toInt() ?? 0));
+    if (mounted) setState(() => _buyerGmails = list);
+  }
+
+  Future<void> _fetchRtdbBuyers() async {
+    try {
+      final token = await widget.adminUser.getIdToken();
+      final q = token != null && token.isNotEmpty ? '?auth=$token' : '';
+      final [pRes, gRes] = await Future.wait([
+        http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerProfiles.json$q')).timeout(const Duration(seconds: 8)),
+        http.get(Uri.parse('${AdminFirebaseOptions.rtdbBaseUrl}/earningPlatform/buyerGmails.json$q')).timeout(const Duration(seconds: 8)),
+      ]);
+      if (pRes.statusCode == 200) {
+        final pd = jsonDecode(pRes.body);
+        if (pd is Map && !pd.containsKey('error')) {
+          _rtdbBuyerProfiles = {
+            for (final e in pd.entries)
+              if (e.value is Map)
+                e.key.toString(): <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString(), 'uid': e.key.toString()}
+          };
+          _emitMergedBuyerProfiles();
+        }
+      }
+      if (gRes.statusCode == 200) {
+        final gd = jsonDecode(gRes.body);
+        if (gd is Map && !gd.containsKey('error')) {
+          _rtdbBuyerGmails = {
+            for (final e in gd.entries)
+              if (e.value is Map)
+                e.key.toString(): <String, dynamic>{...Map<String, dynamic>.from(e.value as Map), 'id': e.key.toString()}
+          };
+          _emitMergedBuyerGmails();
+        }
+      }
+    } catch (_) {}
+  }
 
   void _emitMergedSubmissions() {
     final map = <String, Map<String, dynamic>>{};
@@ -1344,7 +1411,20 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   void _bindLiveStreams() {
     _fetchRtdbSubmissions();
     _fetchRtdbWithdrawals();
+    _fetchRtdbBuyers();
     final db = FirebaseFirestore.instance;
+    _subs.add(db.collection('buyerProfiles').limit(300).snapshots().listen((snap) {
+      _fsBuyerProfiles = {
+        for (final d in snap.docs) d.id: <String, dynamic>{...d.data(), 'id': d.id, 'uid': d.id}
+      };
+      _emitMergedBuyerProfiles();
+    }, onError: (_) => _fetchRtdbBuyers()));
+    _subs.add(db.collection('buyerGmails').limit(1000).snapshots().listen((snap) {
+      _fsBuyerGmails = {
+        for (final d in snap.docs) d.id: <String, dynamic>{...d.data(), 'id': d.id}
+      };
+      _emitMergedBuyerGmails();
+    }, onError: (_) => _fetchRtdbBuyers()));
     _subs.add(db.collection('submissions').limit(2000).snapshots().listen((snap) {
       _fsSubmissions = snap.docs.map((d) => <String, dynamic>{...d.data(), 'id': d.id}).toList();
       _emitMergedSubmissions();
@@ -1488,6 +1568,8 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         return '3-Level Referral Tree';
       case AdminSection.bonuses:
         return 'Bonus Program & Claims';
+      case AdminSection.buyers:
+        return 'Buyer Control System';
       case AdminSection.flags:
         return 'Flags & Duplicates Tree';
       case AdminSection.warnings:
@@ -1634,6 +1716,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
     final warnedUsers = _users.where((u) => (u['adminWarning'] ?? '').toString().trim().isNotEmpty).length;
     final pendingRefCount = _referrals.where((r) => (r['bonusStatus'] ?? 'Pending').toString() == 'Pending').length;
     final pendingBonusCount = _bonusClaims.where((b) => (b['status'] ?? 'Pending').toString() == 'Pending').length;
+    final pendingBuyersCount = _buyerProfiles.where((b) => (b['status'] ?? '').toString() == 'Pending').length;
     return Drawer(
       backgroundColor: kCardSubtle,
       child: SafeArea(
@@ -1667,6 +1750,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
             _drawerTile(AdminSection.tasks, Icons.assignment, 'Task Manager (${_tasks.length})'),
             _drawerTile(AdminSection.referrals, Icons.account_tree_outlined, 'Referral Tree (3-Lvl)', badge: pendingRefCount, badgeColor: kEmerald),
             _drawerTile(AdminSection.bonuses, Icons.card_giftcard, 'Bonus Program', badge: pendingBonusCount, badgeColor: kAmber),
+            _drawerTile(AdminSection.buyers, Icons.shopping_bag, 'Buyers & Controls (${_buyerProfiles.length})', badge: pendingBuyersCount, badgeColor: kEmerald),
             const Divider(color: kBorderBlue, height: 18),
             _drawerTile(AdminSection.flags, Icons.account_tree, 'Flags & Duplicates Tree', badgeColor: kRose),
             _drawerTile(AdminSection.warnings, Icons.warning_amber, 'Warnings List', badge: warnedUsers, badgeColor: kAmber),
@@ -1749,6 +1833,14 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
         return AdminReferralTreeTab(referrals: _referrals, users: _users);
       case AdminSection.bonuses:
         return AdminBonusProgramTab(portalSettings: _portalSettings, users: _users, bonusClaims: _bonusClaims);
+      case AdminSection.buyers:
+        return AdminBuyerControlTab(
+          users: _users,
+          submissions: _submissions,
+          buyerProfiles: _buyerProfiles,
+          buyerGmails: _buyerGmails,
+          onRefreshRtdb: _fetchRtdbBuyers,
+        );
       case AdminSection.flags:
         return _FlagsTreeTab(users: _users, submissions: _submissions, withdrawals: _withdrawals);
       case AdminSection.warnings:

@@ -126,12 +126,18 @@ class _Buyer12DigitAuthGateState extends State<Buyer12DigitAuthGate> {
       final saltBytes = Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
       final pinSalt = base64Encode(saltBytes);
       final pinHash = sha256BuyerHex('$pinSalt:$_kBuyerVaultPepper:$c1');
-      await FirebaseFirestore.instance.collection('buyerProfiles').doc(widget.uid).update({
+      final patch = {
         'pinConfigured': true,
         'pinSalt': pinSalt,
         'pinHash': pinHash,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+      };
+      try {
+        await FirebaseFirestore.instance.collection('buyerProfiles').doc(widget.uid).set(
+          {...patch, 'updatedAt': FieldValue.serverTimestamp()},
+          SetOptions(merge: true),
+        );
+      } catch (_) {}
       widget.onUnlocked();
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not save code: $e');

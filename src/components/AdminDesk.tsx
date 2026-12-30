@@ -300,22 +300,33 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-admin-apk')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch('https://api.github.com/repos/onlineearningcv/onlineearning/releases/tags/latest-buyer-apk')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(async ([userRel, adminRel]: Array<{ body?: string; name?: string } | null>) => {
+      .then(async ([userRel, adminRel, buyerRel]: Array<{ body?: string; name?: string } | null>) => {
         if (!active) return;
         const userText = `${userRel?.name || ''} ${userRel?.body || ''}`;
         const adminText = `${adminRel?.name || ''} ${adminRel?.body || ''}`;
-        if (!userText.includes(targetUserVer) && !adminText.includes(targetAdminVer)) return;
-        await adminPushApkVersionsToRtdb(targetUserVer, targetAdminVer, targetBuyerVer);
+        const buyerText = `${buyerRel?.name || ''} ${buyerRel?.body || ''}`;
+        const uReady = userText.includes(targetUserVer);
+        const aReady = adminText.includes(targetAdminVer);
+        const bReady = buyerText.includes(targetBuyerVer);
+        if (!uReady && !aReady && !bReady) return;
+        await adminPushApkVersionsToRtdb(
+          uReady ? targetUserVer : PORTAL_CONFIG.userApkVersion,
+          aReady ? targetAdminVer : PORTAL_CONFIG.adminApkVersion,
+          bReady ? targetBuyerVer : PORTAL_CONFIG.buyerApkVersion
+        );
         try {
-          if (userText.includes(targetUserVer) && adminText.includes(targetAdminVer)) {
+          if (uReady && aReady && bReady) {
             localStorage.setItem('oe_auto_pushed_apk_pair', syncKey);
           }
         } catch {
           // ignore
         }
         if (active) {
-          onToast(`Live APK ${targetUserVer} & Admin ${targetAdminVer} synced for in-app update popup!`);
+          onToast(`Live APKs synced (${targetUserVer} / Admin ${targetAdminVer} / Buyer ${targetBuyerVer})!`);
         }
       })
       .catch(() => {

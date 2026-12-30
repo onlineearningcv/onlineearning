@@ -1264,40 +1264,60 @@ export default function App() {
     status: BuyerStatus;
     note?: string;
   }) => {
-    await adminReviewOrPromoteBuyerDoc(payload);
-    showToast(`Buyer status for ${payload.targetUser.name} set to ${payload.status}`);
+    try {
+      await adminReviewOrPromoteBuyerDoc(payload);
+      showToast(`Buyer status for ${payload.targetUser.name} set to ${payload.status}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Buyer status update failed.');
+    }
   };
 
   const handleAdminAssignGmailsToBuyer = async (
     buyer: BuyerProfile,
     selectedGmails: TaskSubmission[]
   ) => {
-    const startSeq = buyerGmails
-      .filter((g) => g.buyerUid === buyer.uid)
-      .reduce((m, g) => Math.max(m, g.seqNo), 0);
-    const count = await adminAssignGmailsToBuyerBatch(buyer, selectedGmails, startSeq);
-    showToast(`${count} Approved Gmail(s) assigned to Buyer ${buyer.userName}!`);
+    try {
+      const startSeq = buyerGmails
+        .filter((g) => g.buyerUid === buyer.uid)
+        .reduce((m, g) => Math.max(m, g.seqNo), 0);
+      const count = await adminAssignGmailsToBuyerBatch(buyer, selectedGmails, startSeq);
+      showToast(`${count} Approved Gmail(s) assigned to Buyer ${buyer.userName}!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not assign Gmails.');
+    }
   };
 
   const handleAdminUnassignBuyerGmail = async (item: BuyerGmailRecord) => {
-    await adminUnassignBuyerGmailBatch(item);
-    showToast(`Removed ${item.email} from buyer vault`);
+    try {
+      await adminUnassignBuyerGmailBatch(item);
+      showToast(`Removed ${item.email} from buyer vault`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not unassign Gmail.');
+    }
   };
 
   const handleAdminBulkUnassignBuyerGmails = async (items: BuyerGmailRecord[]) => {
-    const count = await adminBulkUnassignBuyerGmailsBatch(items);
-    showToast(`${count} Gmail(s) unassigned back to Approved Pool`);
+    try {
+      const count = await adminBulkUnassignBuyerGmailsBatch(items);
+      showToast(`${count} Gmail(s) unassigned back to Approved Pool`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bulk unassign failed.');
+    }
   };
 
   const handleAdminTransferBuyerGmails = async (
     items: BuyerGmailRecord[],
     toBuyer: BuyerProfile
   ) => {
-    const startSeq = buyerGmails
-      .filter((g) => g.buyerUid === toBuyer.uid)
-      .reduce((m, g) => Math.max(m, g.seqNo), 0);
-    const count = await adminTransferBuyerGmailsBatch(items, toBuyer, startSeq);
-    showToast(`${count} Gmail(s) transferred to ${toBuyer.userName}`);
+    try {
+      const startSeq = buyerGmails
+        .filter((g) => g.buyerUid === toBuyer.uid)
+        .reduce((m, g) => Math.max(m, g.seqNo), 0);
+      const count = await adminTransferBuyerGmailsBatch(items, toBuyer, startSeq);
+      showToast(`${count} Gmail(s) transferred to ${toBuyer.userName}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Transfer failed.');
+    }
   };
 
   const handleAdminUpdateBuyerControls = async (
@@ -1311,13 +1331,21 @@ export default function App() {
       resetFace?: boolean;
     }
   ) => {
-    await adminUpdateBuyerControlsDoc(uid, patch);
-    showToast('Buyer control settings updated!');
+    try {
+      await adminUpdateBuyerControlsDoc(uid, patch);
+      showToast('Buyer control settings updated!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update buyer controls.');
+    }
   };
 
   const handleAdminDeleteBuyerProfile = async (uid: string) => {
-    await adminDeleteBuyerProfileDoc(uid, buyerGmails);
-    showToast('Buyer profile deleted & assigned Gmails returned to pool');
+    try {
+      await adminDeleteBuyerProfileDoc(uid, buyerGmails);
+      showToast('Buyer profile deleted & assigned Gmails returned to pool');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete buyer profile.');
+    }
   };
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
