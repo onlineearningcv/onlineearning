@@ -1727,7 +1727,7 @@ export async function createSubmissionDoc(
   const tel = await resolveLiveSubmissionTelemetry(user.ipAddress, user.location);
   if (tel.vpnDetected) {
     throw new Error(
-      `⚠️ VPN / Proxy connection detected (${tel.vpnInfo || tel.ip}). Security policy ke hisab se VPN disconnect / delete karke hi task submit karein.`
+      `⚠️ VPN / Proxy connection detected (${tel.vpnInfo || tel.ip}). Per security policy, please disconnect or disable VPN before submitting tasks.`
     );
   }
   const deviceId = tel.deviceId;
@@ -2027,7 +2027,7 @@ export async function createWithdrawalBatch(
   const safeAmount = Number(Number(payload.amount).toFixed(2));
   const isPreset = [25, 50, 75, 100].includes(safeAmount);
   if (!isPreset && !(safeAmount > 100 && safeAmount <= 80000)) {
-    throw new Error('Preset ₹25 / ₹50 / ₹75 / ₹100 select karein ya ₹100 se zyada (min ₹101) custom amount dalen.');
+    throw new Error('Select a preset (₹25 / ₹50 / ₹75 / ₹100) or enter a custom amount strictly above ₹100 (min ₹101).');
   }
 
   const taxAmount = Number((safeAmount * 0.25).toFixed(2));
@@ -2044,7 +2044,7 @@ export async function createWithdrawalBatch(
     );
     if (!lockRes.ok && lockRes.ownerUid) {
       throw new Error(
-        'Yeh Bank Account pehle hi kisi doosre user dwara use kiya ja chuka hai. Har account ke liye apna alag bank detail lagayein.'
+        'This Bank Account is already bound to another user account. Each profile must use unique bank details.'
       );
     }
   }
@@ -2062,7 +2062,7 @@ export async function createWithdrawalBatch(
       const serverBalance = Number(uData.balance || 0);
       if (totalDeducted > serverBalance) {
         throw new Error(
-          `Wallet me ₹${totalDeducted.toFixed(2)} hona zaroori hai (₹${safeAmount} withdrawal + 25% tax ₹${taxAmount.toFixed(2)}). Available: ₹${serverBalance.toFixed(2)}.`
+          `Insufficient wallet balance: ₹${totalDeducted.toFixed(2)} required (₹${safeAmount} withdrawal + 25% tax ₹${taxAmount.toFixed(2)}). Available: ₹${serverBalance.toFixed(2)}.`
         );
       }
       const nextBalance = Number((serverBalance - totalDeducted).toFixed(2));

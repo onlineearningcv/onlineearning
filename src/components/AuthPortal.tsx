@@ -213,7 +213,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           </div>
           {pendingServiceTitle && (
             <div className="max-w-md mx-auto mt-2 px-3.5 py-1.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-sky-200 text-xs font-bold">
-              Direct Launch Ready: Login hote hi <span className="text-white underline">{pendingServiceTitle}</span> seedha open hoga!
+              Direct Launch Ready: Signing in opens <span className="text-white underline">{pendingServiceTitle}</span> immediately.
             </div>
           )}
         </div>

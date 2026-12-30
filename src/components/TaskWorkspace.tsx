@@ -72,7 +72,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
 }) => {
   const [subView, setSubView] = useState<'available' | 'tutorial' | 'history'>('available');
   const [activeTask, setActiveTask] = useState<TaskDefinition['code']>(initialSelectedTask);
-  const [lang, setLang] = useState<'hi' | 'en'>('hi');
+  const [lang, setLang] = useState<'hi' | 'en'>('en');
 
   // Smart Gmail state with strict copy-gate & 60s first-copy creation timer
   const [identity, setIdentity] = useState<GeneratedIdentity>(loadSavedIdentity);

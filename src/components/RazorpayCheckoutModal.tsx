@@ -322,7 +322,7 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
                     type="button"
                     onClick={onNewQr}
                     className="py-2 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer"
-                    title="Naya QR generate karein (sirf agar payment nahi kiya hai)"
+                    title="Generate a fresh QR session (only if you have not paid yet)"
                   >
                     New QR
                   </button>

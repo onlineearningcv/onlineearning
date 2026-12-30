@@ -251,7 +251,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   const handleSelectQuantity = (n: number) => {
     const cap = Math.max(0, Math.min(filteredPoolGmails.length, n));
     setSelectedSubIds(filteredPoolGmails.slice(0, cap).map((s) => s.id));
-    onToast(`Selected ${cap} Approved Gmail(s)`);
+    onToast(`Selected ${cap} Verified Gmail(s)`);
   };
 
   const toggleSubPick = (id: string) => {
@@ -262,27 +262,27 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
 
   const handleAssignSubmit = async () => {
     if (!activeOrderForAssign || !onApproveBuyerOrder) {
-      onToast('Strict Payment Rule: Pehle Buyer ka Paid Order select karein — bina payment ke Admin bhi directly Gmail assign nahi kar sakta.');
+      onToast('Strict Payment Rule: Select a Buyer Paid Order first — manual assignment without payment is disabled.');
       return;
     }
     if (!activeBuyerObj) {
-      onToast('Buyer profile nahi mila — pehle buyer approve karein.');
+      onToast('Buyer profile not found — please authorize the buyer first.');
       return;
     }
     const chosen = availableApprovedGmails.filter((s) => selectedSubIds.includes(s.id));
     if (chosen.length === 0) {
-      onToast(`Kam se kam 1 Approved Gmail select karein (Order qty: ${activeOrderForAssign.qtyRequested}).`);
+      onToast(`Select at least 1 Verified Gmail (Order qty: ${activeOrderForAssign.qtyRequested}).`);
       return;
     }
     if (chosen.length > activeOrderForAssign.qtyRequested) {
-      onToast(`Paid Order sirf ${activeOrderForAssign.qtyRequested} Gmail(s) ka hai — usse zyada select na karein.`);
+      onToast(`Paid Order allows strictly ${activeOrderForAssign.qtyRequested} Gmail(s) — remove excess selections.`);
       return;
     }
     const currentAssigned = buyerGmails.filter((g) => g.buyerUid === activeBuyerObj.uid).length;
     const cap = Number(activeBuyerObj.maxQuota ?? 0);
     if (cap > 0 && currentAssigned + chosen.length > cap) {
       onToast(
-        `Quota exceeded: ${activeBuyerObj.userName} ki limit ${cap} hai (already ${currentAssigned}).`
+        `Quota exceeded: ${activeBuyerObj.userName}'s limit is ${cap} (already assigned: ${currentAssigned}).`
       );
       return;
     }
@@ -344,14 +344,14 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
   const handleTransferSelected = async () => {
     const targetBuyer = approvedBuyers.find((b) => b.uid === transferTargetUid);
     if (!targetBuyer) {
-      onToast('Transfer ke liye target Approved Buyer select karein.');
+      onToast('Please select a target Authorized Buyer to transfer to.');
       return;
     }
     const items = auditList.filter(
       (g) => selectedLedgerIds.includes(g.id) && g.buyerUid !== targetBuyer.uid
     );
     if (!items.length) {
-      onToast('Transfer ke liye alag buyer ki kam se kam 1 Gmail select karein.');
+      onToast('Select at least 1 Gmail belonging to another buyer to transfer.');
       return;
     }
     setLedgerBusy(true);
@@ -376,11 +376,11 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
           <div className="text-xl font-extrabold text-white mt-0.5">{pendingBuyers.length}</div>
         </div>
         <div className="oe-theme-card rounded-lg border border-emerald-400/30 bg-[#060d1b] p-3.5">
-          <div className="text-[11px] text-emerald-300 font-semibold">Approved Buyers</div>
+          <div className="text-[11px] text-emerald-300 font-semibold">Authorized Buyers</div>
           <div className="text-xl font-extrabold text-white mt-0.5">{approvedBuyers.length}</div>
         </div>
         <div className="oe-theme-card rounded-lg border border-sky-400/30 bg-[#060d1b] p-3.5">
-          <div className="text-[11px] text-sky-300 font-semibold">Unsold Approved Gmails</div>
+          <div className="text-[11px] text-sky-300 font-semibold">Unsold Verified Gmails</div>
           <div className="text-xl font-extrabold text-white mt-0.5">{availableApprovedGmails.length}</div>
         </div>
         <div className="oe-theme-card rounded-lg border border-indigo-400/30 bg-[#060d1b] p-3.5">
@@ -500,7 +500,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
 
           {buyerOrders.length === 0 ? (
             <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
-              Abhi kisi Buyer ne Gmail order + payment screenshot submit nahi kiya hai.
+              No buyer Gmail purchase orders or payment proofs submitted yet.
             </div>
           ) : (
             <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
@@ -574,12 +574,12 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                             onClick={async () => {
                               if (!onApproveBuyerOrder) return;
                               if (!targetBuyer) {
-                                onToast('Buyer profile nahi mila — pehle buyer approve karein.');
+                                onToast('Buyer profile not found — please authorize buyer first.');
                                 return;
                               }
                               if (!canFulfill) {
                                 onToast(
-                                  `Pool me sirf ${availableApprovedGmails.length} unsold Approved Gmails hain (Order: ${ord.qtyRequested}).`
+                                  `Only ${availableApprovedGmails.length} unsold Verified Gmails remain in pool (Order requires ${ord.qtyRequested}).`
                                 );
                                 return;
                               }
@@ -608,8 +608,8 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                               if (!onRejectBuyerOrder) return;
                               const reason =
                                 window.prompt(
-                                  'Reject reason daalein:',
-                                  'Payment screenshot/UTR match nahi hua'
+                                  'Enter rejection reason:',
+                                  'Payment screenshot or UTR did not match'
                                 ) ?? '';
                               if (!reason.trim()) return;
                               setOrderBusyId(ord.id);
@@ -663,7 +663,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
               Full Buyer Control System (Assign / Unassign / Lock / Reset)
             </h1>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Users ko Buyer banayein, Gmails Assign/Unassign/Transfer karein, Quota set karein, Vault Pause ya Face/PIN Reset karein.
+              Promote members to Buyer status, assign/unassign/transfer Gmail batches, set quotas, pause vaults, or reset PIN/Face locks.
             </p>
           </div>
         </div>
@@ -1161,10 +1161,10 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
           <div>
             <h2 className="text-base font-extrabold text-white flex items-center gap-2">
               <MailCheck className="w-5 h-5 text-sky-400" />
-              Assign Approved Gmails to Buyer (Available: {availableApprovedGmails.length})
+              Assign Verified Gmails to Buyer (Available: {availableApprovedGmails.length})
             </h2>
             <p className="text-[11px] text-amber-300 mt-0.5 font-semibold">
-              Strict Payment Rule: Bina Verified Paid Buyer Order ke Admin bhi directly Gmails assign nahi kar sakta.
+              Strict Payment Policy: Direct assignment without a confirmed Paid Buyer Order is disabled.
             </p>
           </div>
         </div>
@@ -1173,7 +1173,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
           <div className="p-4 rounded-lg bg-amber-950/25 border border-amber-400/40 text-amber-200 flex items-center gap-2.5">
             <Lock className="w-4 h-4 shrink-0 text-amber-400" />
             <span>
-              Abhi koi Pending Paid Buyer Order queue me nahi hai. Jab Buyer ₹{buyerStoreConfig?.unitPriceInr ?? 25}/Gmail pay karke request bhejega, tabhi yahan se Gmails assign ho sakenge.
+              No Pending Paid Buyer Orders in queue right now. Orders appear here automatically once a Buyer completes the ₹{buyerStoreConfig?.unitPriceInr ?? 25}/Gmail payment checkout.
             </span>
           </div>
         ) : (
@@ -1253,7 +1253,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                 />
               </div>
               <span className="text-emerald-300 font-bold">
-                Selected for {activeBuyerObj?.userName}: {selectedSubIds.length} Approved Gmail(s)
+                Selected for {activeBuyerObj?.userName}: {selectedSubIds.length} Verified Gmail(s)
               </span>
               <button
                 type="button"
@@ -1274,8 +1274,8 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                   <tr>
                     <th className="p-2.5 w-10">Pick</th>
                     <th className="p-2.5 w-12">#</th>
-                    <th className="p-2.5">Approved Gmail</th>
-                    <th className="p-2.5">Verified</th>
+                    <th className="p-2.5">Verified Gmail</th>
+                    <th className="p-2.5">Checked</th>
                     <th className="p-2.5">Reviewed At</th>
                   </tr>
                 </thead>
@@ -1283,7 +1283,7 @@ export const AdminBuyerPanel: React.FC<AdminBuyerPanelProps> = ({
                   {filteredPoolGmails.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-6 text-center text-slate-400">
-                        Koi matching unsold Approved Gmail pool me available nahi hai.
+                        No matching unsold Verified Gmails available in the pool.
                       </td>
                     </tr>
                   ) : (

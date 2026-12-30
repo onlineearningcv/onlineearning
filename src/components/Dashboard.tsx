@@ -795,7 +795,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               <div className="rounded-lg bg-amber-950/25 border border-amber-400/30 px-3.5 py-2.5 text-[11.5px] text-amber-200 flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  Security Policy: Aapki Profile Image, Full Name, Phone No. aur Email permanent <strong>Read-Only Locked</strong> hain — user inhe modify nahi kar sakta. Sirf Account Password change kiya ja sakta hai.
+                  Security Policy: Your Profile Photo, Full Name, Phone Number, and Email are permanently <strong>Read-Only Locked</strong> and cannot be modified by members. Only your Account Password can be updated below.
                 </span>
               </div>
 
@@ -843,11 +843,11 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   e.preventDefault();
                   setPwdErr(null);
                   if (newPwd.length < 6) {
-                    setPwdErr('New password kam se kam 6 characters ka daalein.');
+                    setPwdErr('New password must be at least 6 characters.');
                     return;
                   }
                   if (newPwd !== confPwd) {
-                    setPwdErr('New Password aur Confirm Password match nahi kar rahe.');
+                    setPwdErr('New Password and Confirm Password do not match.');
                     return;
                   }
                   setSavingSettings(true);
@@ -878,7 +878,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 )}
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold text-slate-300">
-                    Current Password (recent login nahi hone par zaroori)
+                    Current Password (required unless recently authenticated)
                   </span>
                   <input
                     type="password"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -6,12 +6,12 @@ import {
   Check,
   Download,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
   PORTAL_CARD_IDS,
   PORTAL_SERVICES,
   findServiceById,
-  type PortalBoxCategory,
   type PortalServiceSpec,
 } from '../data/portalServices';
 import { PORTAL_CONFIG } from '../store/portalStore';
@@ -47,8 +47,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSwitchPreviewService,
   onAuthFromServiceGuide,
 }) => {
-  const [filter, setFilter] = useState<PortalBoxCategory>('all');
-
   const activePreviewService = useMemo(
     () => findServiceById(previewServiceId),
     [previewServiceId]
@@ -70,25 +68,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const marqueeText = useMemo(() => {
     const live = notices
-      .slice(0, 4)
+      .slice(0, 3)
       .map((n) => `${n.title ? `${n.title}: ` : ''}${n.message}`)
+      .filter((msg) => !/cheap price|apply for buyer/i.test(msg))
       .join('  •  ');
     const base =
-      `Welcome to OnlineEarning Secure Portals (${settings.appVersion}) — Kisi bhi box par click karke poora work guide padhein, aur Login ke baad sabhi services seedha open karein!`;
+      `Welcome to OnlineEarning Verified Portals (${settings.appVersion}) — Click any card to inspect workflow steps, live payouts, and rules before signing in.`;
     return live ? `${base}  •  ${live}` : base;
   }, [notices, settings.appVersion]);
-
-  const visibleCards = useMemo(
-    () => (filter === 'all' ? portalCards : portalCards.filter((c) => c.filterGroup === filter)),
-    [filter, portalCards]
-  );
 
   const userApkUrl = `https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/${PORTAL_CONFIG.appFileName}`;
   const buyerApkUrl = `https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/${PORTAL_CONFIG.buyerApkFileName}`;
 
   return (
     <div className="bg-[#030a17] text-white min-h-screen">
-      {/* Amber Scrolling Notice Strip + Green Online Counter Pill */}
+      {/* Amber Scrolling Notice Strip */}
       <div className="border-b border-sky-400/20 bg-gradient-to-r from-[#d97706] via-[#f59e0b] to-[#d97706] text-slate-950">
         <div className="max-w-[1360px] mx-auto px-3 sm:px-5 h-9 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 flex-1 min-w-0 overflow-hidden">
@@ -96,7 +90,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               NOTICE
             </span>
             <div className="overflow-hidden whitespace-nowrap flex-1">
-              <p className="text-xs font-bold inline-block animate-[marquee_28s_linear_infinite] hover:[animation-play-state:paused]">
+              <p className="text-xs font-bold inline-block animate-[marquee_30s_linear_infinite] hover:[animation-play-state:paused]">
                 🔔 {marqueeText}
               </p>
             </div>
@@ -108,7 +102,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#061224] border border-emerald-400/40 text-emerald-300 text-[10.5px] font-extrabold cursor-pointer"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            1,400+ Active Portal
+            1,400+ Active Portals
           </button>
         </div>
       </div>
@@ -126,53 +120,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           onDirectOpenService={onSelectService}
         />
       ) : (
-        /* Portal Command Hub (3-Column Dark-Navy NEXOVIRA Card Grid) */
+        /* Portal Command Hub (Clean High-Impact 3-Column Dark-Navy Grid) */
         <section className="max-w-[1360px] mx-auto px-3 sm:px-5 pt-6 pb-12 space-y-6">
-          {/* Compact SSO Status + Category Filter Strip */}
+          {/* Executive Hub Heading Bar (Replaces Cluttered Filter Pills) */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: `All Portals (${portalCards.length})` },
-                  { id: 'earn', label: 'Sell / Earn Tasks' },
-                  { id: 'buy', label: 'Buy Gmails & Pay' },
-                  { id: 'wallet', label: 'Withdraw & Bonus' },
-                  { id: 'apps', label: 'Android APKs' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
-                    filter === f.id
-                      ? 'bg-sky-600 text-white shadow'
-                      : 'bg-[#081327] border border-sky-400/20 text-slate-300 hover:border-sky-400/45 hover:text-white'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[11px] font-extrabold tracking-wide uppercase">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Verified Service Suite
+              </span>
+              <h1 className="font-display text-lg sm:text-xl font-black tracking-tight text-white">
+                Explore Official Earning &amp; Buyer Portals
+              </h1>
             </div>
 
             <div className="flex items-center gap-2 text-[11px] bg-[#081327] border border-emerald-400/30 px-3 py-1.5 rounded-lg">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="text-slate-200 font-semibold">
                 {isAuthenticated
-                  ? 'Logged In ✅ — Kisi bhi box par click karte hi direct open hoga'
-                  : 'Kisi bhi service par click karke pehle full work guide & rules dekhein!'}
+                  ? 'Signed In ✅ — Select any portal card to launch directly'
+                  : 'Click any service card to view its full guide, payouts, and rules before signing in'}
               </span>
             </div>
           </div>
 
-          {/* 3-Column Dark-Navy NEXOVIRA Portal Card Grid */}
+          {/* 3-Column Dark-Navy Portal Card Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
-            {visibleCards.map((card) => {
+            {portalCards.map((card) => {
               const Icon = card.icon;
               return (
-                <div
+                <article
                   key={card.id}
-                  className="relative rounded-2xl border border-sky-400/20 bg-gradient-to-b from-[#0b1730] to-[#071022] p-5 flex flex-col justify-between shadow-xl hover:border-sky-400/50 transition-all group"
+                  className="relative rounded-2xl border border-sky-400/20 bg-gradient-to-b from-[#0b1730] to-[#071022] p-5 flex flex-col justify-between shadow-xl hover:border-sky-400/50 hover:-translate-y-0.5 transition-all group"
                 >
                   {card.topRibbon && (
                     <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 text-[10px] font-black tracking-wide shadow-md whitespace-nowrap">
@@ -252,17 +230,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <span>
                         {isAuthenticated
                           ? 'Open Service Directly'
-                          : 'Kaise Kaam Karein & Details'}
+                          : 'How It Works & Service Details'}
                       </span>
                       <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                     </button>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
 
-          {/* Live Notice Board Compact Strip */}
+          {/* Live Notice Board & Unified Access Summary Strip */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
             <div className="rounded-xl border border-sky-400/20 bg-[#081327] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -294,12 +272,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="rounded-xl border border-emerald-400/25 bg-[#081327] p-4 flex flex-col justify-between gap-3">
               <div className="space-y-1.5">
                 <h3 className="font-display text-sm font-extrabold text-white">
-                  Unified Single Login Access ({settings.appVersion})
+                  Unified Single Sign-On Access ({settings.appVersion})
                 </h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Ek hi Email / Google Login se aap <strong>Gmail Sell Tasks</strong>,{' '}
-                  <strong>Approved Gmail Buyer Store (₹25/Gmail)</strong>,{' '}
-                  <strong>Special Login 100-Box Desk</strong>, aur <strong>Bank Withdrawal + Bonus Program</strong> sabhi boxes bina dubara login kiye direct open kar sakte hain.
+                  One Email or Google login connects you seamlessly across{' '}
+                  <strong>Gmail Creation Tasks</strong>,{' '}
+                  <strong>Buy Verified Gmail Accounts (₹25/Account)</strong>,{' '}
+                  <strong>Special Login 100-Box Desk</strong>, and{' '}
+                  <strong>Direct Bank Payouts + Bonus Rewards</strong> without repeated logins.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

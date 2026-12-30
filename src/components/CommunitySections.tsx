@@ -164,7 +164,7 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
               Join Official Telegram &amp; Claim {formatINR(tgBonusAmt)} Bonus
             </h3>
             <p className="text-xs text-slate-300 mt-0.5">
-              Telegram channel join karne ke baad apna @username yahan submit karein. Admin verify karte hi bonus credit hoga.
+              Join our official Telegram channel and submit your @username below. Bonus credits automatically once verified.
             </p>
           </div>
           <a
@@ -236,7 +236,7 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
               {referrals.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-400">
-                    Abhi tak kisi friend ne aapke referral link se login nahi kiya hai.
+                    No friends have signed in through your referral link yet.
                   </td>
                 </tr>
               ) : (
@@ -619,12 +619,12 @@ export const SupportSection: React.FC<SupportSectionProps> = ({
   complaints,
   onSubmitComplaint,
 }) => {
-  const [lang, setLang] = useState<SupportLang>('hinglish');
+  const [lang, setLang] = useState<SupportLang>('en');
   const [chatInput, setChatInput] = useState('');
   const [chatLog, setChatLog] = useState<{ role: 'bot' | 'user'; text: string }[]>([
     {
       role: 'bot',
-      text: `Namaste! Main sirf OnlineEarning website support assistant hoon. Live Snapshot — Balance: ${formatINR(user.balance)} · Pending: ${formatINR(user.pendingHold)}.`,
+      text: `Hello! I am the official OnlineEarning support assistant. Live Snapshot — Balance: ${formatINR(user.balance)} · Pending: ${formatINR(user.pendingHold)}.`,
     },
   ]);
 

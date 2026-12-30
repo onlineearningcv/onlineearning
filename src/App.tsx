@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
@@ -16,12 +16,7 @@ import {
   updatePassword,
   updateProfile,
 } from 'firebase/auth';
-import { AdminDesk } from './components/AdminDesk';
-import { AdminPortalLogin } from './components/AdminPortalLogin';
-import { AdminVaultPinGate } from './components/AdminVaultPinGate';
-import { AuthPortal } from './components/AuthPortal';
 import { triggerLogoRotate } from './components/BrandMark';
-import { Dashboard } from './components/Dashboard';
 import { LandingPage } from './components/LandingPage';
 import {
   BigScreenPreviewModal,
@@ -31,18 +26,56 @@ import {
   TelegramJoinPopup,
   type ScreenPreviewMode,
 } from './components/PortalOverlays';
-import { ProfileCompletionModal } from './components/ProfileCompletionModal';
 import { PublicLayout } from './components/PublicLayout';
-import {
-  AboutPage,
-  ContactPage,
-  FaqPage,
-  LegalPage,
-  NoticesPage,
-  ServicesPage,
-} from './components/SubPages';
-import { ThemeStudioModal } from './components/ThemeStudioModal';
 import type { MethodAvailability } from './components/WalletSection';
+import { useBackgroundSeo } from './utils/seo';
+
+const AdminDesk = lazy(() =>
+  import('./components/AdminDesk').then((m) => ({ default: m.AdminDesk }))
+);
+const AdminPortalLogin = lazy(() =>
+  import('./components/AdminPortalLogin').then((m) => ({ default: m.AdminPortalLogin }))
+);
+const AdminVaultPinGate = lazy(() =>
+  import('./components/AdminVaultPinGate').then((m) => ({ default: m.AdminVaultPinGate }))
+);
+const AuthPortal = lazy(() =>
+  import('./components/AuthPortal').then((m) => ({ default: m.AuthPortal }))
+);
+const Dashboard = lazy(() =>
+  import('./components/Dashboard').then((m) => ({ default: m.Dashboard }))
+);
+const ProfileCompletionModal = lazy(() =>
+  import('./components/ProfileCompletionModal').then((m) => ({ default: m.ProfileCompletionModal }))
+);
+const ThemeStudioModal = lazy(() =>
+  import('./components/ThemeStudioModal').then((m) => ({ default: m.ThemeStudioModal }))
+);
+const ServicesPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.ServicesPage }))
+);
+const NoticesPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.NoticesPage }))
+);
+const FaqPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.FaqPage }))
+);
+const AboutPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.AboutPage }))
+);
+const ContactPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.ContactPage }))
+);
+const LegalPage = lazy(() =>
+  import('./components/SubPages').then((m) => ({ default: m.LegalPage }))
+);
+
+const PortalViewFallback = () => (
+  <div className="min-h-[60vh] bg-[#030a17] flex flex-col items-center justify-center text-slate-200 text-xs gap-3">
+    <div className="w-9 h-9 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
+    <span>Loading Secure Workspace...</span>
+  </div>
+);
 import {
   PLATFORM_THEMES,
   applyPlatformTheme,
@@ -868,12 +901,24 @@ export default function App() {
     ]
   );
 
+  // Background SEO synchronization across portal hub, service guides & workspace views
+  useBackgroundSeo(view, previewServiceId, authMode);
+
   // Redirect Phone OTP / already signed-in users off the Auth screen into Dashboard/Admin, preserving pendingRoute
   useEffect(() => {
     if (authReady && hydratedUser && view === 'auth') {
       navigateWithHistory(isAdmin ? 'admin' : 'dashboard', undefined, true);
     }
   }, [authReady, hydratedUser, isAdmin, view, navigateWithHistory]);
+
+  // Preload Dashboard module quietly in the background once user is authenticated
+  useEffect(() => {
+    if (!authReady || !hydratedUser) return;
+    const t = window.setTimeout(() => {
+      void import('./components/Dashboard');
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [authReady, hydratedUser]);
 
   const openAuth = (mode: AuthMode) => {
     navigateWithHistory('auth', mode);
@@ -923,7 +968,7 @@ export default function App() {
       setPreviewServiceId(null);
       navigateWithHistory('auth', mode);
       window.scrollTo({ top: 0 });
-      showToast(`Login complete hote hi seedha ${service.shortNavLabel} open hoga!`);
+      showToast(`Sign in to launch ${service.shortNavLabel} directly!`);
     },
     [navigateWithHistory]
   );
@@ -1084,7 +1129,7 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Password verification failed.';
       if (msg.includes('wrong-password') || msg.includes('invalid-credential')) {
-        return 'Galat Password ya Google-only Admin account hai. Agar aap Google Sign-In use karte hain to niche "Re-Verify via Admin Google Account" click karein.';
+        return 'Incorrect password or Google-only Admin account. If using Google Sign-In, click "Re-Verify via Admin Google Account" below.';
       }
       return msg.replace('Firebase: ', '');
     }
@@ -1633,7 +1678,7 @@ export default function App() {
     if (!hydratedUser) return 'Not signed in.';
     try {
       await requestBuyerUpgradeDoc(hydratedUser, pin12, note, feePayment);
-      showToast('Buyer Upgrade request & ₹15 fee submitted! Waiting for Admin approval.');
+      showToast('Buyer Upgrade request & ₹15 fee submitted! Pending administrator verification.');
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Could not submit buyer upgrade request.';
@@ -1673,7 +1718,7 @@ export default function App() {
         .filter((g) => g.buyerUid === buyer.uid)
         .reduce((m, g) => Math.max(m, g.seqNo), 0);
       const count = await adminAssignGmailsToBuyerBatch(buyer, selectedGmails, startSeq);
-      showToast(`${count} Approved Gmail(s) assigned to Buyer ${buyer.userName}!`);
+      showToast(`${count} Verified Gmail(s) assigned to Buyer ${buyer.userName}!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not assign Gmails.');
     }
@@ -2087,74 +2132,78 @@ export default function App() {
   return (
     <>
       {view === 'auth' && (
-        <AuthPortal
-          initialMode={authMode}
-          onBack={() => navigateWithHistory('landing')}
-          isDark={isDark}
-          onToggleTheme={handleToggleDarkLight}
-          onGoogleSignIn={handleGoogleSignIn}
-          onEmailAuth={handleEmailAuth}
-          busy={authBusy}
-          pendingServiceTitle={findServiceByRoute(pendingRoute)?.title}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <AuthPortal
+            initialMode={authMode}
+            onBack={() => navigateWithHistory('landing')}
+            isDark={isDark}
+            onToggleTheme={handleToggleDarkLight}
+            onGoogleSignIn={handleGoogleSignIn}
+            onEmailAuth={handleEmailAuth}
+            busy={authBusy}
+            pendingServiceTitle={findServiceByRoute(pendingRoute)?.title}
+          />
+        </Suspense>
       )}
 
       {view === 'dashboard' && hydratedUser && (
-        <Dashboard
-          user={hydratedUser}
-          settings={settings}
-          tasks={tasks}
-          submissions={submissions}
-          withdrawals={withdrawals}
-          complaints={complaints}
-          referrals={referrals}
-          affiliateVideos={affiliateVideos}
-          bonusClaims={bonusClaims}
-          buyerProfile={buyerProfile}
-          buyerGmails={buyerGmails}
-          buyerStoreConfig={buyerStoreConfig}
-          buyerOrders={buyerOrders}
-          paymentTransactions={paymentTransactions}
-          specialConfig={specialConfig}
-          specialRequest={specialRequest}
-          isDark={isDark}
-          methodAvailability={methodAvailability}
-          submitCooldownSec={submitCooldownSec}
-          requestedTab={pendingRoute?.tab || null}
-          requestedTaskCode={pendingRoute?.taskCode || null}
-          onClearRequestedRoute={() => setPendingRoute(null)}
-          onOpenThemeStudio={() => setThemeStudioOpen(true)}
-          onOpenNotifications={() => setNotifOpen(true)}
-          onToggleTheme={handleToggleDarkLight}
-          onGoPublic={() => navigateWithHistory('landing')}
-          onSwitchToAdmin={() => {
-            if (isAdmin) {
-              setAdminPinUnlocked(false);
-              navigateWithHistory('admin');
-            }
-          }}
-          onLogout={() => handleLogout(false)}
-          onSubmitTask={handleSubmitTask}
-          onToggleSpecialBox={handleToggleSpecialBox}
-          onSubmitSpecialRequest={handleSubmitSpecialRequest}
-          onIncrementShare={handleIncrementShare}
-          onResetShares={handleResetShares}
-          onSavePayment={handleSavePayment}
-          onRequestWithdrawal={handleRequestWithdrawal}
-          onSubmitComplaint={handleSubmitComplaint}
-          onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
-          onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
-          onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
-          onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
-          onSubmitBuyerOrder={handleSubmitBuyerOrder}
-          onRecordPaymentTxn={handleRecordPaymentTxn}
-          onSubmitPaymentComplaint={handleSubmitPaymentComplaint}
-          onDismissWarning={handleDismissWarning}
-          onSaveProfile={handleSaveProfile}
-          onChangePassword={handleChangePasswordOnly}
-          onMarkMobileVerified={handleMarkMobileVerified}
-          onToast={showToast}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <Dashboard
+            user={hydratedUser}
+            settings={settings}
+            tasks={tasks}
+            submissions={submissions}
+            withdrawals={withdrawals}
+            complaints={complaints}
+            referrals={referrals}
+            affiliateVideos={affiliateVideos}
+            bonusClaims={bonusClaims}
+            buyerProfile={buyerProfile}
+            buyerGmails={buyerGmails}
+            buyerStoreConfig={buyerStoreConfig}
+            buyerOrders={buyerOrders}
+            paymentTransactions={paymentTransactions}
+            specialConfig={specialConfig}
+            specialRequest={specialRequest}
+            isDark={isDark}
+            methodAvailability={methodAvailability}
+            submitCooldownSec={submitCooldownSec}
+            requestedTab={pendingRoute?.tab || null}
+            requestedTaskCode={pendingRoute?.taskCode || null}
+            onClearRequestedRoute={() => setPendingRoute(null)}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
+            onOpenNotifications={() => setNotifOpen(true)}
+            onToggleTheme={handleToggleDarkLight}
+            onGoPublic={() => navigateWithHistory('landing')}
+            onSwitchToAdmin={() => {
+              if (isAdmin) {
+                setAdminPinUnlocked(false);
+                navigateWithHistory('admin');
+              }
+            }}
+            onLogout={() => handleLogout(false)}
+            onSubmitTask={handleSubmitTask}
+            onToggleSpecialBox={handleToggleSpecialBox}
+            onSubmitSpecialRequest={handleSubmitSpecialRequest}
+            onIncrementShare={handleIncrementShare}
+            onResetShares={handleResetShares}
+            onSavePayment={handleSavePayment}
+            onRequestWithdrawal={handleRequestWithdrawal}
+            onSubmitComplaint={handleSubmitComplaint}
+            onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
+            onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
+            onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
+            onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
+            onSubmitBuyerOrder={handleSubmitBuyerOrder}
+            onRecordPaymentTxn={handleRecordPaymentTxn}
+            onSubmitPaymentComplaint={handleSubmitPaymentComplaint}
+            onDismissWarning={handleDismissWarning}
+            onSaveProfile={handleSaveProfile}
+            onChangePassword={handleChangePasswordOnly}
+            onMarkMobileVerified={handleMarkMobileVerified}
+            onToast={showToast}
+          />
+        </Suspense>
       )}
 
       {view === 'admin' && !authReady && (
@@ -2164,15 +2213,17 @@ export default function App() {
         </div>
       )}
       {view === 'admin' && authReady && !isAdmin && (
-        <AdminPortalLogin
-          stage="step1_credentials"
-          busy={authBusy}
-          currentNonAdminEmail={hydratedUser?.email || auth.currentUser?.email || null}
-          onStep1PasswordSignIn={handleAdminPasswordLogin}
-          onStep1GoogleSignIn={handleAdminGoogleLogin}
-          onSignOutUser={() => handleLogout(true)}
-          onBackPublic={() => navigateWithHistory('landing')}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <AdminPortalLogin
+            stage="step1_credentials"
+            busy={authBusy}
+            currentNonAdminEmail={hydratedUser?.email || auth.currentUser?.email || null}
+            onStep1PasswordSignIn={handleAdminPasswordLogin}
+            onStep1GoogleSignIn={handleAdminGoogleLogin}
+            onSignOutUser={() => handleLogout(true)}
+            onBackPublic={() => navigateWithHistory('landing')}
+          />
+        </Suspense>
       )}
       {view === 'admin' && isAdmin && !bioConfigLoaded && (
         <div className="min-h-screen bg-[#030a17] flex flex-col items-center justify-center text-white text-sm gap-3">
@@ -2181,134 +2232,140 @@ export default function App() {
         </div>
       )}
       {view === 'admin' && isAdmin && bioConfigLoaded && !adminBioUnlocked && (
-        <AdminPortalLogin
-          stage="step2_verify"
-          busy={authBusy}
-          verifiedAdminEmail={hydratedUser?.email || auth.currentUser?.email || ADMIN_EMAIL}
-          bioConfig={bioConfig}
-          onStep1PasswordSignIn={handleAdminPasswordLogin}
-          onStep1GoogleSignIn={handleAdminGoogleLogin}
-          onBackPublic={() => navigateWithHistory('landing')}
-          onStage2BiometricUnlock={async (serialNo, fingerSlotLabel, matchedMfsFingerId, matchSummary) => {
-            await recordAdminBiometricUnlock(
-              bioConfig,
-              serialNo,
-              matchSummary,
-              matchedMfsFingerId
-            );
-            try {
-              sessionStorage.setItem('oe_admin_l0_unlocked_v1', '1');
-            } catch {
-              // ignore
-            }
-            setAdminBioUnlocked(true);
-            showToast(`Admin unlocked via Finger Verification (${matchSummary || fingerSlotLabel})`);
-          }}
-          onStage2PasswordReauth={handleStage2PasswordReauth}
-          onStage2GoogleReauth={handleStage2GoogleReauth}
-          onAdminLogout={() => handleLogout(true)}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <AdminPortalLogin
+            stage="step2_verify"
+            busy={authBusy}
+            verifiedAdminEmail={hydratedUser?.email || auth.currentUser?.email || ADMIN_EMAIL}
+            bioConfig={bioConfig}
+            onStep1PasswordSignIn={handleAdminPasswordLogin}
+            onStep1GoogleSignIn={handleAdminGoogleLogin}
+            onBackPublic={() => navigateWithHistory('landing')}
+            onStage2BiometricUnlock={async (serialNo, fingerSlotLabel, matchedMfsFingerId, matchSummary) => {
+              await recordAdminBiometricUnlock(
+                bioConfig,
+                serialNo,
+                matchSummary,
+                matchedMfsFingerId
+              );
+              try {
+                sessionStorage.setItem('oe_admin_l0_unlocked_v1', '1');
+              } catch {
+                // ignore
+              }
+              setAdminBioUnlocked(true);
+              showToast(`Admin unlocked via Finger Verification (${matchSummary || fingerSlotLabel})`);
+            }}
+            onStage2PasswordReauth={handleStage2PasswordReauth}
+            onStage2GoogleReauth={handleStage2GoogleReauth}
+            onAdminLogout={() => handleLogout(true)}
+          />
+        </Suspense>
       )}
       {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && !adminPinUnlocked && (
-        <AdminVaultPinGate
-          onUnlocked={() => setAdminPinUnlocked(true)}
-          onBackToUser={() => {
-            setAdminPinUnlocked(false);
-            navigateWithHistory('dashboard');
-          }}
-          onToast={showToast}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <AdminVaultPinGate
+            onUnlocked={() => setAdminPinUnlocked(true)}
+            onBackToUser={() => {
+              setAdminPinUnlocked(false);
+              navigateWithHistory('dashboard');
+            }}
+            onToast={showToast}
+          />
+        </Suspense>
       )}
       {view === 'admin' && isAdmin && bioConfigLoaded && adminBioUnlocked && adminPinUnlocked && (
-        <AdminDesk
-          state={portalState}
-          isDark={isDark}
-          siteLook={siteLook}
-          onToggleSiteLook={handleToggleSiteLook}
-          methodAvailability={methodAvailability}
-          onUpdateMethodAvailability={handleUpdateMethodAvailability}
-          specialConfig={specialConfig}
-          specialRequests={allSpecialRequests}
-          workers={workers}
-          telegramSettings={telegramSettings}
-          recycleItems={recycleItems}
-          onOpenThemeStudio={() => setThemeStudioOpen(true)}
-          onOpenPreview={(mode, reason) => setPreviewState({ mode, reason })}
-          onToggleTheme={handleToggleDarkLight}
-          onBackToUser={() => {
-            setAdminPinUnlocked(false);
-            navigateWithHistory('dashboard');
-          }}
-          onGoPublic={() => {
-            setAdminPinUnlocked(false);
-            navigateWithHistory('landing');
-          }}
-          onApproveSubmission={handleApproveSubmission}
-          onRejectSubmission={handleRejectSubmission}
-          onPayWithdrawal={handlePayWithdrawal}
-          onRejectWithdrawal={handleRejectWithdrawal}
-          onAddNotice={handleAddNotice}
-          onDeleteNotice={handleDeleteNotice}
-          onResolveComplaint={handleResolveComplaint}
-          onApproveAffiliate={handleApproveAffiliate}
-          onVerifyReferral={handleVerifyReferralBonus}
-          onReviewBonusClaim={handleReviewBonusClaim}
-          onGrantManualBonus={handleGrantManualBonus}
-          onReviewOrPromoteBuyer={handleAdminReviewOrPromoteBuyer}
-          onAssignGmailsToBuyer={handleAdminAssignGmailsToBuyer}
-          onUnassignBuyerGmail={handleAdminUnassignBuyerGmail}
-          onBulkUnassignBuyerGmails={handleAdminBulkUnassignBuyerGmails}
-          onTransferBuyerGmails={handleAdminTransferBuyerGmails}
-          onUpdateBuyerControls={handleAdminUpdateBuyerControls}
-          onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
-          onDeleteAllBuyers={handleAdminDeleteAllBuyers}
-          onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
-          onApproveBuyerOrder={handleAdminApproveBuyerOrder}
-          onCreateGatewayBuyerOrder={handleCreateGatewayBuyerOrderFromAdmin}
-          onRejectBuyerOrder={handleAdminRejectBuyerOrder}
-          onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
-          paymentTransactions={paymentTransactions}
-          onUpdatePaymentTxn={handleUpdatePaymentTxnAdmin}
-          onReconcileVerifiedPayment={handleReconcileVerifiedPaymentAdmin}
-          onMovePaymentTxnToBin={handleMovePaymentTxnToBinAdmin}
-          onMoveBuyerOrderToBin={handleMoveBuyerOrderToBinAdmin}
-          onMovePaymentComplaintToBin={handleMovePaymentComplaintToBinAdmin}
-          onEmptyPaymentRecycleBin={handleEmptyPaymentRecycleBinAdmin}
-          onResolvePaymentComplaint={handleResolvePaymentComplaintAdmin}
-          onUpdateSettings={handleUpdateSettings}
-          onSaveTask={handleSaveTask}
-          onDeleteTask={handleDeleteTask}
-          onSaveWorker={handleSaveWorker}
-          onDeleteWorker={handleDeleteWorker}
-          onSaveSpecialConfig={handleSaveSpecialConfig}
-          onUpdateSpecialRequest={handleUpdateSpecialRequest}
-          onSaveTelegramSettings={handleSaveTelegramSettings}
-          onWarnUser={handleWarnUser}
-          onUpdateUserStatus={handleUpdateUserStatus}
-          onRestoreRecycleItem={handleRestoreRecycleItem}
-          onDeleteRecycleItem={handleDeleteRecycleItem}
-          onEmptyRecycleBin={handleEmptyRecycleBin}
-          onDeleteSubmission={handleDeleteSubmissionToBin}
-          onBulkDeleteRejectedSubs={handleBulkDeleteRejectedSubs}
-          onDeleteWithdrawal={handleDeleteWithdrawalToBin}
-          onBulkDeleteRejectedWds={handleBulkDeleteRejectedWds}
-          onSyncOldPortalData={handleSyncOldRtdbPending}
-          bioConfig={bioConfig}
-          onSaveBioConfig={saveAdminBiometricConfig}
-          onLogout={() => handleLogout(true)}
-          onLockAdmin={() => {
-            try {
-              sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
-            } catch {
-              // ignore
-            }
-            setAdminPinUnlocked(false);
-            setAdminBioUnlocked(false);
-            showToast('Admin Panel locked — Finger Verification scan required to unlock');
-          }}
-          onSeedDefaults={handleSeedDefaults}
-          onToast={showToast}
-        />
+        <Suspense fallback={<PortalViewFallback />}>
+          <AdminDesk
+            state={portalState}
+            isDark={isDark}
+            siteLook={siteLook}
+            onToggleSiteLook={handleToggleSiteLook}
+            methodAvailability={methodAvailability}
+            onUpdateMethodAvailability={handleUpdateMethodAvailability}
+            specialConfig={specialConfig}
+            specialRequests={allSpecialRequests}
+            workers={workers}
+            telegramSettings={telegramSettings}
+            recycleItems={recycleItems}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
+            onOpenPreview={(mode, reason) => setPreviewState({ mode, reason })}
+            onToggleTheme={handleToggleDarkLight}
+            onBackToUser={() => {
+              setAdminPinUnlocked(false);
+              navigateWithHistory('dashboard');
+            }}
+            onGoPublic={() => {
+              setAdminPinUnlocked(false);
+              navigateWithHistory('landing');
+            }}
+            onApproveSubmission={handleApproveSubmission}
+            onRejectSubmission={handleRejectSubmission}
+            onPayWithdrawal={handlePayWithdrawal}
+            onRejectWithdrawal={handleRejectWithdrawal}
+            onAddNotice={handleAddNotice}
+            onDeleteNotice={handleDeleteNotice}
+            onResolveComplaint={handleResolveComplaint}
+            onApproveAffiliate={handleApproveAffiliate}
+            onVerifyReferral={handleVerifyReferralBonus}
+            onReviewBonusClaim={handleReviewBonusClaim}
+            onGrantManualBonus={handleGrantManualBonus}
+            onReviewOrPromoteBuyer={handleAdminReviewOrPromoteBuyer}
+            onAssignGmailsToBuyer={handleAdminAssignGmailsToBuyer}
+            onUnassignBuyerGmail={handleAdminUnassignBuyerGmail}
+            onBulkUnassignBuyerGmails={handleAdminBulkUnassignBuyerGmails}
+            onTransferBuyerGmails={handleAdminTransferBuyerGmails}
+            onUpdateBuyerControls={handleAdminUpdateBuyerControls}
+            onDeleteBuyerProfile={handleAdminDeleteBuyerProfile}
+            onDeleteAllBuyers={handleAdminDeleteAllBuyers}
+            onSaveBuyerStoreConfig={handleAdminSaveBuyerStoreConfig}
+            onApproveBuyerOrder={handleAdminApproveBuyerOrder}
+            onCreateGatewayBuyerOrder={handleCreateGatewayBuyerOrderFromAdmin}
+            onRejectBuyerOrder={handleAdminRejectBuyerOrder}
+            onDeleteBuyerOrder={handleAdminDeleteBuyerOrder}
+            paymentTransactions={paymentTransactions}
+            onUpdatePaymentTxn={handleUpdatePaymentTxnAdmin}
+            onReconcileVerifiedPayment={handleReconcileVerifiedPaymentAdmin}
+            onMovePaymentTxnToBin={handleMovePaymentTxnToBinAdmin}
+            onMoveBuyerOrderToBin={handleMoveBuyerOrderToBinAdmin}
+            onMovePaymentComplaintToBin={handleMovePaymentComplaintToBinAdmin}
+            onEmptyPaymentRecycleBin={handleEmptyPaymentRecycleBinAdmin}
+            onResolvePaymentComplaint={handleResolvePaymentComplaintAdmin}
+            onUpdateSettings={handleUpdateSettings}
+            onSaveTask={handleSaveTask}
+            onDeleteTask={handleDeleteTask}
+            onSaveWorker={handleSaveWorker}
+            onDeleteWorker={handleDeleteWorker}
+            onSaveSpecialConfig={handleSaveSpecialConfig}
+            onUpdateSpecialRequest={handleUpdateSpecialRequest}
+            onSaveTelegramSettings={handleSaveTelegramSettings}
+            onWarnUser={handleWarnUser}
+            onUpdateUserStatus={handleUpdateUserStatus}
+            onRestoreRecycleItem={handleRestoreRecycleItem}
+            onDeleteRecycleItem={handleDeleteRecycleItem}
+            onEmptyRecycleBin={handleEmptyRecycleBin}
+            onDeleteSubmission={handleDeleteSubmissionToBin}
+            onBulkDeleteRejectedSubs={handleBulkDeleteRejectedSubs}
+            onDeleteWithdrawal={handleDeleteWithdrawalToBin}
+            onBulkDeleteRejectedWds={handleBulkDeleteRejectedWds}
+            onSyncOldPortalData={handleSyncOldRtdbPending}
+            bioConfig={bioConfig}
+            onSaveBioConfig={saveAdminBiometricConfig}
+            onLogout={() => handleLogout(true)}
+            onLockAdmin={() => {
+              try {
+                sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
+              } catch {
+                // ignore
+              }
+              setAdminPinUnlocked(false);
+              setAdminBioUnlocked(false);
+              showToast('Admin Panel locked — Finger Verification scan required to unlock');
+            }}
+            onSeedDefaults={handleSeedDefaults}
+            onToast={showToast}
+          />
+        </Suspense>
       )}
 
       {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && view !== 'admin' && (
@@ -2349,54 +2406,62 @@ export default function App() {
               onAuthFromServiceGuide={handleAuthFromServiceGuide}
             />
           )}
-          {view === 'services' && (
-            <ServicesPage
-              tasks={tasks}
-              onOpenAuth={openAuth}
-              isAuthenticated={Boolean(hydratedUser)}
-              onOpenDashboard={() => navigateWithHistory('dashboard')}
-              onOpenServiceGuide={(serviceId) => {
-                const found = findServiceById(serviceId);
-                if (found) handleSelectService(found);
-              }}
-            />
-          )}
-          {view === 'notices' && <NoticesPage notices={notices} settings={settings} />}
-          {view === 'faq' && <FaqPage />}
-          {view === 'about' && <AboutPage />}
-          {view === 'contact' && <ContactPage onSubmitMessage={handleContactMessage} />}
-          {view === 'privacy' && <LegalPage kind="privacy" />}
-          {view === 'terms' && <LegalPage kind="terms" />}
+          <Suspense fallback={<PortalViewFallback />}>
+            {view === 'services' && (
+              <ServicesPage
+                tasks={tasks}
+                onOpenAuth={openAuth}
+                isAuthenticated={Boolean(hydratedUser)}
+                onOpenDashboard={() => navigateWithHistory('dashboard')}
+                onOpenServiceGuide={(serviceId) => {
+                  const found = findServiceById(serviceId);
+                  if (found) handleSelectService(found);
+                }}
+              />
+            )}
+            {view === 'notices' && <NoticesPage notices={notices} settings={settings} />}
+            {view === 'faq' && <FaqPage />}
+            {view === 'about' && <AboutPage />}
+            {view === 'contact' && <ContactPage onSubmitMessage={handleContactMessage} />}
+            {view === 'privacy' && <LegalPage kind="privacy" />}
+            {view === 'terms' && <LegalPage kind="terms" />}
+          </Suspense>
         </PublicLayout>
       )}
 
-      {hydratedUser && (
-        <ProfileCompletionModal
-          open={showMandatoryProfileModal}
-          initialName={hydratedUser.name}
-          initialEmail={hydratedUser.email}
-          initialPhone={hydratedUser.phone}
-          reasonText={
-            mySubsCount >= 2
-              ? 'You have submitted 2+ tasks! Complete your Full Name, Email Address, and 10-digit Mobile Number to unlock unlimited submissions.'
-              : undefined
-          }
-          onSave={handleSaveProfile}
-          mandatory={true}
-        />
+      {hydratedUser && showMandatoryProfileModal && (
+        <Suspense fallback={null}>
+          <ProfileCompletionModal
+            open={showMandatoryProfileModal}
+            initialName={hydratedUser.name}
+            initialEmail={hydratedUser.email}
+            initialPhone={hydratedUser.phone}
+            reasonText={
+              mySubsCount >= 2
+                ? 'You have submitted 2+ tasks! Complete your Full Name, Email Address, and 10-digit Mobile Number to unlock unlimited submissions.'
+                : undefined
+            }
+            onSave={handleSaveProfile}
+            mandatory={true}
+          />
+        </Suspense>
       )}
 
-      <ThemeStudioModal
-        open={themeStudioOpen}
-        onClose={() => setThemeStudioOpen(false)}
-        activeTheme={activeTheme}
-        onSelectTheme={setActiveTheme}
-        siteLook={siteLook}
-        onSelectSiteLook={(next) => {
-          setSiteLook(next);
-          applySiteLook(next);
-        }}
-      />
+      {themeStudioOpen && (
+        <Suspense fallback={null}>
+          <ThemeStudioModal
+            open={themeStudioOpen}
+            onClose={() => setThemeStudioOpen(false)}
+            activeTheme={activeTheme}
+            onSelectTheme={setActiveTheme}
+            siteLook={siteLook}
+            onSelectSiteLook={(next) => {
+              setSiteLook(next);
+              applySiteLook(next);
+            }}
+          />
+        </Suspense>
+      )}
 
       <InAppUpdatePopup currentVersion={settings.appVersion} />
 

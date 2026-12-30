@@ -210,7 +210,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       return;
     }
     if (selectedPreset === 'custom' && (!Number.isFinite(customNumeric) || customNumeric <= 100)) {
-      onToast('Enter Amount ₹100 se zyada (minimum ₹101) hona chahiye! ₹25/₹50/₹75/₹100 ke liye preset choose karein.');
+      onToast('Custom amount must exceed ₹100 (minimum ₹101). Use preset buttons for ₹25/₹50/₹75/₹100.');
       return;
     }
     const acctKey = normalizeBankAccountKey(bankAccount);
@@ -220,12 +220,12 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       return;
     }
     if (!isValidIfscFormat(cleanIfsc)) {
-      onToast('Valid 11-character IFSC Code daalein (e.g. SBIN0001234).');
+      onToast('Please enter a valid 11-character IFSC Code (e.g. SBIN0001234).');
       return;
     }
     if (!hasEnoughWithTax) {
       onToast(
-        `Wallet me ₹${taxInfo.totalWalletDebit.toFixed(2)} hona chahiye (₹${taxInfo.netPayout} + 25% tax ₹${taxInfo.taxAmount.toFixed(2)}).`
+        `Insufficient balance: ₹${taxInfo.totalWalletDebit.toFixed(2)} required (₹${taxInfo.netPayout} + 25% tax ₹${taxInfo.taxAmount.toFixed(2)}).`
       );
       return;
     }
@@ -243,7 +243,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       const lock = await checkAndClaimBankLock(user.id, bankName, acctKey, cleanIfsc);
       if (!lock.ok && lock.ownerUid) {
         onToast(
-          'Yeh Bank Account pehle hi kisi doosre user dwara use kiya ja chuka hai! Apna alag bank account dalein.'
+          'This Bank Account is already bound to another user account. Please provide your own unique bank details.'
         );
         return;
       }
@@ -260,7 +260,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       if (faceCheck.duplicateFlag) {
         combinedFlags.push(faceCheck.duplicateFlag);
         setFaceFlagMessage(
-          `⚠️ ACCOUNT FLAGGED: Aapka face ek aur account (${faceCheck.matchedUserName || faceCheck.matchedUid}) ke saath match hua hai (${faceCheck.matchedPct?.toFixed(1)}%). Admin fraud audit ke liye flag kar diya gaya hai.`
+          `⚠️ ACCOUNT FLAGGED: Your facial signature matches another account (${faceCheck.matchedUserName || faceCheck.matchedUid}) at ${faceCheck.matchedPct?.toFixed(1)}%. Flagged for administrator security audit.`
         );
       }
       if (faceCheck.selfMismatch) {
@@ -268,7 +268,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
           `Self Face Mismatch (${faceCheck.selfMatchPct?.toFixed(1)}% vs first withdrawal face)`
         );
         setFaceFlagMessage(
-          `⚠️ Warning: Live face aapke pichhle withdrawal face se sirf ${faceCheck.selfMatchPct?.toFixed(1)}% match hua hai. Admin compare karke verify karega.`
+          `⚠️ Notice: Live capture matched your baseline facial profile at ${faceCheck.selfMatchPct?.toFixed(1)}% and has been queued for manual comparison.`
         );
       }
 
@@ -492,7 +492,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
             </div>
           </div>
           <p className="text-[11px] text-amber-300/90">
-            Note: Ek baar kisi bank account par withdrawal lagane ke baad wahi bank detail kisi doosre user account par use nahi ho sakti.
+            Note: Once a bank account is used for a withdrawal, the same bank details cannot be bound to another account.
           </p>
         </div>
 
@@ -547,7 +547,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
               />
               {isCustomInvalid && (
                 <p className="text-xs text-rose-400 font-semibold">
-                  Enter Amount ₹100 se zyada (minimum ₹101) hona zaroori hai.
+                  Custom amount must strictly exceed ₹100 (minimum ₹101).
                 </p>
               )}
             </div>
@@ -578,7 +578,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
             {!hasEnoughWithTax && taxInfo.totalWalletDebit > 0 && (
               <p className="text-[11px] text-rose-300 font-semibold pt-1 flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                Withdrawal tabhi lagega jab wallet me 25% extra tax ho — ₹{deficit.toFixed(2)} aur chahiye.
+                Withdrawal requires the 25% tax reserve in your wallet — ₹{deficit.toFixed(2)} more needed.
               </p>
             )}
           </div>
@@ -594,7 +594,7 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
             />
             <div className="text-xs">
               <p className="font-bold text-emerald-300">Last Live Face Audit Attached</p>
-              <p className="text-slate-400">Next submit par phir se fresh live face verify hoga.</p>
+              <p className="text-slate-400">A fresh facial scan is required on your next withdrawal submission.</p>
             </div>
           </div>
         )}

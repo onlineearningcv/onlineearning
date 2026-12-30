@@ -236,7 +236,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               gatewayPaid: true,
             });
           }
-          onToast('₹15 Upgrade Fee Verified ✅ Request Admin Panel me bhej di gayi hai!');
+          onToast('₹15 Upgrade Fee Verified ✅ Request sent to Administrator Desk!');
         } else if (json.status === 'EXPIRED' || json.status === 'CANCELLED') {
           // Run one immediate live IMAP recheck on expiry edge before recording Expired!
           try {
@@ -325,7 +325,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   paidAt: new Date().toLocaleString(),
                 });
               }
-              onToast(`✅ Pehle wala payment (${recent.orderId}) background me verify ho gaya!`);
+              onToast(`✅ Previous payment (${recent.orderId}) verified in the background!`);
               return;
             }
             if (rj?.ok && rj?.status === 'PENDING') {
@@ -337,7 +337,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 expiresAt: recent.expiresAt,
                 status: 'PENDING',
               });
-              onToast(`🔄 Active QR (${recent.orderId}) dobara khol diya gaya — pehle payment fail hone se bachaya!`);
+              onToast(`🔄 Resumed active QR (${recent.orderId}) to protect your in-progress payment.`);
               return;
             }
           } catch {
@@ -366,7 +366,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       });
       const json = await res.json();
       if (!res.ok || !json.ok || !json.order) {
-        onToast(json?.error || 'Gateway session start nahi ho saka — thodi der baad retry karein.');
+        onToast(json?.error || 'Could not initiate gateway session — please retry in a few seconds.');
         return;
       }
       setUpgClaimError(null);
@@ -453,7 +453,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       );
       const json = await res.json();
       if (!res.ok || !json?.ok || !json?.paid) {
-        setUpgClaimError(json?.error || 'UTR verify nahi ho saka.');
+        setUpgClaimError(json?.error || 'Unable to verify that UTR.');
         return;
       }
       const verifiedUtr = String(json.utr || clean);
@@ -493,9 +493,9 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           gatewayPaid: true,
         });
       }
-      onToast(`UTR (${verifiedUtr}) Verified ✅ Buyer Upgrade Request Admin ko bhej di gayi!`);
+      onToast(`UTR (${verifiedUtr}) Verified ✅ Buyer Upgrade Request submitted to Administrator Desk!`);
     } catch {
-      setUpgClaimError('Gateway server se check nahi ho saka — kuch sec baad retry karein.');
+      setUpgClaimError('Gateway server did not respond — please retry shortly.');
     } finally {
       setUpgClaimBusy(false);
     }
@@ -520,7 +520,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       });
     }
     setUpgGwOrder(null);
-    onToast('Failed transaction record save ho gaya — ab aap Payment Complaint kar sakte hain!');
+    onToast('Failed transaction logged — you can now submit a Payment Complaint.');
   };
 
   const totalPayableLive = Math.max(0, Math.round(orderQty * unitPrice));
@@ -545,7 +545,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const startLiveGatewayCheckout = async (forceNew = false) => {
     if (!cleanGatewayUrl) return;
     if (orderQty < minQty || orderQty > maxQty) {
-      onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
+      onToast(`Quantity must be between ${minQty} and ${maxQty}.`);
       return;
     }
     setGwBusy(true);
@@ -604,7 +604,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   note: `Background Paid ₹${rj.amount || recent.amount} (${recent.orderId})`,
                 });
               }
-              onToast(`✅ Pehle wala payment (${recent.orderId}) verify ho gaya — Order Admin ko bhej diya hai!`);
+              onToast(`✅ Previous payment (${recent.orderId}) verified — Order submitted to Administrator Desk!`);
               return;
             }
             if (rj?.ok && rj?.status === 'PENDING') {
@@ -616,7 +616,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 expiresAt: recent.expiresAt,
                 status: 'PENDING',
               });
-              onToast(`🔄 Active QR (${recent.orderId}) resume ho gaya — pehle payment fail hone se bachaya!`);
+              onToast(`🔄 Resumed active QR (${recent.orderId}) to protect your in-progress payment.`);
               return;
             }
           } catch {
@@ -649,7 +649,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       });
       const json = await res.json();
       if (!res.ok || !json.ok || !json.order) {
-        onToast(json?.error || 'Live payment session start nahi ho saka — kuch sec baad retry karein.');
+        onToast(json?.error || 'Could not initiate live payment session — please retry shortly.');
         return;
       }
       setOrderClaimError(null);
@@ -711,7 +711,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           note: 'Gateway unreachable during Gmail order session start',
         });
       }
-      onToast('Payment gateway unreachable — kuch sec baad retry karein.');
+      onToast('Payment gateway unreachable — please retry in a few seconds.');
     } finally {
       setGwBusy(false);
     }
@@ -721,7 +721,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     if (!gwOrder || !cleanGatewayUrl || !onSubmitBuyerOrder) return;
     const clean = orderClaimUtr.trim().toUpperCase().replace(/\s+/g, '');
     if (clean.length < 6) {
-      setOrderClaimError('Valid UTR / Transaction Ref No. daalein (min 6 chars).');
+      setOrderClaimError('Enter a valid UTR / Transaction Reference Number (min 6 chars).');
       return;
     }
     setOrderClaimBusy(true);
@@ -777,10 +777,10 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       if (err) {
         setOrderClaimError(err);
       } else {
-        onToast(`UTR (${verifiedUtr}) Verified ✅ Order Admin ko bhej diya gaya hai!`);
+        onToast(`UTR (${verifiedUtr}) Verified ✅ Order submitted to Administrator Desk!`);
       }
     } catch {
-      setOrderClaimError('Gateway server se check nahi ho saka — kuch sec baad retry karein.');
+      setOrderClaimError('Gateway server did not respond — please retry shortly.');
     } finally {
       setOrderClaimBusy(false);
     }
@@ -851,7 +851,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             note: `Gateway Paid ₹${json.amount || gwOrder.amount} (${gwOrder.orderId})`,
           });
           if (!err) {
-            onToast('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!');
+            onToast('Payment Verified ✅ Order submitted to Administrator Desk!');
           }
         } else if (json.status === 'EXPIRED' || json.status === 'CANCELLED') {
           try {
@@ -899,15 +899,15 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     const c1 = pin1.trim();
     const c2 = pin2.trim();
     if (!/^\d{12}$/.test(c1)) {
-      onToast('12-digit security code bilkul 12 numbers (0-9) ka hona chahiye.');
+      onToast('12-digit security code must contain exactly 12 numeric digits (0-9).');
       return;
     }
     if (c1 !== c2) {
-      onToast('Dono 12-digit codes match nahi kar rahe.');
+      onToast('The two 12-digit security codes do not match.');
       return;
     }
     if (upgGwOrder?.status !== 'PAID') {
-      onToast(`Pehle ₹${upgradeFee} Auto-Verify Gateway QR se pay ya UTR verify karein (Manual payment band hai).`);
+      onToast(`Please complete the ₹${upgradeFee} Auto-Verify UPI payment or verify UTR first (Manual payment is disabled).`);
       return;
     }
     setBusy(true);
@@ -948,7 +948,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   Upgrade to Verified Gmail Buyer
                 </h2>
                 <p className="text-xs text-slate-300 mt-1">
-                  One-Time Upgrade Fee <strong>₹{upgradeFee}</strong> pay karein aur apna <strong>12-Digit Auth Code</strong> set karein. Admin approve karte hi Buyer Portal &amp; APK unlock ho jayega.
+                  Pay the one-time upgrade fee <strong>₹{upgradeFee}</strong> and configure your <strong>12-Digit Security Code</strong>. Buyer Store &amp; Vault APK unlock once authorized.
                 </p>
               </div>
             </div>
@@ -1004,7 +1004,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     </button>
                   </div>
                   <div className="rounded-xl bg-blue-50/90 border border-blue-200 px-3.5 py-2.5 text-[#072654] font-semibold">
-                    Pay ₹{upgradeFee} Now par click karein — aapka Live Auto-Verify UPI QR khulega (2 Min Timer • Cut karne par bhi background verify chalega).
+                    Click Pay ₹{upgradeFee} Now to open your Live Auto-Verify UPI QR (2-Minute Timer • Continues verifying in the background if minimized).
                   </div>
                   {bgUpgradeSession && (
                     <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-amber-900">
@@ -1075,7 +1075,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   const oid = upgGwOrder?.orderId;
                   setUpgGwOrder(null);
                   setUpgClaimError(null);
-                  if (oid) onToast(`Checkout hidden — ${oid} background me verify hota rahega!`);
+                  if (oid) onToast(`Checkout minimized — verifying ${oid} automatically in the background.`);
                 }}
                 onNewQr={() => {
                   if (upgGwOrder) removePendingGatewaySession(upgGwOrder.orderId);
@@ -1130,7 +1130,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Daily 25 approved Gmails buy karna hai"
+                placeholder="e.g. Ordering 25 verified Gmail accounts daily"
                 className="w-full h-10 px-3 rounded border border-sky-400/25 bg-[#030a17] text-xs text-white"
               />
             </label>
@@ -1170,10 +1170,10 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           Buyer Upgrade Request Pending
         </h2>
         <p className="text-xs text-slate-300 leading-relaxed">
-          Aapka Buyer request Admin review me hai. Admin approve karte hi yahin par <strong>Buy Approved Gmails</strong> &amp; <strong>Buyer App Download</strong> seedha unlock ho jayega.
+          Your Buyer Upgrade application is currently under review. Once authorized by the administrator, <strong>Buy Verified Gmail Accounts</strong> and the <strong>Buyer App Download</strong> unlock right here.
         </p>
         <div className="rounded-lg bg-[#030a17] border border-sky-400/20 p-3 text-xs space-y-1 text-left">
-          <div>Status: <strong className="text-amber-400">Pending Admin Approval</strong></div>
+          <div>Status: <strong className="text-amber-400">Pending Authorization</strong></div>
           <div>
             Upgrade Fee (₹{buyerProfile.upgradeFeeAmount ?? upgradeFee}):{' '}
             <strong className="text-emerald-400">
@@ -1214,7 +1214,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               disabled={busy}
               onClick={async () => {
                 if (!/^\d{12}$/.test(pin1) || pin1 !== pin2) {
-                  onToast('Dono boxes me exact same 12-digit number (0-9) daalein.');
+                  onToast('Please enter the exact same 12-digit numeric code (0-9) in both fields.');
                   return;
                 }
                 setBusy(true);
@@ -1262,13 +1262,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           </div>
           <div>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase">
-              Buyer Account Approved ✅
+              Buyer Account Verified ✅
             </span>
             <h2 className="font-display text-xl font-extrabold mt-1">
               Download Official Buyer Android App ({PORTAL_CONFIG.buyerApkVersion})
             </h2>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Neeche se Gmails select karke <strong>Pay Now</strong> par click karein — Live Auto-Verify UPI QR khul jayega. Payment verify hote hi Admin aapke <strong>Official Buyer APK</strong> vault me Gmails assign karega.
+              Select your Gmail quantity below and click <strong>Pay Now</strong> to open the Live Auto-Verify UPI QR. Verified orders deliver straight into your <strong>Official Buyer APK</strong> vault.
             </p>
           </div>
         </div>
@@ -1399,11 +1399,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   e.preventDefault();
                   setBpPwdErr(null);
                   if (bpNewPwd.length < 6) {
-                    setBpPwdErr('New password kam se kam 6 characters ka hona chahiye.');
+                    setBpPwdErr('New password must be at least 6 characters.');
                     return;
                   }
                   if (bpNewPwd !== bpConfPwd) {
-                    setBpPwdErr('Confirm Password match nahi hua.');
+                    setBpPwdErr('Confirm Password does not match.');
                     return;
                   }
                   setBpPwdBusy(true);
@@ -1470,10 +1470,10 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           <div>
             <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
               <IndianRupee className="w-5 h-5 text-sky-400" />
-              Buy Approved Gmails (Instant Auto-Verify Checkout)
+              Buy Verified Gmail Accounts (Instant Auto-Verify Checkout)
             </h3>
             <p className="text-xs text-slate-300 mt-0.5">
-              Quantity select karein aur <strong>Pay Now</strong> click karke Live UPI QR kholein — Auto-Verify hote hi order Admin ke paas jayega.
+              Select your desired quantity and click <strong>Pay Now</strong> to launch Live UPI QR verification — verified orders route immediately for fulfillment.
             </p>
           </div>
           <div className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
@@ -1485,7 +1485,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           {/* 1. Choose No. of Gmails */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-slate-200 block">
-              Step 1: Choose No. of Approved Gmails (Min {minQty} • Max {maxQty})
+              Step 1: Choose No. of Verified Gmails (Min {minQty} • Max {maxQty})
             </label>
             <div className="flex flex-wrap items-center gap-2">
               {[1, 2, 5, 10, 25, 50, 100, 200]
@@ -1547,7 +1547,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               <div className="text-right">
                 <div className="text-2xl font-black tracking-tight">₹{gwOrder ? gwOrder.amount.toFixed(2) : totalPayable}</div>
                 <div className="text-[11px] text-sky-100 font-semibold">
-                  {orderQty === 1 ? '1 Approved Gmail' : `${orderQty} Approved Gmails`} × ₹{unitPrice}
+                  {orderQty === 1 ? '1 Verified Gmail' : `${orderQty} Verified Gmails`} × ₹{unitPrice}
                 </div>
               </div>
             </div>
@@ -1601,7 +1601,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                           🔄 Background Verification Running: {bgOrderSession.orderId} (₹{bgOrderSession.amount})
                         </div>
                         <div className="text-[11px] font-semibold">
-                          Agar aapne payment kar diya hai to naya QR na banayein — pehle Check/Resume karein.
+                          If you have already completed payment, do not generate a new QR — click Resume &amp; Verify first.
                         </div>
                       </div>
                       <button
@@ -1647,7 +1647,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               <RazorpayCheckoutModal
                 open={Boolean(gwOrder)}
                 title="Online Earning Store"
-                subtitle={`${orderQty === 1 ? '1 Approved Gmail' : `${orderQty} Approved Gmails`} × ₹${unitPrice}`}
+                subtitle={`${orderQty === 1 ? '1 Verified Gmail' : `${orderQty} Verified Gmails`} × ₹${unitPrice}`}
                 customerName={user.name}
                 customerEmail={user.email}
                 customerPhone={user.phone}
@@ -1670,7 +1670,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   const oid = gwOrder?.orderId;
                   setGwOrder(null);
                   setOrderClaimError(null);
-                  if (oid) onToast(`Checkout hidden — ${oid} background me verify hota rahega!`);
+                  if (oid) onToast(`Checkout minimized — verifying ${oid} automatically in the background.`);
                 }}
                 onNewQr={() => {
                   if (gwOrder) removePendingGatewaySession(gwOrder.orderId);
@@ -1693,7 +1693,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                     });
                   }
                   setGwOrder(null);
-                  onToast('Failed payment record save ho gaya!');
+                  onToast('Failed payment record saved to your ledger!');
                   onOpenPaymentsTab?.();
                 }}
                 onToast={onToast}
@@ -1725,13 +1725,13 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                 All Transactions &amp; Payment Complaints →
               </button>
             )}
-            <span className="text-[11px] text-slate-400 hidden sm:inline">Approved orders appear inside Buyer APK Vault</span>
+            <span className="text-[11px] text-slate-400 hidden sm:inline">Confirmed orders appear inside Buyer APK Vault</span>
           </div>
         </div>
 
         {buyerOrders.length === 0 ? (
           <div className="p-5 text-center text-xs text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-            Abhi aapne koi Gmail buy order submit nahi kiya hai.
+            You have not placed any Gmail purchase orders yet.
           </div>
         ) : (
           <div className="space-y-2.5">

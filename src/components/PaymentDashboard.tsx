@@ -814,7 +814,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 result: {
                   ok: true,
                   paid: false,
-                  message: `Gmail INBOX/Spam scan complete (${json.scannedCount ?? 0} recent emails checked) — ₹${tx.amount} ka koi unused credit abhi tak match nahi hua.`,
+                  message: `Gmail INBOX/Spam scan complete (${json.scannedCount ?? 0} recent emails checked) — no matching unused credit found for ₹${tx.amount}.`,
                   scannedCount: json.scannedCount,
                 },
               }
@@ -848,7 +848,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             Payment Control Panel (Revenue, Failed Txns &amp; Payment Complaints)
           </h1>
           <p className="text-[11px] text-slate-300 mt-0.5">
-            Total Received Amount, Failed/Expired Transactions, ₹{effectiveUpgradeFee} Upgrade Fees, ₹{effectiveRate}/Gmail Buy Orders aur Payment Complaints yahan manage karein.
+            Monitor total revenue, failed/expired transactions, ₹{effectiveUpgradeFee} activation fees, ₹{effectiveRate}/Gmail purchase orders, and payment disputes.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1131,7 +1131,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             </div>
             {paymentComplaints.length === 0 ? (
               <div className="p-4 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
-                Abhi koi user/buyer payment complaint nahi aayi hai.
+                No user/buyer payment complaints have been filed yet.
               </div>
             ) : (
               <div className="grid md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
@@ -1243,7 +1243,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
               </h2>
               <p className="text-[11px] text-slate-400">
-                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+                Deleted transactions, buyer purchase orders, and payment complaints stay safely archived here — restore or permanently delete anytime.
               </p>
             </div>
             {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
@@ -1263,7 +1263,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
           {paymentRecycleItems.length === 0 ? (
             <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-              Payment Recycle Bin abhi khali hai.
+              Payment Recycle Bin is currently empty.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -1383,7 +1383,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 {filteredTxns.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="p-6 text-center text-slate-400">
-                      Koi transaction match nahi hua.
+                      No matching transactions found.
                     </td>
                   </tr>
                 ) : (
@@ -1538,7 +1538,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
           {filteredComplaints.length === 0 ? (
             <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-              Abhi koi payment complaint nahi aayi hai.
+              No payment complaints found.
             </div>
           ) : (
             <div className="space-y-3">
@@ -1733,7 +1733,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="font-semibold text-slate-300 flex items-center gap-1">
-                  <Users className="w-3.5 h-3.5 text-sky-400" /> Choose Approved Buyer
+                  <Users className="w-3.5 h-3.5 text-sky-400" /> Choose Verified Buyer
                 </span>
                 <select
                   value={activeBuyer?.uid || ''}
@@ -1741,7 +1741,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                   className="w-full px-3 py-2 rounded border border-sky-400/30 bg-[#030a17] text-white"
                 >
                   {approvedBuyers.length === 0 ? (
-                    <option value="">-- Pehle Buyer Approve karein --</option>
+                    <option value="">-- Authorize a Buyer First --</option>
                   ) : (
                     approvedBuyers.map((b) => (
                       <option key={b.uid} value={b.uid}>
@@ -1816,7 +1816,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                     <div>
                       <div className="text-[11px] font-bold uppercase text-slate-500">Order Summary</div>
                       <div className="text-sm font-extrabold text-slate-900">
-                        {qty === 1 ? '1 Approved Gmail' : `${qty} Approved Gmails`} × ₹{effectiveRate} = ₹{totalCost}
+                        {qty === 1 ? '1 Verified Gmail' : `${qty} Verified Gmails`} × ₹{effectiveRate} = ₹{totalCost}
                       </div>
                       <div className="text-[11px] font-mono text-slate-600">
                         Merchant: {payeeName} ({upiId})
@@ -1912,7 +1912,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
             {buyerOrders.length === 0 ? (
               <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-lg border border-slate-800">
-                Abhi koi Buyer Payment Order nahi aaya hai.
+                No buyer purchase orders have been placed yet.
               </div>
             ) : (
               <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
@@ -2011,7 +2011,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                               type="button"
                               disabled={orderBusyId === ord.id}
                               onClick={async () => {
-                                const reason = window.prompt('Reject reason:', 'Payment match nahi hua') ?? '';
+                                const reason = window.prompt('Rejection reason:', 'Payment verification mismatch') ?? '';
                                 if (!reason.trim()) return;
                                 setOrderBusyId(ord.id);
                                 try {
@@ -2064,7 +2064,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
               </h2>
               <p className="text-[11px] text-slate-400">
-                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+                Deleted transactions, buyer purchase orders, and payment complaints stay safely archived here — restore or permanently delete anytime.
               </p>
             </div>
             {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
@@ -2084,7 +2084,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
           {paymentRecycleItems.length === 0 ? (
             <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-              Payment Recycle Bin abhi khali hai.
+              Payment Recycle Bin is currently empty.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -2218,7 +2218,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 {!recheckModal.result?.paid && (
                   <div className="space-y-2 pt-2 border-t border-slate-800">
                     <div className="text-[11px] font-bold text-amber-300">
-                      UTR Number ke saath re-check karein (Optional):
+                      Re-Check with 12-Digit UTR Number (Optional):
                     </div>
                     <div className="flex gap-2">
                       <input
@@ -2266,7 +2266,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
               </h2>
               <p className="text-[11px] text-slate-400">
-                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+                Deleted transactions, buyer purchase orders, and payment complaints stay safely archived here — restore or permanently delete anytime.
               </p>
             </div>
             {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
@@ -2286,7 +2286,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
           {paymentRecycleItems.length === 0 ? (
             <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-              Payment Recycle Bin abhi khali hai.
+              Payment Recycle Bin is currently empty.
             </div>
           ) : (
             <div className="space-y-2.5">

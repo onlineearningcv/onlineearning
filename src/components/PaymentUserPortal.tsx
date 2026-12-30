@@ -224,11 +224,11 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
     e.preventDefault();
     const isOther = reason.startsWith('Other');
     if (isOther && otherReason.trim().length < 3) {
-      onToast('Other Reason box me apni samasya likhein.');
+      onToast('Please describe your issue inside the Other Reason field.');
       return;
     }
     if (problemDesc.trim().length < 6) {
-      onToast('Problem details kam se kam 6 characters me explain karein.');
+      onToast('Please explain your issue in at least 6 characters.');
       return;
     }
     setBusy(true);
@@ -284,7 +284,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
               My Payment History (Success, Pending &amp; Failed Records)
             </h2>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Har payment attempt (chahe payment na hua ho ya failed/expired hua ho) yahan safe rehta hai. Kisi bhi payment par seedha Complain kar sakte hain.
+              Every payment attempt (Paid, Pending, Failed, or Expired) is securely logged here. You can raise a dispute directly for any transaction.
             </p>
           </div>
           <div className="relative min-w-[200px]">
@@ -318,7 +318,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
 
         {filteredTxns.length === 0 ? (
           <div className="p-6 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-            Koi matching payment record nahi mila.
+            No matching payment records found.
           </div>
         ) : (
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
@@ -403,7 +403,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
             Raise Payment-Related Complaint (Choose Transaction &amp; Attach Proof)
           </h2>
           <p className="text-[11px] text-slate-300 mt-0.5">
-            Agar aapke bank/FamApp se paise debit ho gaye par payment failed/pending dikh raha hai, to transaction chunein, problem likhein aur screenshot attach karein.
+            If funds were debited via UPI/Bank while the order remains Pending or Failed, choose the transaction below, describe the issue, and attach screenshot proof.
           </p>
         </div>
 
@@ -484,7 +484,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
                 required
                 value={otherReason}
                 onChange={(e) => setOtherReason(e.target.value)}
-                placeholder="Apna alag payment issue short me likhein..."
+                placeholder="Briefly describe your payment issue..."
                 className="w-full h-10 px-3 rounded-lg border border-amber-400/45 bg-[#030a17] text-white"
               />
             </label>
@@ -497,7 +497,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
               required
               value={problemDesc}
               onChange={(e) => setProblemDesc(e.target.value)}
-              placeholder="Batayein kab payment kiya, kis app (FamPay/PhonePe/GPay/Paytm) se debit hua, aur kya error aaya..."
+              placeholder="Mention payment time, UPI app used (FamPay/PhonePe/GPay/Paytm), UTR reference, and error shown..."
               className="w-full p-3 rounded-lg border border-sky-400/30 bg-[#030a17] text-white"
             />
           </label>
@@ -555,7 +555,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
         </h3>
         {myPaymentComplaints.length === 0 ? (
           <div className="p-5 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
-            Abhi aapki koi payment complaint nahi hai.
+            You have no payment complaints yet.
           </div>
         ) : (
           <div className="space-y-2.5">

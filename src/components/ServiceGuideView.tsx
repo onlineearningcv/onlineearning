@@ -45,7 +45,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
   return (
     <div className="bg-[#030a17] text-white min-h-screen">
       <div className="max-w-[1200px] mx-auto px-3 sm:px-5 py-6 space-y-6">
-        {/* Top Back + Instant Switcher Bar */}
+        {/* Top Breadcrumb + Quick Switcher */}
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
@@ -63,7 +63,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             <span className="text-[10.5px] font-bold text-slate-400 shrink-0 mr-1 inline-flex items-center gap-1">
-              <LayoutGrid className="w-3 h-3 text-sky-400" /> Services:
+              <LayoutGrid className="w-3 h-3 text-sky-400" /> Explore Portals:
             </span>
             {PORTAL_SERVICES.map((svc) => {
               const active = svc.id === service.id;
@@ -116,7 +116,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
             <div className="lg:w-80 shrink-0 rounded-xl border border-sky-400/25 bg-[#050d1d] p-4 space-y-3">
               <div className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                {isAuthenticated ? 'Account Connected ✅' : 'Start Working Directly'}
+                {isAuthenticated ? 'Session Active ✅' : 'Launch Workspace'}
               </div>
 
               {service.isApkCard ? (
@@ -145,7 +145,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
                       onClick={() => onAuthAndOpen(service, 'login')}
                       className="w-full py-2 px-3 rounded-lg border border-sky-400/30 bg-[#09162e] hover:bg-sky-900/40 text-sky-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <LogIn className="w-3.5 h-3.5" /> Web Account Login
+                      <LogIn className="w-3.5 h-3.5" /> Web Account Sign In
                     </button>
                   )}
                 </div>
@@ -166,7 +166,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
                     className={`w-full py-3 px-4 rounded-xl bg-gradient-to-r ${service.btnGradient} text-white text-xs font-black flex items-center justify-between shadow-lg cursor-pointer`}
                   >
                     <span className="inline-flex items-center gap-1.5">
-                      <LogIn className="w-4 h-4" /> Login &amp; Open {service.shortNavLabel}
+                      <LogIn className="w-4 h-4" /> Sign In &amp; Open {service.shortNavLabel}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
@@ -175,10 +175,10 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
                     onClick={() => onAuthAndOpen(service, 'signup')}
                     className="w-full py-2.5 px-4 rounded-xl border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <UserPlus className="w-3.5 h-3.5" /> Free Register &amp; Direct Open
+                    <UserPlus className="w-3.5 h-3.5" /> Create Free Account &amp; Launch
                   </button>
                   <p className="text-[10.5px] text-slate-400 leading-snug text-center">
-                    Login ya Register complete hote hi seedha <strong>{service.title}</strong> screen khulegi.
+                    After authentication, your browser navigates straight into <strong>{service.title}</strong>.
                   </p>
                 </div>
               )}
@@ -203,9 +203,9 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-extrabold text-white">
-              Kaise Kaam Karein? (Step-by-Step Guide)
+              How It Works — 4-Step Workflow Guide
             </h2>
-            <span className="text-[11px] font-bold text-sky-300">4 Easy Steps</span>
+            <span className="text-[11px] font-bold text-sky-300">Guided Onboarding</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {service.workflowSteps.map((s) => (
@@ -230,7 +230,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
           </div>
         </section>
 
-        {/* Inside Preview Mock + Important Rules */}
+        {/* Inside Preview Mock + Security Policies */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Workspace Preview Mock */}
           <div className="rounded-2xl border border-sky-400/20 bg-[#081327] p-5 space-y-3">
@@ -261,12 +261,12 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
             </p>
           </div>
 
-          {/* Important Rules & Security Conditions */}
+          {/* Security Policies & Terms */}
           <div className="rounded-2xl border border-amber-400/25 bg-[#081327] p-5 space-y-3 flex flex-col justify-between">
             <div className="space-y-3">
               <h2 className="font-display text-base font-extrabold text-white flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400" />
-                Zaroori Niyam &amp; Security Protection
+                Security Policies &amp; Operational Rules
               </h2>
               <ul className="space-y-2">
                 {service.importantRules.map((rule) => (
@@ -284,7 +284,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
             {service.faqs.length > 0 && (
               <div className="pt-3 border-t border-sky-400/15 space-y-2">
                 <div className="text-xs font-extrabold text-sky-300 flex items-center gap-1.5">
-                  <HelpCircle className="w-3.5 h-3.5" /> Quick Questions &amp; Answers
+                  <HelpCircle className="w-3.5 h-3.5" /> Frequently Asked Questions
                 </div>
                 {service.faqs.map((f) => (
                   <div key={f.q} className="rounded-lg bg-[#040b18] p-3 space-y-1">
@@ -303,13 +303,13 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
             <div>
               <h3 className="font-display text-base font-extrabold text-white">
                 {isAuthenticated
-                  ? `${service.title} ke liye aap ready hain!`
-                  : `Samajh aa gaya? Abhi Login karke ${service.shortNavLabel} shuru karein!`}
+                  ? `You are ready to work inside ${service.title}!`
+                  : `Ready to start with ${service.shortNavLabel}?`}
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
                 {isAuthenticated
-                  ? 'Niche button dabate hi direct aapka workspace tab khul jayega.'
-                  : '1 Single Sign-On Login — login complete hote hi aap sidha is service ke andar open honge.'}
+                  ? 'Click below to launch your active workspace tab immediately.'
+                  : 'One unified account unlocks this workspace immediately upon signing in.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -328,7 +328,7 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
                     onClick={() => onAuthAndOpen(service, 'login')}
                     className={`px-5 py-2.5 rounded-xl bg-gradient-to-r ${service.btnGradient} text-white text-xs font-black inline-flex items-center gap-2 shadow cursor-pointer`}
                   >
-                    <LogIn className="w-4 h-4" /> Login &amp; Open Directly
+                    <LogIn className="w-4 h-4" /> Sign In &amp; Open Directly
                   </button>
                   <button
                     type="button"

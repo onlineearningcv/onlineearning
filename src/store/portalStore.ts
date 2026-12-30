@@ -71,43 +71,43 @@ export const RECHARGE_PLANS = VERIFIED_RECHARGE_PLANS;
 
 export const FAQ_ITEMS = [
   {
-    q: 'Minimum withdrawal kitna hai?',
-    a: 'Minimum withdrawal ₹100 hai. Aap fixed payout boxes (₹100, ₹200, ₹300, ₹500, ₹1,000) ke through UPI, Bank Transfer, Amazon/Google Play Voucher, ya Mobile Recharge request kar sakte hain.',
+    q: 'What is the minimum Bank withdrawal limit?',
+    a: 'Bank withdrawals start at ₹25, ₹50, ₹75, ₹100, or any custom amount above ₹100. Wallet balance must cover your selected payout amount plus the 25% withdrawal tax shield.',
     category: 'Withdrawals',
   },
   {
-    q: 'Withdrawal process hone me kitna time lagta hai?',
-    a: 'Verified withdrawals usually 24 se 48 ghante ke andar directly aapke saved UPI ID, Bank account, email voucher, ya mobile number par bhej diye jaate hain.',
+    q: 'How long does it take to process a withdrawal?',
+    a: 'Verified Bank withdrawals typically settle within 24 to 48 hours directly to your bound Bank Account and IFSC code.',
     category: 'Withdrawals',
   },
   {
-    q: 'Fresh Gmail Account Creation task kaise complete karein?',
-    a: 'Tasks tab me jaakar "Fresh Gmail Account Creation" kholen, auto-generated Indian Name, DOB (Fixed 2000), suggested Gmail, aur strong password ko step-by-step Copy karein. Account banane ke baad proof submit kar dein.',
+    q: 'How do I complete the Fresh Gmail Account Creation task?',
+    a: 'Open Tasks → Fresh Gmail Account Creation, copy the auto-generated Name, Fixed DOB (2000), suggested email, and strong password step-by-step. After the 60-second timer completes, submit the created Gmail for verification.',
     category: 'Tasks',
   },
   {
-    q: 'Special Login Task (Daily Earning ₹200) kya hai?',
-    a: 'Is task me 100-Box Daily Number Desk hota hai. Har verified login box ko unlock karne par aapka daily progress bar aage badhta hai aur milestone complete hone par ₹200 tak bonus earn hota hai.',
+    q: 'What is the Special Login Task (Daily Earning ₹200)?',
+    a: 'This task provides an interactive 100-Box Daily Number Matrix (#1–#100). Completing verified partner check-ins advances your daily milestone meter up to ₹200.',
     category: 'Tasks',
   },
   {
-    q: 'WhatsApp Viral Share task me reward kab milta hai?',
-    a: '25 Shares par ₹25, 50 Shares par ₹50, aur 100 Shares complete karke screenshot proof submit karne par ₹100 tak cash reward aapke wallet me credit hota hai.',
+    q: 'When are WhatsApp Share campaign rewards credited?',
+    a: 'Reach 25 shares (₹25), 50 shares (₹50), or 100 shares (₹100) using the +5 batch tracker and submit clear screenshot proof to receive cash credit.',
     category: 'Tasks',
   },
   {
-    q: 'Referral bonus ₹5.00 kab credit hota hai?',
-    a: 'Jab aapka referred friend aapke code ya link se join karta hai aur kam se kam 2 verified tasks complete kar leta hai, tab ₹5.00 instant wallet credit aapke account me add ho jaata hai.',
+    q: 'When does the Referral bonus unlock?',
+    a: 'When an invited friend joins via your referral link or code and completes account verification, your ₹2 referral bonus unlocks inside your wallet after confirmation.',
     category: 'Referrals',
   },
   {
-    q: 'Creator Affiliate Program kaise unlock hota hai?',
-    a: 'Affiliate Program unlock karne ke liye kam se kam 6 Verified Gmail tasks aur 2 Active Referrals complete hona zaroori hai. Unlock hone par YouTube Shorts ya Instagram Reels par ₹10 per 1,000 verified views milta hai.',
+    q: 'How does the Creator Affiliate Program unlock?',
+    a: 'Creator Affiliate unlocks once you reach 6 verified Gmail submissions and 2 active referrals, paying ₹10 per 1,000 verified YouTube Shorts or Instagram Reels views.',
     category: 'Affiliate',
   },
   {
-    q: 'Agar task reject ho jaaye ya hold par ho to kya karein?',
-    a: 'Support tab me jaakar complaint category select karein ("Rejected Task Clarification / Appeal" ya "Pending / Hold Balance Delay") aur apna task ID likhkar ticket submit karein.',
+    q: 'What should I do if a task or UPI payment is pending or rejected?',
+    a: 'Open the Payments & Complaints or Support desk, pick the relevant transaction or task ID, attach proof (12-digit UTR & screenshot), and file a ticket for rapid resolution.',
     category: 'Support',
   },
 ];
