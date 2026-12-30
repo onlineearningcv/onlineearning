@@ -147,6 +147,12 @@ class NativeOtaUpdater {
           'url': url,
           'fileName': fileName,
         });
+      } on MissingPluginException {
+        onEvent(
+          'ERROR',
+          0,
+          'Purane APK me updater plugin missing hai — neeche "Download Manually (Browser)" se ek baar install karein, uske baad sabhi future updates automatic app ke andar honge!',
+        );
       } catch (e) {
         onEvent('ERROR', 0, 'Could not launch updater: $e');
       }

@@ -65,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.1.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.2.apk
 
       - name: Upload Native OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Native-Flutter-APK
-          path: OnlineEarning_v1.1.1.apk
+          path: OnlineEarning_v1.1.2.apk
           retention-days: 30
 
       - name: Publish Direct Download APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Online Earning Native Flutter APK (v1.1.1)
-          body: Online Earning User APK v1.1.1 — Dual Auto Update + Manual Browser Download Popup for Old APKs, Native OTA Updater, Bank 25% Tax Withdrawals & Face Shield.
+          name: Online Earning Native Flutter APK (v1.1.2)
+          body: Online Earning User APK v1.1.2 — Fixed Native In-App Auto-Update (MissingPluginException resolved by matching MainActivity namespace), Bank 25% Tax & Face Shield.
           files: |
             OnlineEarning.apk
-            OnlineEarning_v1.1.1.apk
+            OnlineEarning_v1.1.2.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -7,7 +7,15 @@ import cors from 'cors';
 import express from 'express';
 import { parseFamNotification } from './parser.mjs';
 import { parseWithAI } from './aiParser.mjs';
-import { expireOldOrders, matchOrderForTransaction, readDb, writeDb } from './store.mjs';
+import {
+  claimUtrForOrder,
+  expireOldOrders,
+  isUtrAlreadyUsed,
+  matchOrderForTransaction,
+  normalizeUtr,
+  readDb,
+  writeDb,
+} from './store.mjs';
 import {
   getEmailPollerStatus,
   pollGmailOnce,
@@ -328,6 +336,67 @@ app.post('/api/orders/:orderId/verify-manual', requireApiKey, (req, res) => {
   writeDb(db);
 
   return res.json({ ok: true, order, transaction: tx });
+});
+
+// Public Buyer/Upgrade UTR fallback verification endpoint:
+// Scans Gmail INBOX+Spam immediately if needed, checks global usedUtrs anti-fraud lock,
+// and ONLY marks order PAID if a real unused incoming credit of the same ₹ amount matches!
+app.post('/api/orders/:orderId/claim-utr', async (req, res) => {
+  const rawUtr = String(req.body?.utr || '').trim();
+  const utr = normalizeUtr(rawUtr);
+  if (utr.length < 6 || !/^[A-Z0-9]+$/.test(utr)) {
+    return res.status(400).json({ ok: false, error: 'Valid UTR No. daalein (min 6 chars).' });
+  }
+
+  let db = readDb();
+  const prevUsed = isUtrAlreadyUsed(db, utr);
+  if (prevUsed && prevUsed.orderId !== req.params.orderId) {
+    return res.status(409).json({
+      ok: false,
+      fraud: true,
+      error: `🚫 FRAUD BLOCKED: Ye UTR (${utr}) pehle hi Order ${prevUsed.orderId} me use ho chuka hai!`,
+    });
+  }
+
+  let result = claimUtrForOrder(db, req.params.orderId, utr);
+  // If not yet in local tx cache, trigger live Gmail IMAP scan and retry immediately!
+  if (result.notFound) {
+    const user = (process.env.GMAIL_USER || '').trim();
+    const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim();
+    if (user && pass) {
+      try {
+        await pollGmailOnce({ user, pass, expiryMinutes: ORDER_EXPIRY_MINUTES, forceRescan: true });
+      } catch {
+        // ignore transient IMAP hiccup
+      }
+      db = readDb();
+      result = claimUtrForOrder(db, req.params.orderId, utr);
+    }
+  }
+
+  if (!result.ok) {
+    return res.status(result.code || 400).json({
+      ok: false,
+      fraud: Boolean(result.fraud),
+      error: result.error,
+    });
+  }
+
+  writeDb(db);
+  return res.json({
+    ok: true,
+    paid: true,
+    status: 'PAID',
+    orderId: result.order.orderId,
+    amount: result.order.amount,
+    transactionId: result.order.transactionId,
+    utr: result.order.claimedUtr || result.transaction?.utr || utr,
+  });
+});
+
+app.get('/api/used-utrs', requireApiKey, (_req, res) => {
+  const db = readDb();
+  return res.json({ ok: true, usedUtrs: (db.usedUtrs || []).slice(-100) });
 });
 
 app.post('/api/orders/:orderId/cancel', (req, res) => {

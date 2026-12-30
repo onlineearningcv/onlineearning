@@ -175,8 +175,9 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 15, forceResca
             amount: parsed.amount,
             sender: parsed.sender,
             utr: parsed.utr,
+            altUtrs: Array.isArray(parsed.altUtrs) ? parsed.altUtrs : parsed.utr ? [parsed.utr] : [],
             source: `email:${folder}`,
-            raw: `${subject} | ${parsed.raw.slice(0, 220)}`,
+            raw: `${subject} | ${parsed.raw.slice(0, 600)}`,
             receivedAt: new Date().toISOString(),
             matchedOrderId: null,
           };

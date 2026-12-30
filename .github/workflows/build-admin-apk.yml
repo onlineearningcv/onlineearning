@@ -65,23 +65,23 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin_v1.1.5.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningAdmin_v1.2.0.apk
 
       - name: Upload Admin APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Admin-APK
-          path: OnlineEarningAdmin_v1.1.5.apk
+          path: OnlineEarningAdmin_v1.2.0.apk
           retention-days: 30
 
       - name: Publish Admin APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-admin-apk
-          name: Online Earning Admin APK (v1.1.5)
-          body: OE Admin APK v1.1.5 — ₹15 Buyer Upgrade Fee Verification, Payment Ledger Sync, Strict Paid Buyer Orders, Bulk Assign/Unassign.
+          name: Online Earning Admin APK (v1.2.0)
+          body: OE Admin APK v1.2.0 — Fixed Native In-App Auto-Update (MissingPluginException resolved), ₹15 Fee Status, Payment Complaints & Proofs.
           files: |
             OnlineEarningAdmin.apk
-            OnlineEarningAdmin_v1.1.5.apk
+            OnlineEarningAdmin_v1.2.0.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

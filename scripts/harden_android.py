@@ -15,6 +15,24 @@ APP_LABEL = sys.argv[1]
 PACKAGE_ID = sys.argv[2]
 FLAG_SECURE = sys.argv[3] == "1"
 
+# Detect actual Android namespace/applicationId created by `flutter create`
+# so MainActivity.kt always matches AndroidManifest `.MainActivity` and keeps OTA channels working.
+kts_path = "android/app/build.gradle.kts"
+groovy_path = "android/app/build.gradle"
+ACTUAL_NS = PACKAGE_ID
+for gp in (kts_path, groovy_path):
+    if os.path.exists(gp):
+        with open(gp, "r", encoding="utf-8") as gf:
+            gtxt = gf.read()
+        m_ns = re.search(r'namespace\s*=?\s*"([^"]+)"', gtxt)
+        if m_ns:
+            ACTUAL_NS = m_ns.group(1).strip()
+            break
+        m_app = re.search(r'applicationId\s*=?\s*"([^"]+)"', gtxt)
+        if m_app:
+            ACTUAL_NS = m_app.group(1).strip()
+            break
+
 # 1. Harden AndroidManifest.xml + add FileProvider & VpnService <queries>
 manifest_path = "android/app/src/main/AndroidManifest.xml"
 with open(manifest_path, "r", encoding="utf-8") as f:
@@ -117,7 +135,7 @@ proguard_rules = """# Flutter wrapper & embedding
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
--keep class cv.onlineearning.** { *; }
+""" + f"-keep class {PACKAGE_ID}.** {{ *; }}\n-keep class {ACTUAL_NS}.** {{ *; }}\n" + """
 
 # Firebase & Google Play Services
 -keep class com.google.firebase.** { *; }
@@ -227,8 +245,18 @@ elif os.path.exists(groovy_path):
     with open(groovy_path, "w", encoding="utf-8") as f:
         f.write(s)
 
-# 4. Write MainActivity.kt with runtime anti-mod + native OTA APK installer + VPN & device telemetry
-pkg_dir = os.path.join("android/app/src/main/kotlin", *PACKAGE_ID.split("."))
+# 4. Write MainActivity.kt into ACTUAL_NS directory (removing any blank flutter-create MainActivity.kt)
+for root_dir in ("android/app/src/main/kotlin", "android/app/src/main/java"):
+    if os.path.exists(root_dir):
+        for dirpath, _, filenames in os.walk(root_dir):
+            for fn in filenames:
+                if fn in ("MainActivity.kt", "MainActivity.java"):
+                    try:
+                        os.remove(os.path.join(dirpath, fn))
+                    except OSError:
+                        pass
+
+pkg_dir = os.path.join("android/app/src/main/kotlin", *ACTUAL_NS.split("."))
 os.makedirs(pkg_dir, exist_ok=True)
 flag_secure_code = (
     "        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n"
@@ -236,7 +264,7 @@ flag_secure_code = (
     else ""
 )
 
-main_activity_kt = f"""package {PACKAGE_ID}
+main_activity_kt = f"""package {ACTUAL_NS}
 
 import android.content.Context
 import android.content.Intent
@@ -396,6 +424,7 @@ class MainActivity : FlutterActivity() {{
                         connectTimeout = 20000
                         readTimeout = 30000
                         setRequestProperty("User-Agent", "OnlineEarningUpdater/1.0")
+                        setRequestProperty("Accept", "application/octet-stream")
                     }}
                     val code = conn.responseCode
                     if (code in 300..399) {{
@@ -571,7 +600,8 @@ class MainActivity : FlutterActivity() {{
     }}
 
     private fun runChecks(expectedPkg: String, expectedSig: String): Map<String, Any> {{
-        if (packageName != expectedPkg) {{
+        val allowedPkgs = setOf(expectedPkg, "{ACTUAL_NS}", "{PACKAGE_ID}")
+        if (!allowedPkgs.contains(packageName)) {{
             return mapOf("safe" to false, "reason" to "Package name mismatch")
         }}
         val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0

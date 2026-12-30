@@ -82,6 +82,12 @@ class NativeOtaUpdater {
           'url': url,
           'fileName': fileName,
         });
+      } on MissingPluginException {
+        onEvent(
+          'ERROR',
+          0,
+          'Purane APK me updater plugin missing hai — neeche "Download in Browser (Fallback)" se ek baar install karein, uske baad sabhi updates automatic in-app honge!',
+        );
       } catch (e) {
         onEvent('ERROR', 0, 'Could not launch updater: $e');
       }

@@ -63,16 +63,26 @@ export function parseFamNotification({ title = '', text = '' }) {
   );
   const sender = senderMatch ? senderMatch[1].trim() : null;
 
-  const utrMatch = combined.match(
-    /(?:utr|rrn|upi\s*ref(?:\s*no\.?)?|ref(?:\s*no\.?)?|txn(?:\s*id)?|transaction\s*id)[:\s#-]*([A-Za-z0-9]{8,24})/i
-  );
-  const utr = utrMatch ? utrMatch[1].trim() : null;
+  const utrMatches = Array.from(
+    combined.matchAll(
+      /(?:utr|rrn|upi\s*ref(?:\s*no\.?)?|ref(?:\s*no\.?)?|txn(?:\s*id)?|transaction\s*id)[:\s#-]*([A-Za-z0-9]{6,28})/gi
+    )
+  ).map((m) => m[1].trim().toUpperCase());
+
+  // Also detect standalone 12-digit UPI RRN/UTR numbers if labeled nearby
+  const numeric12 = Array.from(combined.matchAll(/\b(\d{12})\b/g)).map((m) => m[1]);
+  const altUtrs = Array.from(new Set([...utrMatches, ...numeric12]));
+
+  // Prefer 12-digit numeric UTR when both FMPIB txId and UTR exist; fallback to first captured ref
+  const numericPreferred = altUtrs.find((u) => /^\d{10,16}$/.test(u));
+  const utr = numericPreferred || altUtrs[0] || null;
 
   return {
     isCredit: true,
     amount: Math.round(amount * 100) / 100,
     sender,
     utr,
+    altUtrs,
     raw: combined,
   };
 }

@@ -17,7 +17,7 @@ import 'security_guard.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.1.1';
+const String kAppVersion = 'v1.1.2';
 const int kVersionEpoch = 3;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';

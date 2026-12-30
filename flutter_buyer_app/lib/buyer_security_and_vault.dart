@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
@@ -349,12 +350,12 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
   int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25), 2 = Payments & Help
   String _lastCopiedKey = '';
 
-  // Buy Gmails (₹25/Gmail) & Gateway state (Minimum Qty = 1)
+  // Buy Gmails (₹25/Gmail) & Auto-Verify Gateway state (Minimum Qty = 1, Manual Pay Removed)
   int _buyQty = 1;
-  final _utrCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
-  bool _orderBusy = false;
+  final _claimUtrCtrl = TextEditingController();
   bool _gwBusy = false;
+  bool _claimBusy = false;
+  String? _claimError;
   String? _gwOrderId;
   String? _gwUpiLink;
   double? _gwAmount;
@@ -382,8 +383,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
   @override
   void dispose() {
     _gwPollTimer?.cancel();
-    _utrCtrl.dispose();
-    _noteCtrl.dispose();
+    _claimUtrCtrl.dispose();
     _cmpOtherCtrl.dispose();
     _cmpMsgCtrl.dispose();
     super.dispose();
@@ -490,7 +490,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
       'gatewayOrderId': gatewayOrderId ?? '',
       'gatewayTxId': gatewayTxId ?? '',
       'gatewayPaid': gatewayPaid,
-      'note': _noteCtrl.text.trim(),
+      'note': 'Verified via Gateway${gatewayOrderId != null ? ' ($gatewayOrderId)' : ''}',
       'status': 'Pending',
       'createdAt': stamp,
       'updatedAtMs': ms,
@@ -515,12 +515,71 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
       purposeLabel: 'Buy $qty Approved Gmails (Order $id)',
       amount: total.toDouble(),
       status: gatewayPaid ? 'Paid' : 'Pending',
-      method: gatewayPaid ? 'FamApp Gateway (Auto)' : 'Manual UPI / UTR',
+      method: gatewayPaid ? 'FamApp Gateway (Auto)' : 'Gateway',
       gatewayOrderId: gatewayOrderId ?? '',
       gatewayTxId: gatewayTxId ?? '',
       utrNumber: utr,
-      note: _noteCtrl.text.trim(),
+      note: 'Auto-Verified Gateway Payment',
     );
+  }
+
+  Future<void> _claimUtrViaGateway(String gatewayUrl, int unitPrice) async {
+    final oid = _gwOrderId;
+    if (oid == null || oid.isEmpty) {
+      setState(() => _claimError = 'Pehle "Pay via Auto-Verify Gateway" dabakar QR session start karein.');
+      return;
+    }
+    final utr = _claimUtrCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    if (utr.length < 6) {
+      setState(() => _claimError = 'Valid UTR / Transaction Ref No. daalein (min 6 characters).');
+      return;
+    }
+    final rawGw = gatewayUrl.trim().isNotEmpty ? gatewayUrl.trim() : 'https://onlineearning-portal.onrender.com';
+    final cleanGw = rawGw.replaceAll(RegExp(r'/+$'), '');
+    setState(() {
+      _claimBusy = true;
+      _claimError = null;
+    });
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$cleanGw/api/orders/$oid/claim-utr'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'utr': utr}),
+          )
+          .timeout(const Duration(seconds: 20));
+      final pj = jsonDecode(res.body);
+      if (res.statusCode >= 200 && res.statusCode < 300 && pj['ok'] == true && pj['paid'] == true) {
+        _gwPollTimer?.cancel();
+        if (!mounted) return;
+        setState(() {
+          _gwStatus = 'PAID';
+          _claimError = null;
+        });
+        final verifiedUtr = (pj['utr'] ?? utr).toString();
+        await _submitOrderToAdmin(
+          qty: _buyQty,
+          unitPrice: unitPrice,
+          utr: verifiedUtr,
+          gatewayOrderId: oid,
+          gatewayTxId: pj['transactionId']?.toString(),
+          gatewayPaid: true,
+        );
+        _claimUtrCtrl.clear();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('UTR ($verifiedUtr) Auto-Verified ✅ Order Admin ke paas bhej diya gaya hai!')),
+        );
+      } else {
+        if (mounted) {
+          setState(() => _claimError = (pj['error'] ?? 'UTR verification failed.').toString());
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _claimError = 'Server check error: $e');
+    } finally {
+      if (mounted) setState(() => _claimBusy = false);
+    }
   }
 
   Future<void> _startGatewayPay(String gatewayUrl, int unitPrice) async {
@@ -552,6 +611,7 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
           _gwUpiLink = ulink;
           _gwAmount = amt;
           _gwStatus = 'PENDING';
+          _claimError = null;
         });
         await _upsertPaymentTxn(
           txId: 'TX-$oid',
@@ -627,9 +687,9 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         method: 'FamApp Gateway',
         note: 'Gateway offline / timeout',
       );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway offline — manual UPI pay karke UTR daalein.')));
-      }
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gateway offline — kuch der baad retry karein.')));
+              }
     } finally {
       if (mounted) setState(() => _gwBusy = false);
     }
@@ -712,41 +772,90 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
                   .toList(),
             ),
             const SizedBox(height: 14),
-            if (gwActive) ...[
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2B84EA), foregroundColor: Colors.white),
-                  onPressed: _gwBusy ? null : () => _startGatewayPay(gwUrl, unitPrice),
-                  icon: const Icon(Icons.payment),
-                  label: Text(
-                    _gwBusy ? 'Creating Gateway Order...' : 'Pay ₹$total via Auto-Verify Gateway',
-                    style: const TextStyle(fontWeight: FontWeight.w900),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF2B84EA), width: 1.5),
+              ),
+              child: Column(
+                children: [
+                  const Text(
+                    'Scan & Pay UPI QR Code (Auto-Verify)',
+                    style: TextStyle(color: Color(0xFF072654), fontWeight: FontWeight.w900, fontSize: 13.5),
                   ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Pay Exact ₹${(_gwAmount ?? total).toStringAsFixed(2)} • ${upiId}',
+                    style: const TextStyle(color: Color(0xFF334155), fontWeight: FontWeight.w700, fontSize: 11.5),
+                  ),
+                  const SizedBox(height: 10),
+                  QrImageView(
+                    data: _gwUpiLink ?? fallbackUpi,
+                    version: QrVersions.auto,
+                    size: 185,
+                    backgroundColor: Colors.white,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'PhonePe / GPay / Paytm / FamApp se scan karein',
+                    style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2B84EA), foregroundColor: Colors.white),
+                onPressed: _gwBusy ? null : () => _startGatewayPay(gwUrl, unitPrice),
+                icon: const Icon(Icons.qr_code_scanner),
+                label: Text(
+                  _gwBusy
+                      ? 'Creating Live QR Session...'
+                      : _gwOrderId == null
+                          ? 'Generate Live Auto-Verify QR (₹$total)'
+                          : 'Start New Auto-Verify Session (₹$total)',
+                  style: const TextStyle(fontWeight: FontWeight.w900),
                 ),
               ),
-              if (_gwOrderId != null) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _gwStatus == 'PAID' ? const Color(0xFF064E3B) : const Color(0xFF131C31),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _gwStatus == 'PAID' ? const Color(0xFF10B981) : const Color(0xFF38BDF8)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Session: $_gwOrderId • Amount: ₹${(_gwAmount ?? total).toStringAsFixed(2)} • $_gwStatus', style: const TextStyle(fontWeight: FontWeight.w800)),
-                      if (_gwStatus != 'PAID' && _gwUpiLink != null)
+            ),
+            if (_gwOrderId != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _gwStatus == 'PAID' ? const Color(0xFF064E3B) : const Color(0xFF131C31),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _gwStatus == 'PAID' ? const Color(0xFF10B981) : const Color(0xFF38BDF8)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Session: $_gwOrderId • Amount: ₹${(_gwAmount ?? total).toStringAsFixed(2)} • $_gwStatus',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    if (_gwStatus == 'PAID') ...[
+                      const SizedBox(height: 6),
+                      const Text(
+                        '✅ Auto-Verified Payment Received! Order Admin ke paas bhej diya gaya hai.',
+                        style: TextStyle(color: Color(0xFF6EE7B7), fontWeight: FontWeight.w700, fontSize: 12),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 6),
+                      if (_gwUpiLink != null)
                         Wrap(
                           spacing: 8,
                           children: [
-                            TextButton.icon(
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
                               onPressed: () => launchUrl(Uri.parse(_gwUpiLink!), mode: LaunchMode.externalApplication),
                               icon: const Icon(Icons.open_in_new, size: 16),
-                              label: const Text('Re-open UPI App'),
+                              label: const Text('Pay in UPI App'),
                             ),
                             TextButton.icon(
                               onPressed: () async {
@@ -770,83 +879,55 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
                                 });
                               },
                               icon: const Icon(Icons.report_problem, size: 16, color: Color(0xFFF43F5E)),
-                              label: const Text('Payment Failed? Complain', style: TextStyle(color: Color(0xFFF43F5E))),
+                              label: const Text('Failed? Complain', style: TextStyle(color: Color(0xFFF43F5E))),
                             ),
                           ],
                         ),
+                      const Divider(color: Color(0xFF22304D), height: 22),
+                      const Text(
+                        'Paid via QR, Auto-Verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use Anti-Fraud):',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFFCD34D)),
+                      ),
+                      const SizedBox(height: 8),
+                      if (_claimError != null) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444).withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFF43F5E)),
+                          ),
+                          child: Text(_claimError!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                      TextField(
+                        controller: _claimUtrCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Enter 12-Digit UTR / Transaction ID *',
+                          hintText: 'e.g. 612345678901 or FMPIB...',
+                          filled: true,
+                          fillColor: const Color(0xFF070D1A),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                          onPressed: _claimBusy ? null : () => _claimUtrViaGateway(gwUrl, unitPrice),
+                          icon: const Icon(Icons.verified_user, size: 17),
+                          label: Text(_claimBusy ? 'Checking FamApp Statement...' : 'Verify UTR & Complete Order', style: const TextStyle(fontWeight: FontWeight.w900)),
+                        ),
+                      ),
                     ],
-                  ),
+                  ],
                 ),
-              ],
-              const SizedBox(height: 12),
-            ],
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: const Color(0xFF131C31), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFF22304D))),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Or Pay Direct UPI & Submit UTR to Admin', style: TextStyle(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => launchUrl(Uri.parse(fallbackUpi), mode: LaunchMode.externalApplication),
-                    icon: const Icon(Icons.account_balance_wallet),
-                    label: Text('Pay ₹$total on UPI ($upiId)'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _utrCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'UTR / Transaction Ref No. *',
-                      filled: true,
-                      fillColor: const Color(0xFF070D1A),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _noteCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Note (Optional)',
-                      filled: true,
-                      fillColor: const Color(0xFF070D1A),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
-                      onPressed: _orderBusy
-                          ? null
-                          : () async {
-                              final utr = _utrCtrl.text.trim();
-                              if (utr.length < 6) {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Valid UTR daalein (min 6 chars).')));
-                                return;
-                              }
-                              setState(() => _orderBusy = true);
-                              try {
-                                await _submitOrderToAdmin(qty: _buyQty, unitPrice: unitPrice, utr: utr);
-                                _utrCtrl.clear();
-                                _noteCtrl.clear();
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Order Request Admin ke paas bhej di gayi hai!')),
-                                  );
-                                }
-                              } finally {
-                                if (mounted) setState(() => _orderBusy = false);
-                              }
-                            },
-                      child: Text(_orderBusy ? 'Sending...' : 'Submit Payment Request to Admin', style: const TextStyle(fontWeight: FontWeight.w800)),
-                    ),
-                  ),
-                ],
               ),
-            ),
+            ],
             const SizedBox(height: 14),
             const Text('My Orders (Admin Approval Status)', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF38BDF8))),
             const SizedBox(height: 6),

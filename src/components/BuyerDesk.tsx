@@ -9,12 +9,10 @@ import {
   IndianRupee,
   KeyRound,
   Lock,
-  Receipt,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
-  Upload,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PORTAL_CONFIG } from '../store/portalStore';
@@ -85,9 +83,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   const upiId = buyerStoreConfig?.upiId || '8544253547@fam';
   const payeeName = buyerStoreConfig?.payeeName || 'Sunny121521';
 
-  // ₹15 Upgrade Fee state
+  // ₹15 Upgrade Fee state (Auto-Verify Gateway Only — Manual Payment Removed)
   const [upgUtr, setUpgUtr] = useState('');
-  const [upgScreenshot, setUpgScreenshot] = useState('');
+  const [upgClaimUtr, setUpgClaimUtr] = useState('');
+  const [upgClaimBusy, setUpgClaimBusy] = useState(false);
+  const [upgClaimError, setUpgClaimError] = useState<string | null>(null);
   const [upgQrUrl, setUpgQrUrl] = useState('');
   const [upgGwBusy, setUpgGwBusy] = useState(false);
   const [upgAutoSubmittedId, setUpgAutoSubmittedId] = useState<string | null>(null);
@@ -102,10 +102,9 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   } | null>(null);
 
   const [orderQty, setOrderQty] = useState<number>(Math.max(minQty, 1));
-  const [utrNumber, setUtrNumber] = useState('');
-  const [orderNote, setOrderNote] = useState('');
-  const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
-  const [orderBusy, setOrderBusy] = useState(false);
+  const [orderClaimUtr, setOrderClaimUtr] = useState('');
+  const [orderClaimBusy, setOrderClaimBusy] = useState(false);
+  const [orderClaimError, setOrderClaimError] = useState<string | null>(null);
   const [checkoutQrUrl, setCheckoutQrUrl] = useState('');
   const [gwOrder, setGwOrder] = useState<{
     orderId: string;
@@ -178,7 +177,6 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             void onRequestUpgrade(pinReady, note.trim() || `Auto-verified ₹${upgGwOrder.amount}`, {
               feeAmount: upgGwOrder.amount,
               utrNumber: resolved,
-              screenshotDataUrl: upgScreenshot,
               gatewayOrderId: upgGwOrder.orderId,
               gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
               gatewayPaid: true,
@@ -235,6 +233,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         onToast(json?.error || 'Gateway session start nahi ho saka — direct UPI pay karke UTR upload karein.');
         return;
       }
+      setUpgClaimError(null);
       setUpgGwOrder({
         orderId: json.order.orderId,
         amount: Number(json.order.amount),
@@ -276,6 +275,72 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       onToast('Gateway unreachable — direct UPI QR pay karke UTR + Screenshot daalein.');
     } finally {
       setUpgGwBusy(false);
+    }
+  };
+
+  const verifyUpgradeUtrViaServer = async () => {
+    if (!upgGwOrder || !cleanGatewayUrl) return;
+    const clean = upgClaimUtr.trim().toUpperCase().replace(/\s+/g, '');
+    if (clean.length < 6) {
+      setUpgClaimError('Valid UTR / Ref No. daalein (min 6 characters).');
+      return;
+    }
+    setUpgClaimBusy(true);
+    setUpgClaimError(null);
+    try {
+      const res = await fetch(
+        `${cleanGatewayUrl}/api/orders/${encodeURIComponent(upgGwOrder.orderId)}/claim-utr`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ utr: clean }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok || !json?.ok || !json?.paid) {
+        setUpgClaimError(json?.error || 'UTR verify nahi ho saka.');
+        return;
+      }
+      const verifiedUtr = String(json.utr || clean);
+      setUpgUtr(verifiedUtr);
+      setUpgClaimUtr('');
+      setUpgGwOrder((p) =>
+        p ? { ...p, status: 'PAID', transactionId: json.transactionId || null, utr: verifiedUtr } : p
+      );
+      if (onRecordPaymentTxn) {
+        void onRecordPaymentTxn({
+          id: `TXN-${upgGwOrder.orderId}`,
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          purpose: 'buyer_upgrade',
+          purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
+          amount: upgGwOrder.amount,
+          status: 'Paid',
+          method: 'FamApp Gateway (UTR Checked)',
+          gatewayOrderId: upgGwOrder.orderId,
+          gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+          utrNumber: verifiedUtr,
+          paidAt: new Date().toLocaleString(),
+        });
+      }
+      if (upgAutoSubmittedId !== upgGwOrder.orderId) {
+        setUpgAutoSubmittedId(upgGwOrder.orderId);
+        const c1 = pin1.trim();
+        const pinReady = /^\d{12}$/.test(c1) && c1 === pin2.trim() ? c1 : '';
+        await onRequestUpgrade(pinReady, note.trim() || `UTR Verified ₹${upgGwOrder.amount}`, {
+          feeAmount: upgGwOrder.amount,
+          utrNumber: verifiedUtr,
+          gatewayOrderId: upgGwOrder.orderId,
+          gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+          gatewayPaid: true,
+        });
+      }
+      onToast(`UTR (${verifiedUtr}) Verified ✅ Buyer Upgrade Request Admin ko bhej di gayi!`);
+    } catch {
+      setUpgClaimError('Gateway server se check nahi ho saka — kuch sec baad retry karein.');
+    } finally {
+      setUpgClaimBusy(false);
     }
   };
 
@@ -348,6 +413,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         onToast(json?.error || 'Live payment session start nahi ho saka. Neeche manual UTR + Screenshot upload karein.');
         return;
       }
+      setOrderClaimError(null);
       setGwOrder({
         orderId: json.order.orderId,
         amount: Number(json.order.amount),
@@ -386,9 +452,76 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           note: 'Gateway unreachable during Gmail order session start',
         });
       }
-      onToast('Payment gateway unreachable — direct UPI QR pay karke screenshot + UTR upload karein.');
+      onToast('Payment gateway unreachable — kuch sec baad retry karein.');
     } finally {
       setGwBusy(false);
+    }
+  };
+
+  const verifyOrderUtrViaServer = async () => {
+    if (!gwOrder || !cleanGatewayUrl || !onSubmitBuyerOrder) return;
+    const clean = orderClaimUtr.trim().toUpperCase().replace(/\s+/g, '');
+    if (clean.length < 6) {
+      setOrderClaimError('Valid UTR / Transaction Ref No. daalein (min 6 chars).');
+      return;
+    }
+    setOrderClaimBusy(true);
+    setOrderClaimError(null);
+    try {
+      const res = await fetch(
+        `${cleanGatewayUrl}/api/orders/${encodeURIComponent(gwOrder.orderId)}/claim-utr`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ utr: clean }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok || !json?.ok || !json?.paid) {
+        setOrderClaimError(json?.error || 'UTR verification failed.');
+        return;
+      }
+      const verifiedUtr = String(json.utr || clean);
+      setOrderClaimUtr('');
+      setGwAutoSentId(gwOrder.orderId);
+      setGwOrder((prev) =>
+        prev ? { ...prev, status: 'PAID', transactionId: json.transactionId || null, utr: verifiedUtr } : prev
+      );
+      if (onRecordPaymentTxn) {
+        void onRecordPaymentTxn({
+          id: `TXN-${gwOrder.orderId}`,
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          purpose: 'gmail_order',
+          purposeLabel: `Buy ${orderQty} Gmails`,
+          amount: gwOrder.amount,
+          status: 'Paid',
+          method: 'FamApp Gateway (UTR Checked)',
+          gatewayOrderId: gwOrder.orderId,
+          gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+          utrNumber: verifiedUtr,
+          paidAt: new Date().toLocaleString(),
+        });
+      }
+      const err = await onSubmitBuyerOrder({
+        qtyRequested: orderQty,
+        utrNumber: verifiedUtr,
+        screenshotDataUrl: '',
+        gatewayOrderId: gwOrder.orderId,
+        gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+        gatewayPaid: true,
+        note: `Gateway UTR Verified (${verifiedUtr})`,
+      });
+      if (err) {
+        setOrderClaimError(err);
+      } else {
+        onToast(`UTR (${verifiedUtr}) Verified ✅ Order Admin ko bhej diya gaya hai!`);
+      }
+    } catch {
+      setOrderClaimError('Gateway server se check nahi ho saka — kuch sec baad retry karein.');
+    } finally {
+      setOrderClaimBusy(false);
     }
   };
 
@@ -428,7 +561,6 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         if (json.status === 'PAID' && gwAutoSentId !== gwOrder.orderId && onSubmitBuyerOrder) {
           setGwAutoSentId(gwOrder.orderId);
           const resolvedUtr = String(json.utr || json.transactionId || gwOrder.orderId);
-          setUtrNumber(resolvedUtr);
           if (onRecordPaymentTxn) {
             void onRecordPaymentTxn({
               id: `TXN-${gwOrder.orderId}`,
@@ -449,11 +581,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           const err = await onSubmitBuyerOrder({
             qtyRequested: orderQty,
             utrNumber: resolvedUtr,
-            screenshotDataUrl,
+            screenshotDataUrl: '',
             gatewayOrderId: gwOrder.orderId,
             gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
             gatewayPaid: true,
-            note: orderNote.trim() || `Gateway Paid ₹${gwOrder.amount} (${gwOrder.orderId})`,
+            note: `Gateway Paid ₹${gwOrder.amount} (${gwOrder.orderId})`,
           });
           if (!err) {
             onToast('Payment Verified ✅ Request Admin ke paas bhej di gayi hai!');
@@ -483,37 +615,6 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
     return () => window.clearInterval(timer);
   }, [gwOrder?.orderId, gwOrder?.status, cleanGatewayUrl, gwAutoSentId]);
 
-  const handleCompressImage = (file: File, target: 'order' | 'upgrade') => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 960;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        const out = ctx ? canvas.toDataURL('image/jpeg', 0.65).slice(0, 145000) : rawUrl.slice(0, 145000);
-        if (target === 'upgrade') setUpgScreenshot(out);
-        else setScreenshotDataUrl(out);
-      };
-      img.onerror = () => {
-        if (target === 'upgrade') setUpgScreenshot(rawUrl.slice(0, 145000));
-        else setScreenshotDataUrl(rawUrl.slice(0, 145000));
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleUpgradeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const c1 = pin1.trim();
@@ -526,44 +627,20 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
       onToast('Dono 12-digit codes match nahi kar rahe.');
       return;
     }
-    const gwPaid = upgGwOrder?.status === 'PAID';
-    if (!gwPaid && upgUtr.trim().length < 4) {
-      onToast(`Pehle ₹${upgradeFee} One-Time Buyer Upgrade Fee pay karein (Gateway se ya UTR + Screenshot upload karein).`);
-      return;
-    }
-    if (!gwPaid && !upgScreenshot) {
-      onToast(`₹${upgradeFee} fee payment screenshot upload karein ya Auto-Verify Gateway se pay karein.`);
+    if (upgGwOrder?.status !== 'PAID') {
+      onToast(`Pehle ₹${upgradeFee} Auto-Verify Gateway QR se pay ya UTR verify karein (Manual payment band hai).`);
       return;
     }
     setBusy(true);
     try {
-      const resolvedUtr = gwPaid
-        ? String(upgGwOrder?.utr || upgGwOrder?.transactionId || upgGwOrder?.orderId || upgUtr)
-        : upgUtr.trim();
+      const resolvedUtr = String(upgGwOrder.utr || upgGwOrder.transactionId || upgGwOrder.orderId || upgUtr);
       const err = await onRequestUpgrade(c1, note.trim(), {
-        feeAmount: upgGwOrder?.amount ?? upgradeFee,
+        feeAmount: upgGwOrder.amount ?? upgradeFee,
         utrNumber: resolvedUtr,
-        screenshotDataUrl: upgScreenshot,
-        gatewayOrderId: gwPaid ? upgGwOrder?.orderId : undefined,
-        gatewayTxId: gwPaid ? (upgGwOrder?.transactionId || undefined) : undefined,
-        gatewayPaid: gwPaid,
+        gatewayOrderId: upgGwOrder.orderId,
+        gatewayTxId: upgGwOrder.transactionId || undefined,
+        gatewayPaid: true,
       });
-      if (!err && !gwPaid && onRecordPaymentTxn) {
-        await onRecordPaymentTxn({
-          id: `TXN-UPG-${Date.now()}`,
-          userId: user.id,
-          userName: user.name,
-          userEmail: user.email,
-          purpose: 'buyer_upgrade',
-          purposeLabel: `Buyer Upgrade Fee (₹${upgradeFee})`,
-          amount: upgradeFee,
-          status: 'Pending',
-          method: 'Manual UPI + UTR',
-          utrNumber: resolvedUtr,
-          screenshotDataUrl: upgScreenshot,
-          note: '₹15 Buyer Upgrade manual payment submitted',
-        });
-      }
       if (err) {
         onToast(err);
       } else {
@@ -571,48 +648,9 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
         setPin2('');
         setNote('');
         setUpgUtr('');
-        setUpgScreenshot('');
       }
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleOrderSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSubmitBuyerOrder) return;
-    if (orderQty < minQty || orderQty > maxQty) {
-      onToast(`Quantity ${minQty} se ${maxQty} ke beech honi chahiye.`);
-      return;
-    }
-    if (!screenshotDataUrl && gwOrder?.status !== 'PAID') {
-      onToast('Payment screenshot upload karein ya Live Auto-Verify Gateway se pay karein.');
-      return;
-    }
-    if (utrNumber.trim().length < 4) {
-      onToast('Valid UTR / Transaction Ref No. daalein.');
-      return;
-    }
-    setOrderBusy(true);
-    try {
-      const err = await onSubmitBuyerOrder({
-        qtyRequested: orderQty,
-        utrNumber: utrNumber.trim(),
-        screenshotDataUrl,
-        gatewayOrderId: gwOrder?.status === 'PAID' ? gwOrder.orderId : undefined,
-        gatewayTxId: gwOrder?.status === 'PAID' ? (gwOrder.transactionId || undefined) : undefined,
-        gatewayPaid: gwOrder?.status === 'PAID',
-        note: orderNote.trim(),
-      });
-      if (err) {
-        onToast(err);
-      } else {
-        setUtrNumber('');
-        setOrderNote('');
-        setScreenshotDataUrl('');
-      }
-    } finally {
-      setOrderBusy(false);
     }
   };
 
@@ -685,7 +723,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                             ? 'Starting ₹15 Gateway...'
                             : upgGwOrder
                             ? `Auto-Verify Waiting (${upgGwOrder.orderId})...`
-                            : `Pay ₹${upgradeFee} via Auto-Verify Gateway`}
+                            : `Start ₹${upgradeFee} Auto-Verify Gateway QR`}
                         </button>
                       )}
                       <div className="flex flex-wrap gap-1.5">
@@ -693,36 +731,45 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                           href={upgUriLive}
                           className="flex-1 py-2 px-3 rounded-lg bg-slate-900 text-white font-bold inline-flex items-center justify-center gap-1"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{upgradeFee} Now
+                          <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{upgGwOrder ? upgGwOrder.amount.toFixed(2) : upgradeFee} in App
                         </a>
                         <button
                           type="button"
                           onClick={markUpgradeFailedManually}
                           className="py-2 px-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-bold cursor-pointer"
                         >
-                          Payment Failed? Record
+                          Failed? Record
                         </button>
                       </div>
-                      <input
-                        type="text"
-                        value={upgUtr}
-                        onChange={(e) => setUpgUtr(e.target.value)}
-                        placeholder="UTR / Ref No. (if paid manually)"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs text-slate-900"
-                      />
-                      <label className="flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-dashed border-slate-400 bg-slate-50 hover:bg-slate-100 cursor-pointer text-slate-700 font-semibold">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{upgScreenshot ? '₹15 Screenshot Attached ✅' : 'Attach ₹15 Payment Screenshot'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleCompressImage(f, 'upgrade');
-                          }}
-                        />
-                      </label>
+                      {upgGwOrder && (
+                        <div className="mt-1 pt-2 border-t border-slate-200 space-y-1.5">
+                          <div className="text-[11px] font-bold text-amber-800">
+                            Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use):
+                          </div>
+                          {upgClaimError && (
+                            <div className="p-2 rounded bg-rose-50 border border-rose-300 text-rose-700 font-bold text-[11px]">
+                              {upgClaimError}
+                            </div>
+                          )}
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={upgClaimUtr}
+                              onChange={(e) => setUpgClaimUtr(e.target.value)}
+                              placeholder="Enter 12-Digit UTR No."
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              disabled={upgClaimBusy}
+                              onClick={verifyUpgradeUtrViaServer}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
+                            >
+                              {upgClaimBusy ? 'Checking...' : 'Verify UTR'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -981,7 +1028,7 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           </div>
         </div>
 
-        <form onSubmit={handleOrderSubmit} className="space-y-4">
+        <div className="space-y-4">
           {/* 1. Choose No. of Gmails */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-slate-200 block">
@@ -1119,33 +1166,64 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                               : `Start Auto-Verify Gateway (₹${totalPayable})`}
                           </button>
                           {gwOrder && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (onRecordPaymentTxn) {
+                                    await onRecordPaymentTxn({
+                                      id: `TXN-${gwOrder.orderId}`,
+                                      userId: user.id,
+                                      userName: user.name,
+                                      userEmail: user.email,
+                                      purpose: 'gmail_order',
+                                      purposeLabel: `Buy ${orderQty} Gmails`,
+                                      amount: gwOrder.amount,
+                                      status: 'Failed',
+                                      method: 'FamApp Gateway',
+                                      gatewayOrderId: gwOrder.orderId,
+                                      note: 'User marked payment failed / debited issue',
+                                    });
+                                  }
+                                  setGwOrder(null);
+                                  onToast('Failed payment record save ho gaya!');
+                                  onOpenPaymentsTab?.();
+                                }}
+                                className="py-2.5 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer"
+                              >
+                                Failed? Complain
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {gwOrder && gwOrder.status !== 'PAID' && (
+                        <div className="mt-2 pt-2 border-t border-slate-200 space-y-1.5">
+                          <div className="text-[11px] font-bold text-amber-800">
+                            Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use Anti-Fraud):
+                          </div>
+                          {orderClaimError && (
+                            <div className="p-2 rounded bg-rose-50 border border-rose-300 text-rose-700 font-bold text-[11px]">
+                              {orderClaimError}
+                            </div>
+                          )}
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={orderClaimUtr}
+                              onChange={(e) => setOrderClaimUtr(e.target.value)}
+                              placeholder="Enter 12-Digit UTR / TXN ID"
+                              className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs text-slate-900"
+                            />
                             <button
                               type="button"
-                              onClick={async () => {
-                                if (onRecordPaymentTxn) {
-                                  await onRecordPaymentTxn({
-                                    id: `TXN-${gwOrder.orderId}`,
-                                    userId: user.id,
-                                    userName: user.name,
-                                    userEmail: user.email,
-                                    purpose: 'gmail_order',
-                                    purposeLabel: `Buy ${orderQty} Gmails`,
-                                    amount: gwOrder.amount,
-                                    status: 'Failed',
-                                    method: 'FamApp Gateway',
-                                    gatewayOrderId: gwOrder.orderId,
-                                    note: 'User marked payment failed / debited issue',
-                                  });
-                                }
-                                setGwOrder(null);
-                                onToast('Failed payment record save ho gaya!');
-                                onOpenPaymentsTab?.();
-                              }}
-                              className="py-2.5 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer"
+                              disabled={orderClaimBusy}
+                              onClick={verifyOrderUtrViaServer}
+                              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
                             >
-                              Failed? Complain
+                              {orderClaimBusy ? 'Verifying...' : 'Verify UTR'}
                             </button>
-                          )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1155,89 +1233,11 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             </div>
 
             <div className="bg-slate-100 border-t border-slate-200 px-4 py-2 flex items-center justify-between text-[10px] text-slate-500 font-semibold">
-              <span>🔒 256-bit Encrypted UPI Checkout</span>
-              <span className="font-bold text-[#072654]">Instant Admin Verify &amp; Auto-Assign</span>
+              <span>🔒 Auto-Verify UPI Gateway + Anti-Fraud UTR Lock</span>
+              <span className="font-bold text-[#072654]">Manual Payment Disabled • Instant Verify</span>
             </div>
           </div>
-
-          {/* 3. Upload Screenshot & UTR */}
-          <div className="grid sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-slate-200">Step 3: UTR / Transaction Ref No. *</span>
-              <input
-                required
-                type="text"
-                value={utrNumber}
-                onChange={(e) => setUtrNumber(e.target.value)}
-                placeholder="e.g. 612345678901"
-                className="w-full h-10 px-3 rounded-lg border border-sky-400/30 bg-[#030a17] text-xs font-mono text-white"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-slate-200">Order Note (Optional)</span>
-              <input
-                type="text"
-                value={orderNote}
-                onChange={(e) => setOrderNote(e.target.value)}
-                placeholder="e.g. Paid from PhonePe"
-                className="w-full h-10 px-3 rounded-lg border border-sky-400/30 bg-[#030a17] text-xs text-white"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-200 block">
-              Upload Payment Screenshot (Required) *
-            </label>
-            <label className="flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-sky-400/40 bg-[#030a17] hover:border-emerald-400 cursor-pointer">
-              <Upload className="w-6 h-6 text-sky-400" />
-              <span className="text-xs text-slate-300 font-semibold">
-                {screenshotDataUrl
-                  ? 'Screenshot Selected ✅ (Click to Change)'
-                  : 'Click to Upload Payment Screenshot (JPG / PNG)'}
-              </span>
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleCompressImage(file, 'order');
-                }}
-              />
-            </label>
-            {screenshotDataUrl && (
-              <div className="flex items-center gap-3 p-2.5 rounded-lg bg-[#030a17] border border-emerald-400/35">
-                <img
-                  src={screenshotDataUrl}
-                  alt="Payment Proof Preview"
-                  className="w-16 h-16 rounded object-cover border border-slate-700"
-                />
-                <div className="text-xs text-emerald-300 flex-1">
-                  Payment screenshot ready for Admin verification!
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setScreenshotDataUrl('')}
-                  className="px-2.5 py-1 rounded bg-rose-600/80 text-white text-xs font-bold cursor-pointer"
-                >
-                  Remove
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={orderBusy || (!screenshotDataUrl && gwOrder?.status !== 'PAID')}
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:brightness-110 disabled:opacity-45 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
-          >
-            <Receipt className="w-4 h-4" />
-            {orderBusy
-              ? 'Submitting Order & Screenshot...'
-              : `Submit Order (${orderQty} Gmails • ₹${totalPayable}) for Admin Verify`}
-          </button>
-        </form>
+        </div>
       </div>
 
       {/* C. Buyer Purchase Orders Status */}
