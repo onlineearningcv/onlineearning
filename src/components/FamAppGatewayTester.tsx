@@ -37,6 +37,18 @@ interface FamOrder {
   createdAt?: string;
 }
 
+interface EmailPollerInfo {
+  enabled: boolean;
+  user?: string;
+  hasPassword?: boolean;
+  intervalSec?: number;
+  running?: boolean;
+  lastPollAt?: string | null;
+  lastError?: string | null;
+  lastMatchedCount?: number;
+  lastEmailsScanned?: number;
+}
+
 const LS_FAM_URL = 'oe_famapp_gateway_url_v1';
 const LS_FAM_KEY = 'oe_famapp_gateway_key_v1';
 
@@ -60,6 +72,16 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const [healthStatus, setHealthStatus] = useState<string>('Not checked yet');
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [emailPoller, setEmailPoller] = useState<EmailPollerInfo | null>(null);
+  const [lanWebhookUrl, setLanWebhookUrl] = useState<string>('http://192.168.31.151:3100/api/webhook/notification');
+
+  const [gmailUserInput, setGmailUserInput] = useState('sunnykumar121521@gmail.com');
+  const [gmailAppPassInput, setGmailAppPassInput] = useState('');
+  const [showGmailPass, setShowGmailPass] = useState(false);
+  const [emailConfigBusy, setEmailConfigBusy] = useState(false);
+  const [pollNowBusy, setPollNowBusy] = useState(false);
+  const [manualUtrInput, setManualUtrInput] = useState('');
+  const [manualVerifyBusy, setManualVerifyBusy] = useState(false);
 
   const [amountInput, setAmountInput] = useState('100');
   const [noteInput, setNoteInput] = useState('Buyer Test Order');
@@ -102,9 +124,16 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
       const res = await fetch(`${baseUrl}/health`);
       const json = await res.json();
       setHealthOk(Boolean(res.ok && json?.ok));
+      if (json?.emailPoller) {
+        setEmailPoller(json.emailPoller);
+        if (json.emailPoller.user) setGmailUserInput(String(json.emailPoller.user));
+      }
+      if (json?.lanWebhookUrl) {
+        setLanWebhookUrl(String(json.lanWebhookUrl));
+      }
       setHealthStatus(
         res.ok && json?.ok
-          ? `Online ✅ (${json.service || 'famapp-gateway'} @ ${json.time || 'now'})`
+          ? `Online ✅ (${json.service || 'famapp-gateway'} @ ${json.upiId || 'UPI'})`
           : `Error (${res.status})`
       );
       setRawLog(JSON.stringify(json, null, 2));
@@ -115,6 +144,124 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
       );
     } finally {
       setHealthBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void checkHealth();
+    void fetchOrdersAndTxns();
+  }, []);
+
+  const handleSaveGmailConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPass = gmailAppPassInput.replace(/\s+/g, '').trim();
+    if (!gmailUserInput.trim().includes('@') || cleanPass.length < 8) {
+      onToast('Valid Gmail ID aur 16-digit Google App Password daalein.');
+      return;
+    }
+    setEmailConfigBusy(true);
+    try {
+      const res = await fetch(`${baseUrl}/api/config/email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey.trim(),
+        },
+        body: JSON.stringify({
+          gmailUser: gmailUserInput.trim(),
+          gmailAppPassword: cleanPass,
+          pollSeconds: 10,
+        }),
+      });
+      const json = await res.json();
+      setRawLog(JSON.stringify(json, null, 2));
+      if (!res.ok || !json.ok) {
+        onToast(json.error || 'Gmail IMAP login fail ho gaya.');
+        return;
+      }
+      if (json.emailPoller) setEmailPoller(json.emailPoller);
+      setGmailAppPassInput('');
+      onToast(
+        json.matchedCount > 0
+          ? `Gmail connected ✅ aur ${json.matchedCount} payment verify ho gayi!`
+          : 'Gmail Auto-Verify ON ✅ ab har 10s me INBOX + Spam scan hoga!'
+      );
+      void fetchOrdersAndTxns();
+      if (activeOrder?.orderId) void checkOrderStatus(activeOrder.orderId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gmail config save failed');
+    } finally {
+      setEmailConfigBusy(false);
+    }
+  };
+
+  const handlePollGmailNow = async () => {
+    setPollNowBusy(true);
+    try {
+      const res = await fetch(`${baseUrl}/api/verify/poll-now`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey.trim(),
+        },
+        body: JSON.stringify({ forceRescan: true }),
+      });
+      const json = await res.json();
+      setRawLog(JSON.stringify(json, null, 2));
+      if (json.emailPoller) setEmailPoller(json.emailPoller);
+      if (!res.ok || !json.ok) {
+        onToast(json.error || 'Gmail scan failed');
+        return;
+      }
+      onToast(
+        json.matchedCount > 0
+          ? `Payment Matched ✅ (${json.matchedCount} order PAID!)`
+          : `Gmail scanned (${json.scannedCount ?? 0} emails checked) — koi naya match nahi mila.`
+      );
+      void fetchOrdersAndTxns();
+      if (activeOrder?.orderId) void checkOrderStatus(activeOrder.orderId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gmail poll request failed');
+    } finally {
+      setPollNowBusy(false);
+    }
+  };
+
+  const handleManualUtrVerify = async () => {
+    if (!activeOrder?.orderId) return;
+    const utr = manualUtrInput.trim();
+    if (utr.length < 6) {
+      onToast('Kam se kam 6 digit ka UTR number daalein.');
+      return;
+    }
+    setManualVerifyBusy(true);
+    try {
+      const res = await fetch(
+        `${baseUrl}/api/orders/${encodeURIComponent(activeOrder.orderId)}/verify-manual`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': apiKey.trim(),
+          },
+          body: JSON.stringify({ utr, sender: 'AdminVerified' }),
+        }
+      );
+      const json = await res.json();
+      setRawLog(JSON.stringify(json, null, 2));
+      if (!res.ok || !json.ok) {
+        onToast(json.error || 'Manual verify failed');
+        return;
+      }
+      setActiveOrder((prev) => (prev ? { ...prev, ...json.order, status: 'PAID', paid: true } : json.order));
+      setAutoPoll(false);
+      setManualUtrInput('');
+      onToast(`Order ${activeOrder.orderId} PAID verified ✅`);
+      void fetchOrdersAndTxns();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Manual verify error');
+    } finally {
+      setManualVerifyBusy(false);
     }
   };
 
@@ -303,17 +450,6 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
     return () => window.clearInterval(t);
   }, [activeOrder?.expiresAt, activeOrder?.status]);
 
-  const envSample = `PORT=3100
-API_KEY=${apiKey.trim() || 'change-this-to-strong-secret'}
-UPI_ID=8544253547@fam
-MERCHANT_NAME=Sunny121521
-ORDER_EXPIRY_MINUTES=5
-
-# Gmail IMAP Auto-Verify (INBOX + [Gmail]/Spam)
-GMAIL_USER=sunnykumar121521@gmail.com
-GMAIL_APP_PASSWORD=16-digit-google-app-password
-EMAIL_POLL_SECONDS=4`;
-
   return (
     <div className="space-y-5 text-xs">
       {/* Header */}
@@ -404,33 +540,131 @@ EMAIL_POLL_SECONDS=4`;
           </div>
         </div>
 
-        {/* Required User Details Info Card */}
-        <div className="lg:col-span-6 oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
+        {/* 2. Payment Verification Setup System (Gmail IMAP + Android MacroDroid Webhook) */}
+        <div className="lg:col-span-6 oe-theme-card rounded-xl border border-amber-400/40 bg-[#060d1b] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-amber-400" />
-              2. Live Setup Ke Liye Jaruri Details (.env)
+              2. Auto-Verify Setup System
             </h2>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(envSample);
-                onToast('.env template copied!');
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold cursor-pointer"
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                emailPoller?.enabled
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                  : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
+              }`}
             >
-              <Copy className="w-3 h-3" /> Copy .env
-            </button>
+              {emailPoller?.enabled
+                ? 'Gmail Auto-Verify ON ✅'
+                : 'Gmail Auto-Verify OFF (Password Missing)'}
+            </span>
           </div>
-          <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-4">
-            <li><strong>UPI_ID:</strong> Aapka FamApp UPI (e.g. <code className="text-emerald-300">yourname@fam</code>)</li>
-            <li><strong>MERCHANT_NAME:</strong> Store Name (e.g. <code className="text-emerald-300">OnlineEarning</code>)</li>
-            <li><strong>GMAIL_USER + GMAIL_APP_PASSWORD (16-digit):</strong> Auto-verify ke liye Gmail ID aur Google 2FA App Password (ya MacroDroid Android Webhook URL)</li>
-            <li><strong>API_KEY:</strong> Strong secret key jo server aur Admin dono me same rahe</li>
-          </ul>
-          <pre className="p-2.5 rounded bg-[#030a17] border border-slate-800 text-[10.5px] font-mono text-emerald-300 overflow-x-auto">
-            {envSample}
-          </pre>
+
+          <form onSubmit={handleSaveGmailConfig} className="rounded-lg border border-sky-400/25 bg-[#030a17] p-3 space-y-2">
+            <div className="text-[11px] font-bold text-sky-300">
+              Method A: Gmail IMAP Auto-Verify (INBOX + Spam every 10s)
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              <input
+                type="email"
+                value={gmailUserInput}
+                onChange={(e) => setGmailUserInput(e.target.value)}
+                placeholder="sunnykumar121521@gmail.com"
+                className="px-2.5 py-1.5 rounded border border-slate-700 bg-[#060d1b] text-white font-mono text-[11px]"
+              />
+              <div className="flex items-center gap-1">
+                <input
+                  type={showGmailPass ? 'text' : 'password'}
+                  value={gmailAppPassInput}
+                  onChange={(e) => setGmailAppPassInput(e.target.value)}
+                  placeholder="16-digit Google App Password"
+                  className="flex-1 px-2.5 py-1.5 rounded border border-amber-400/35 bg-[#060d1b] text-white font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGmailPass((v) => !v)}
+                  className="p-1.5 rounded border border-slate-700 bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  {showGmailPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={emailConfigBusy}
+                className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+              >
+                {emailConfigBusy ? 'Testing IMAP...' : 'Verify & Save Gmail App Password'}
+              </button>
+              <button
+                type="button"
+                disabled={pollNowBusy}
+                onClick={handlePollGmailNow}
+                className="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" /> {pollNowBusy ? 'Scanning...' : 'Scan Gmail Now'}
+              </button>
+            </div>
+            <div className="text-[10.5px] text-slate-400 leading-relaxed">
+              <strong>App Password Kaise Banayein:</strong> Google Account → Security → <em>2-Step Verification ON</em> → Search <strong>App passwords</strong> → Name: <code>FamApp</code> → 16-letter code yahan paste karein.
+              {emailPoller?.lastPollAt ? (
+                <div className="mt-1 text-emerald-300">
+                  Last scan: {new Date(emailPoller.lastPollAt).toLocaleTimeString()} • Scanned: {emailPoller.lastEmailsScanned ?? 0} • Matched: {emailPoller.lastMatchedCount ?? 0}
+                </div>
+              ) : null}
+              {emailPoller?.lastError ? (
+                <div className="mt-1 text-rose-300 font-semibold">Error: {emailPoller.lastError}</div>
+              ) : null}
+            </div>
+          </form>
+
+          <div className="rounded-lg border border-indigo-400/30 bg-[#030a17] p-3 space-y-1.5 text-[10.5px] text-slate-300">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-indigo-300">
+                Method B: Android Phone MacroDroid Webhook (Instant Push — bina email ke bhi!)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const macroUrl =
+                    baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1')
+                      ? lanWebhookUrl
+                      : `${baseUrl}/api/webhook/notification`;
+                  navigator.clipboard?.writeText(macroUrl);
+                  onToast('MacroDroid Webhook URL copied!');
+                }}
+                className="px-2 py-0.5 rounded bg-indigo-700 hover:bg-indigo-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" /> Copy URL
+              </button>
+            </div>
+            <div>
+              FamApp har ₹1 UPI par email nahi bhejta — phone notification hamesha aata hai. MacroDroid me trigger <strong>Notification Received (FamApp / PhonePe / GPay)</strong> lagayein aur POST bhejein:
+            </div>
+            <div className="font-mono text-[10px] text-emerald-300 break-all bg-[#060d1b] px-2 py-1 rounded border border-slate-800">
+              POST {baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1') ? lanWebhookUrl : `${baseUrl}/api/webhook/notification`}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span>Header: <code className="text-sky-300">x-api-key: {apiKey.trim()}</code></span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    JSON.stringify(
+                      { title: '{not_title}', text: '{notification}', packageName: 'com.fampay.in' },
+                      null,
+                      2
+                    )
+                  );
+                  onToast('MacroDroid JSON body copied!');
+                }}
+                className="px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-bold cursor-pointer"
+              >
+                Copy JSON Body
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -549,6 +783,25 @@ EMAIL_POLL_SECONDS=4`;
                   <XCircle className="w-3 h-3" /> Cancel
                 </button>
               </div>
+              {activeOrder.status !== 'PAID' && (
+                <div className="pt-2 border-t border-slate-800 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={manualUtrInput}
+                    onChange={(e) => setManualUtrInput(e.target.value)}
+                    placeholder="Real UTR / Ref No. daalkar Verify karein..."
+                    className="flex-1 px-2.5 py-1 rounded border border-emerald-400/30 bg-[#060d1b] text-white font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={manualVerifyBusy}
+                    onClick={handleManualUtrVerify}
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer shrink-0"
+                  >
+                    {manualVerifyBusy ? 'Verifying...' : 'Confirm UTR'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
