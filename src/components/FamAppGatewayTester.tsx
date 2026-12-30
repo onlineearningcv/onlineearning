@@ -12,9 +12,11 @@ import {
   RefreshCw,
   Server,
   ShieldCheck,
+  Smartphone,
   Terminal,
   XCircle,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 
 interface FamAppGatewayTesterProps {
   onToast: (msg: string) => void;
@@ -79,6 +81,8 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
   const [recentOrders, setRecentOrders] = useState<FamOrder[]>([]);
   const [recentTxns, setRecentTxns] = useState<Array<Record<string, unknown>>>([]);
   const [rawLog, setRawLog] = useState<string>('');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [countdownText, setCountdownText] = useState<string>('05:00');
 
   const baseUrl = gatewayUrl.trim().replace(/\/+$/, '');
 
@@ -261,6 +265,43 @@ export const FamAppGatewayTester: React.FC<FamAppGatewayTesterProps> = ({ onToas
     }, 4000);
     return () => window.clearInterval(t);
   }, [autoPoll, activeOrder?.orderId]);
+
+  const previewAmountNum = Number(activeOrder?.amount ?? (Number(amountInput) || 100));
+  const previewUpiId = '8544253547@fam';
+  const previewMerchant = 'Sunny121521';
+  const previewOrderId = activeOrder?.orderId || 'FAM_PREVIEW';
+  const previewUpiUri =
+    activeOrder?.upiLink ||
+    `upi://pay?pa=${encodeURIComponent(previewUpiId)}&pn=${encodeURIComponent(previewMerchant)}&am=${previewAmountNum.toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteInput.trim() || previewOrderId)}`;
+
+  useEffect(() => {
+    let mounted = true;
+    QRCode.toDataURL(previewUpiUri, { width: 220, margin: 1, color: { dark: '#030a17', light: '#ffffff' } })
+      .then((url) => {
+        if (mounted) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [previewUpiUri]);
+
+  useEffect(() => {
+    if (!activeOrder?.expiresAt || activeOrder.status !== 'PENDING') {
+      setCountdownText(activeOrder?.status === 'PAID' ? 'PAID' : '05:00');
+      return;
+    }
+    const tick = () => {
+      const remMs = Math.max(0, new Date(activeOrder.expiresAt!).getTime() - Date.now());
+      const sec = Math.floor(remMs / 1000);
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      setCountdownText(`${m}:${s}`);
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [activeOrder?.expiresAt, activeOrder?.status]);
 
   const envSample = `PORT=3100
 API_KEY=${apiKey.trim() || 'change-this-to-strong-secret'}
@@ -588,7 +629,135 @@ EMAIL_POLL_SECONDS=4`;
         </div>
       </div>
 
-      {/* 3. Recent Gateway Orders & Transactions */}
+      {/* 3. Phone Payment Gateway Preview (Exactly how Buyer sees on Mobile!) */}
+      <div className="oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-emerald-400" />
+              Live Mobile Phone Checkout Preview
+            </h2>
+            <p className="text-[11px] text-slate-300">
+              Buyer / User ko phone par payment karte waqt bilkul aisi screen dikhegi (Live UPI QR Code + 5-min timer + Auto-status). Aap abhi is QR ko scan bhi kar sakte hain!
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[11px]">
+            {activeOrder ? `Synced: ${activeOrder.orderId}` : 'Preview Mode (Create Session for Live Timer)'}
+          </span>
+        </div>
+
+        <div className="flex justify-center">
+          <div className="w-full max-w-[360px] rounded-[34px] border-[5px] border-slate-700 bg-[#050b18] p-3.5 shadow-2xl space-y-3">
+            {/* Phone Notch / Status Bar */}
+            <div className="flex items-center justify-between px-2 text-[10px] text-slate-400 font-semibold">
+              <span>9:41</span>
+              <div className="w-16 h-3 rounded-full bg-slate-800" />
+              <span>5G • 100%</span>
+            </div>
+
+            {/* Merchant App Header */}
+            <div className="rounded-2xl bg-gradient-to-br from-emerald-600/25 via-sky-600/15 to-indigo-600/20 border border-emerald-400/30 p-3.5 text-center space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                Verified FamApp UPI Checkout
+              </div>
+              <div className="text-sm font-extrabold text-white">Online Earning Store</div>
+              <div className="text-[11px] font-mono text-sky-300">
+                {previewUpiId} • {previewMerchant}
+              </div>
+            </div>
+
+            {/* Session & Countdown */}
+            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0a1428] border border-slate-800 text-[11px]">
+              <span className="font-mono text-slate-300">
+                Session: <strong className="text-sky-300">{previewOrderId}</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold">
+                ⏱ {countdownText}
+              </span>
+            </div>
+
+            {/* Payable Amount & QR Box */}
+            <div className="rounded-2xl bg-white text-slate-900 p-4 text-center space-y-2.5 shadow-inner">
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Pay Exact Amount</div>
+                <div className="text-2xl font-black text-emerald-700">
+                  ₹{previewAmountNum.toFixed(2)}
+                </div>
+                {activeOrder?.baseAmount !== undefined && activeOrder.amount !== activeOrder.baseAmount && (
+                  <div className="text-[10px] font-semibold text-amber-700">
+                    Anti-mismatch unique paise applied (+₹{(activeOrder.amount - activeOrder.baseAmount).toFixed(2)})
+                  </div>
+                )}
+              </div>
+
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="UPI Payment QR Code"
+                  className="w-44 h-44 mx-auto rounded-xl border border-slate-200 p-1 bg-white"
+                />
+              ) : (
+                <div className="w-44 h-44 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-500">
+                  Generating QR...
+                </div>
+              )}
+
+              <div className="text-[10.5px] font-semibold text-slate-600">
+                Scan via FamApp / PhonePe / GPay / Paytm
+              </div>
+            </div>
+
+            {/* Action Buttons inside Phone */}
+            <div className="space-y-2">
+              <a
+                href={previewUpiUri}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Pay ₹{previewAmountNum.toFixed(2)} with UPI App
+              </a>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(previewUpiId);
+                    onToast(`Copied UPI ID: ${previewUpiId}`);
+                  }}
+                  className="py-2 rounded-xl bg-[#0a1428] border border-sky-400/30 text-sky-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> Copy UPI ID
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (activeOrder ? checkOrderStatus(activeOrder.orderId) : sendTestWebhook())}
+                  className="py-2 rounded-xl bg-indigo-600/90 hover:bg-indigo-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> {activeOrder ? 'I Have Paid' : 'Simulate Paid'}
+                </button>
+              </div>
+            </div>
+
+            {/* Live Verification Status Banner */}
+            <div
+              className={`rounded-xl p-3 text-center text-[11px] font-bold border ${
+                activeOrder?.status === 'PAID'
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
+                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                  : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+              }`}
+            >
+              {activeOrder?.status === 'PAID'
+                ? `✅ Payment Verified! TX: ${activeOrder.transactionId || 'Confirmed'}`
+                : activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
+                ? `❌ Session ${activeOrder.status} — Please create new order`
+                : '⏳ Waiting for payment confirmation (Auto-checks every 4s)...'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Recent Gateway Orders & Transactions */}
       {(recentOrders.length > 0 || recentTxns.length > 0) && (
         <div className="grid lg:grid-cols-2 gap-4">
           <div className="oe-theme-card rounded-xl border border-sky-400/25 bg-[#060d1b] p-4 space-y-2">
