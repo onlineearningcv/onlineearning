@@ -1,23 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
-  CreditCard,
   LayoutGrid,
   LogIn,
-  Mail,
   Menu,
   ShieldCheck,
-  ShoppingBag,
-  Sparkles,
   UserPlus,
-  Wallet,
   X,
 } from 'lucide-react';
-import type { AppSettings, AppView, AuthMode, DashboardTab, TaskDefinition } from '../types';
+import {
+  MORE_NAV_SERVICE_IDS,
+  NAV_TOP_SERVICE_IDS,
+  PORTAL_SERVICES,
+  findServiceById,
+  type PortalServiceSpec,
+} from '../data/portalServices';
+import type { AppSettings, AppView, AuthMode } from '../types';
 import { BrandMark } from './BrandMark';
 
 interface PublicLayoutProps {
   currentView: AppView;
+  activeServiceId?: string | null;
   onNavigate: (view: AppView) => void;
   onOpenAuth: (mode: AuthMode) => void;
   isDark: boolean;
@@ -25,38 +28,11 @@ interface PublicLayoutProps {
   settings: AppSettings;
   isAuthenticated: boolean;
   onOpenDashboard: () => void;
-  onOpenServiceFeature?: (tab: DashboardTab, taskCode?: TaskDefinition['code']) => void;
+  onSelectService?: (service: PortalServiceSpec) => void;
   children: React.ReactNode;
 }
 
-const ALL_TOP_SERVICES: Array<{
-  id: string;
-  label: string;
-  badge?: string;
-  tab?: DashboardTab;
-  taskCode?: TaskDefinition['code'];
-  view?: AppView;
-}> = [
-  { id: 'all', label: 'All Portals', view: 'landing' },
-  { id: 'sell', label: 'Sell Gmail', tab: 'tasks', taskCode: 'smart_gmail' },
-  { id: 'buy', label: 'Buy Gmails', tab: 'buyer_desk' },
-  { id: 'special', label: 'Special Task', tab: 'special_login' },
-  { id: 'wallet', label: 'Withdraw & Bonus', tab: 'wallet' },
-  { id: 'payments', label: 'Payments', tab: 'payments' },
-];
-
-const MORE_TOP_SERVICES: Array<{
-  id: string;
-  label: string;
-  sub: string;
-  tab?: DashboardTab;
-  taskCode?: TaskDefinition['code'];
-  view?: AppView;
-}> = [
-  { id: 'img', label: 'Image Upload Task', sub: 'Screenshot & proof earn', tab: 'tasks', taskCode: 'image_task' },
-  { id: 'wa', label: 'WhatsApp & Social Share', sub: '+5 share batch rewards', tab: 'tasks', taskCode: 'whatsapp_share' },
-  { id: 'aff', label: 'Creator Affiliate', sub: '₹10 / 1,000 Shorts & Reels views', tab: 'affiliate' },
-  { id: 'ref', label: 'Refer & Earn Tree', sub: '₹2 per friend referral', tab: 'refer' },
+const INFO_MORE_ITEMS: Array<{ id: string; label: string; sub: string; view: AppView }> = [
   { id: 'notices', label: 'Notice Board', sub: 'Live announcements & updates', view: 'notices' },
   { id: 'faq', label: 'FAQ & Rules', sub: 'Payouts, limits & answers', view: 'faq' },
   { id: 'contact', label: 'Contact & Support', sub: 'Help desk & official Telegram', view: 'contact' },
@@ -79,12 +55,13 @@ function formatIstClock(d: Date): { time: string; date: string } {
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({
   currentView,
+  activeServiceId,
   onNavigate,
   onOpenAuth,
   settings,
   isAuthenticated,
   onOpenDashboard,
-  onOpenServiceFeature,
+  onSelectService,
   children,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -96,6 +73,13 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  const topServices = NAV_TOP_SERVICE_IDS.map((id) => findServiceById(id)).filter(
+    (s): s is PortalServiceSpec => Boolean(s)
+  );
+  const moreServices = MORE_NAV_SERVICE_IDS.map((id) => findServiceById(id)).filter(
+    (s): s is PortalServiceSpec => Boolean(s)
+  );
+
   const handleNav = (view: AppView) => {
     setMobileMenuOpen(false);
     setMoreOpen(false);
@@ -103,29 +87,20 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleFeatureClick = (item: {
-    tab?: DashboardTab;
-    taskCode?: TaskDefinition['code'];
-    view?: AppView;
-  }) => {
+  const handleServicePick = (svc: PortalServiceSpec) => {
     setMobileMenuOpen(false);
     setMoreOpen(false);
-    if (item.view) {
-      handleNav(item.view);
+    if (onSelectService) {
+      onSelectService(svc);
       return;
     }
-    if (item.tab && onOpenServiceFeature) {
-      onOpenServiceFeature(item.tab, item.taskCode);
-    } else if (isAuthenticated) {
-      onOpenDashboard();
-    } else {
-      onOpenAuth('login');
-    }
+    if (isAuthenticated) onOpenDashboard();
+    else onOpenAuth('login');
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#030a17] text-white transition-colors">
-      {/* NEXOVIRA-Inspired Sticky Command Header: All Services Top-Left + Mini Login/Register Top-Right */}
+      {/* Sticky Command Header: All Services Top-Left + Mini Login/Register Top-Right */}
       <header className="sticky top-0 z-40 border-b border-sky-400/20 bg-[#070f20]/95 backdrop-blur-md">
         <div className="max-w-[1360px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
           {/* TOP-LEFT ZONE: Brand Logo + ALL Services Quick Navigation */}
@@ -151,26 +126,35 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               aria-label="Top-Left All Services Navigation"
               className="hidden md:flex items-center gap-1 pl-2 border-l border-sky-400/20 relative"
             >
-              {ALL_TOP_SERVICES.map((svc) => {
-                const isActive = svc.view === 'landing' && currentView === 'landing';
+              <button
+                type="button"
+                onClick={() => handleNav('landing')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                  currentView === 'landing' && !activeServiceId
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-sky-400" />
+                All Portals
+              </button>
+
+              {topServices.map((svc) => {
+                const Icon = svc.icon;
+                const isActive = currentView === 'landing' && activeServiceId === svc.id;
                 return (
                   <button
                     key={svc.id}
                     type="button"
-                    onClick={() => handleFeatureClick(svc)}
+                    onClick={() => handleServicePick(svc)}
                     className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                       isActive
-                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                        ? 'bg-sky-500/25 text-white border border-sky-400/50'
                         : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
                     }`}
                   >
-                    {svc.id === 'all' && <LayoutGrid className="w-3.5 h-3.5 text-sky-400" />}
-                    {svc.id === 'sell' && <Mail className="w-3.5 h-3.5 text-emerald-400" />}
-                    {svc.id === 'buy' && <ShoppingBag className="w-3.5 h-3.5 text-sky-400" />}
-                    {svc.id === 'special' && <Sparkles className="w-3.5 h-3.5 text-purple-400" />}
-                    {svc.id === 'wallet' && <Wallet className="w-3.5 h-3.5 text-emerald-400" />}
-                    {svc.id === 'payments' && <CreditCard className="w-3.5 h-3.5 text-amber-400" />}
-                    {svc.label}
+                    <Icon className={`w-3.5 h-3.5 ${svc.iconColor}`} />
+                    {svc.shortNavLabel}
                   </button>
                 );
               })}
@@ -186,17 +170,29 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
                 {moreOpen && (
                   <div
-                    className="absolute left-0 top-10 w-64 rounded-xl border border-sky-400/30 bg-[#081327] shadow-2xl p-1.5 z-50 space-y-0.5"
+                    className="absolute left-0 top-10 w-72 rounded-xl border border-sky-400/30 bg-[#081327] shadow-2xl p-1.5 z-50 space-y-0.5"
                     onMouseLeave={() => setMoreOpen(false)}
                   >
-                    {MORE_TOP_SERVICES.map((m) => (
+                    {moreServices.map((svc) => (
+                      <button
+                        key={svc.id}
+                        type="button"
+                        onClick={() => handleServicePick(svc)}
+                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-500/15 transition-colors cursor-pointer"
+                      >
+                        <div className="text-xs font-bold text-white">{svc.shortNavLabel}</div>
+                        <div className="text-[10px] text-slate-400">{svc.navSubtitle}</div>
+                      </button>
+                    ))}
+                    <div className="border-t border-sky-400/15 my-1" />
+                    {INFO_MORE_ITEMS.map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => handleFeatureClick(m)}
+                        onClick={() => handleNav(m.view)}
                         className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-500/15 transition-colors cursor-pointer"
                       >
-                        <div className="text-xs font-bold text-white">{m.label}</div>
+                        <div className="text-xs font-bold text-slate-200">{m.label}</div>
                         <div className="text-[10px] text-slate-400">{m.sub}</div>
                       </button>
                     ))}
@@ -259,13 +255,30 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
         {/* Mobile All-Services Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-sky-400/20 bg-[#061121] px-3 py-3 space-y-1">
-            {[...ALL_TOP_SERVICES, ...MORE_TOP_SERVICES].map((item) => (
+          <div className="md:hidden border-t border-sky-400/20 bg-[#061121] px-3 py-3 space-y-1 max-h-[70vh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => handleNav('landing')}
+              className="block w-full text-left px-3 py-2 rounded-lg text-xs font-bold text-sky-300 hover:bg-sky-500/15 cursor-pointer"
+            >
+              All Portals Hub
+            </button>
+            {PORTAL_SERVICES.map((svc) => (
+              <button
+                key={svc.id}
+                type="button"
+                onClick={() => handleServicePick(svc)}
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-bold text-slate-200 hover:bg-sky-500/15 cursor-pointer"
+              >
+                {svc.shortNavLabel} — <span className="text-slate-400 font-normal">{svc.navSubtitle}</span>
+              </button>
+            ))}
+            {INFO_MORE_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleFeatureClick(item)}
-                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-bold text-slate-200 hover:bg-sky-500/15 cursor-pointer"
+                onClick={() => handleNav(item.view)}
+                className="block w-full text-left px-3 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-sky-500/15 cursor-pointer"
               >
                 {item.label}
               </button>
@@ -290,33 +303,21 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           <div>
             <h3 className="text-white font-display font-semibold mb-2.5">Portals</h3>
             <ul className="space-y-1.5 text-xs">
-              <li>
-                <button
-                  type="button"
-                  onClick={() => handleFeatureClick({ tab: 'tasks', taskCode: 'smart_gmail' })}
-                  className="hover:text-white cursor-pointer"
-                >
-                  Sell Gmail Account
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => handleFeatureClick({ tab: 'buyer_desk' })}
-                  className="hover:text-white cursor-pointer"
-                >
-                  Buy Approved Gmails
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => handleFeatureClick({ tab: 'special_login' })}
-                  className="hover:text-white cursor-pointer"
-                >
-                  Special Login 100-Box Desk
-                </button>
-              </li>
+              {['sell_gmail', 'buy_gmail', 'special_login', 'wallet_withdraw'].map((id) => {
+                const svc = findServiceById(id);
+                if (!svc) return null;
+                return (
+                  <li key={svc.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleServicePick(svc)}
+                      className="hover:text-white cursor-pointer"
+                    >
+                      {svc.title}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
           <div>

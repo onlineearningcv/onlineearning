@@ -52,6 +52,11 @@ import {
   type PlatformThemeId,
   type SiteLookMode,
 } from './data/themes';
+import {
+  findServiceById,
+  findServiceByRoute,
+  type PortalServiceSpec,
+} from './data/portalServices';
 import { ADMIN_EMAIL, auth, googleProvider } from './firebase';
 import {
   loadPendingGatewaySessionsForUser,
@@ -225,6 +230,14 @@ export default function App() {
     tab: DashboardTab;
     taskCode?: TaskDefinition['code'];
   } | null>(null);
+  const [previewServiceId, setPreviewServiceId] = useState<string | null>(() => {
+    try {
+      const svc = new URLSearchParams(window.location.search).get('service');
+      return svc && findServiceById(svc) ? svc : null;
+    } catch {
+      return null;
+    }
+  });
   const [authReady, setAuthReady] = useState(false);
 
   const [activeTheme, setActiveTheme] = useState<PlatformThemeId>(getStoredTheme);
@@ -343,12 +356,13 @@ export default function App() {
         return;
       }
       if (nextAuthMode) setAuthMode(nextAuthMode);
+      setPreviewServiceId(null);
       setView(nextView);
       const nextPath = viewToPath(nextView, mode);
       try {
         if (replace) {
           window.history.replaceState({ view: nextView, authMode: mode }, '', nextPath);
-        } else if (window.location.pathname !== nextPath) {
+        } else if (window.location.pathname + window.location.search !== nextPath) {
           window.history.pushState({ view: nextView, authMode: mode }, '', nextPath);
         }
       } catch {
@@ -363,6 +377,12 @@ export default function App() {
     const handlePopState = () => {
       const path = window.location.pathname;
       const { signedIn, isAdmin: adminFlag } = authGuardRef.current;
+      try {
+        const svcParam = new URLSearchParams(window.location.search).get('service');
+        setPreviewServiceId(svcParam && findServiceById(svcParam) ? svcParam : null);
+      } catch {
+        setPreviewServiceId(null);
+      }
       if (path === '/login') {
         setAuthMode('login');
         setView('auth');
@@ -848,22 +868,65 @@ export default function App() {
     ]
   );
 
+  // Redirect Phone OTP / already signed-in users off the Auth screen into Dashboard/Admin, preserving pendingRoute
+  useEffect(() => {
+    if (authReady && hydratedUser && view === 'auth') {
+      navigateWithHistory(isAdmin ? 'admin' : 'dashboard', undefined, true);
+    }
+  }, [authReady, hydratedUser, isAdmin, view, navigateWithHistory]);
+
   const openAuth = (mode: AuthMode) => {
     navigateWithHistory('auth', mode);
     window.scrollTo({ top: 0 });
   };
 
-  const handleOpenServiceFeature = (tab: DashboardTab, taskCode?: TaskDefinition['code']) => {
-    setPendingRoute({ tab, taskCode });
-    if (hydratedUser) {
-      navigateWithHistory('dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      navigateWithHistory('auth', 'login');
-      window.scrollTo({ top: 0 });
-      showToast('1 Login se yeh portal card aur sabhi services unlock ho jayengi!');
+  const openServiceGuide = useCallback((serviceId: string) => {
+    const valid = findServiceById(serviceId);
+    if (!valid) return;
+    setPreviewServiceId(valid.id);
+    setView('landing');
+    try {
+      const target = `/?service=${encodeURIComponent(valid.id)}`;
+      if (window.location.pathname + window.location.search !== target) {
+        window.history.pushState({ view: 'landing', serviceId: valid.id }, '', target);
+      }
+    } catch {
+      // ignore sandbox history errors
     }
-  };
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSelectService = useCallback(
+    (service: PortalServiceSpec) => {
+      if (hydratedUser) {
+        setPreviewServiceId(null);
+        if (service.tab) {
+          setPendingRoute({ tab: service.tab, taskCode: service.taskCode });
+          navigateWithHistory('dashboard');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        openServiceGuide(service.id);
+        return;
+      }
+      // Show rich Service Details & How-It-Works guide before login instead of blocking with login!
+      openServiceGuide(service.id);
+    },
+    [hydratedUser, navigateWithHistory, openServiceGuide]
+  );
+
+  const handleAuthFromServiceGuide = useCallback(
+    (service: PortalServiceSpec, mode: AuthMode) => {
+      setPendingRoute(
+        service.tab ? { tab: service.tab, taskCode: service.taskCode } : null
+      );
+      setPreviewServiceId(null);
+      navigateWithHistory('auth', mode);
+      window.scrollTo({ top: 0 });
+      showToast(`Login complete hote hi seedha ${service.shortNavLabel} open hoga!`);
+    },
+    [navigateWithHistory]
+  );
 
   const handleGoogleSignIn = async (referralCode: string): Promise<string | null> => {
     setAuthBusy(true);
@@ -2032,6 +2095,7 @@ export default function App() {
           onGoogleSignIn={handleGoogleSignIn}
           onEmailAuth={handleEmailAuth}
           busy={authBusy}
+          pendingServiceTitle={findServiceByRoute(pendingRoute)?.title}
         />
       )}
 
@@ -2250,6 +2314,7 @@ export default function App() {
       {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && view !== 'admin' && (
         <PublicLayout
           currentView={view}
+          activeServiceId={previewServiceId}
           onNavigate={(v) => navigateWithHistory(v)}
           onOpenAuth={openAuth}
           isDark={isDark}
@@ -2257,7 +2322,7 @@ export default function App() {
           settings={settings}
           isAuthenticated={Boolean(hydratedUser)}
           onOpenDashboard={() => navigateWithHistory(isAdmin ? 'admin' : 'dashboard')}
-          onOpenServiceFeature={handleOpenServiceFeature}
+          onSelectService={handleSelectService}
         >
           {settings.maintenanceMode && (
             <div className="bg-amber-500 text-slate-950 text-xs font-semibold text-center py-2 px-4">
@@ -2269,11 +2334,19 @@ export default function App() {
             <LandingPage
               notices={notices}
               settings={settings}
+              buyerStoreConfig={buyerStoreConfig}
+              previewServiceId={previewServiceId}
               onNavigate={(v) => navigateWithHistory(v)}
               onOpenAuth={openAuth}
               isAuthenticated={Boolean(hydratedUser)}
               onOpenDashboard={() => navigateWithHistory('dashboard')}
-              onOpenServiceFeature={handleOpenServiceFeature}
+              onSelectService={handleSelectService}
+              onClearPreviewService={() => {
+                setPreviewServiceId(null);
+                navigateWithHistory('landing');
+              }}
+              onSwitchPreviewService={(svc) => openServiceGuide(svc.id)}
+              onAuthFromServiceGuide={handleAuthFromServiceGuide}
             />
           )}
           {view === 'services' && (
@@ -2282,6 +2355,10 @@ export default function App() {
               onOpenAuth={openAuth}
               isAuthenticated={Boolean(hydratedUser)}
               onOpenDashboard={() => navigateWithHistory('dashboard')}
+              onOpenServiceGuide={(serviceId) => {
+                const found = findServiceById(serviceId);
+                if (found) handleSelectService(found);
+              }}
             />
           )}
           {view === 'notices' && <NoticesPage notices={notices} settings={settings} />}

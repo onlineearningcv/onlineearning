@@ -8,13 +8,22 @@ interface ServicesPageProps {
   onOpenAuth: (mode: AuthMode) => void;
   isAuthenticated: boolean;
   onOpenDashboard: () => void;
+  onOpenServiceGuide?: (serviceId: string) => void;
 }
+
+const TASK_TO_SERVICE_ID: Record<string, string> = {
+  smart_gmail: 'sell_gmail',
+  image_task: 'image_task',
+  whatsapp_share: 'whatsapp_share',
+  special_login: 'special_login',
+};
 
 export const ServicesPage: React.FC<ServicesPageProps> = ({
   tasks,
   onOpenAuth,
   isAuthenticated,
   onOpenDashboard,
+  onOpenServiceGuide,
 }) => {
   const [filter, setFilter] = useState('All');
   const categories = ['All', ...Array.from(new Set(tasks.map((t) => t.category)))];
@@ -80,10 +89,19 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
+                onClick={() => {
+                  const mappedId = TASK_TO_SERVICE_ID[task.code];
+                  if (mappedId && onOpenServiceGuide) {
+                    onOpenServiceGuide(mappedId);
+                  } else if (isAuthenticated) {
+                    onOpenDashboard();
+                  } else {
+                    onOpenAuth('signup');
+                  }
+                }}
                 className="px-3.5 py-2 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
               >
-                Start Task
+                {isAuthenticated ? 'Open Task Directly' : 'Details & How It Works'}
               </button>
             </div>
           </div>

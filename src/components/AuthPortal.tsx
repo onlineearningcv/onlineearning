@@ -19,6 +19,7 @@ interface AuthPortalProps {
     referralCode: string
   ) => Promise<string | null>;
   busy: boolean;
+  pendingServiceTitle?: string;
 }
 
 export function stripIndianPrefix(raw: string): string {
@@ -36,6 +37,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   onGoogleSignIn,
   onEmailAuth,
   busy,
+  pendingServiceTitle,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>(
     initialMode === 'signup' ? 'signup' : 'login'
@@ -209,6 +211,11 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold">
             <ShieldCheck className="w-3.5 h-3.5" /> Secure Member Access
           </div>
+          {pendingServiceTitle && (
+            <div className="max-w-md mx-auto mt-2 px-3.5 py-1.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-sky-200 text-xs font-bold">
+              Direct Launch Ready: Login hote hi <span className="text-white underline">{pendingServiceTitle}</span> seedha open hoga!
+            </div>
+          )}
         </div>
 
         <div className="relative z-10 oe-theme-card w-full max-w-md bg-[#060d1b] border border-sky-400/30 rounded-xl p-6 sm:p-7 space-y-5 shadow-[0_20px_50px_-15px_rgba(2,132,199,0.3)]">

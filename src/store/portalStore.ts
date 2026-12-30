@@ -525,7 +525,7 @@ export function createInitialState(): PortalState {
     contactMessages: [],
     settings: {
       appVersion: PORTAL_CONFIG.appVersion,
-      versionDate: '26 Dec 2026',
+      versionDate: '30 Dec 2026',
       withdrawalsEnabled: true,
       maintenanceMode: false,
       minWithdrawal: 25,
