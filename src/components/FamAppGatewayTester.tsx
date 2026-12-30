@@ -629,129 +629,185 @@ EMAIL_POLL_SECONDS=4`;
         </div>
       </div>
 
-      {/* 3. Phone Payment Gateway Preview (Exactly how Buyer sees on Mobile!) */}
-      <div className="oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-5 space-y-4">
+      {/* 3. Razorpay-Style Mobile Phone Payment Gateway Preview */}
+      <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-              <Smartphone className="w-5 h-5 text-emerald-400" />
-              Live Mobile Phone Checkout Preview
+              <Smartphone className="w-5 h-5 text-sky-400" />
+              Live Phone Checkout Preview (Razorpay-Style UI)
             </h2>
             <p className="text-[11px] text-slate-300">
-              Buyer / User ko phone par payment karte waqt bilkul aisi screen dikhegi (Live UPI QR Code + 5-min timer + Auto-status). Aap abhi is QR ko scan bhi kar sakte hain!
+              Buyer / User ko mobile par Razorpay jaisa clean &amp; trusted checkout UI dikhega (Live Scannable UPI QR + App Badges + 5-min timer + Auto Status).
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[11px]">
-            {activeOrder ? `Synced: ${activeOrder.orderId}` : 'Preview Mode (Create Session for Live Timer)'}
+          <span className="px-2.5 py-1 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-bold text-[11px]">
+            {activeOrder ? `Live Session: ${activeOrder.orderId}` : 'Preview Mode (Create Session for Live Timer)'}
           </span>
         </div>
 
         <div className="flex justify-center">
-          <div className="w-full max-w-[360px] rounded-[34px] border-[5px] border-slate-700 bg-[#050b18] p-3.5 shadow-2xl space-y-3">
-            {/* Phone Notch / Status Bar */}
-            <div className="flex items-center justify-between px-2 text-[10px] text-slate-400 font-semibold">
-              <span>9:41</span>
-              <div className="w-16 h-3 rounded-full bg-slate-800" />
-              <span>5G • 100%</span>
-            </div>
-
-            {/* Merchant App Header */}
-            <div className="rounded-2xl bg-gradient-to-br from-emerald-600/25 via-sky-600/15 to-indigo-600/20 border border-emerald-400/30 p-3.5 text-center space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                Verified FamApp UPI Checkout
-              </div>
-              <div className="text-sm font-extrabold text-white">Online Earning Store</div>
-              <div className="text-[11px] font-mono text-sky-300">
-                {previewUpiId} • {previewMerchant}
-              </div>
-            </div>
-
-            {/* Session & Countdown */}
-            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0a1428] border border-slate-800 text-[11px]">
-              <span className="font-mono text-slate-300">
-                Session: <strong className="text-sky-300">{previewOrderId}</strong>
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold">
-                ⏱ {countdownText}
-              </span>
-            </div>
-
-            {/* Payable Amount & QR Box */}
-            <div className="rounded-2xl bg-white text-slate-900 p-4 text-center space-y-2.5 shadow-inner">
-              <div>
-                <div className="text-[10px] font-bold uppercase text-slate-500">Pay Exact Amount</div>
-                <div className="text-2xl font-black text-emerald-700">
-                  ₹{previewAmountNum.toFixed(2)}
+          {/* Phone Outer Bezel */}
+          <div className="w-full max-w-[375px] rounded-[34px] border-[6px] border-slate-800 bg-[#0b1220] p-2 shadow-2xl">
+            {/* Razorpay Checkout Card Inside Phone */}
+            <div className="rounded-[24px] overflow-hidden bg-[#f8fafc] text-slate-900 shadow-lg">
+              {/* Razorpay Signature Royal Navy Top Header */}
+              <div className="bg-gradient-to-r from-[#072654] via-[#0c3572] to-[#12458f] text-white px-4 py-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-[10px] text-sky-200/90 font-semibold">
+                  <span>9:41 • 5G</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
+                    <ShieldCheck className="w-3 h-3" /> Trusted Checkout
+                  </span>
                 </div>
-                {activeOrder?.baseAmount !== undefined && activeOrder.amount !== activeOrder.baseAmount && (
-                  <div className="text-[10px] font-semibold text-amber-700">
-                    Anti-mismatch unique paise applied (+₹{(activeOrder.amount - activeOrder.baseAmount).toFixed(2)})
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-white text-[#072654] font-black text-base flex items-center justify-center shadow shrink-0">
+                      OE
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-sm truncate">Online Earning</div>
+                      <div className="text-[10.5px] text-sky-200 font-mono truncate">
+                        {previewUpiId}
+                      </div>
+                    </div>
                   </div>
-                )}
+                  <div className="text-right shrink-0">
+                    <div className="text-lg font-black text-white leading-tight">
+                      ₹{previewAmountNum.toFixed(2)}
+                    </div>
+                    <div className="text-[10px] text-sky-200 font-mono">
+                      ⏱ {countdownText}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {qrDataUrl ? (
-                <img
-                  src={qrDataUrl}
-                  alt="UPI Payment QR Code"
-                  className="w-44 h-44 mx-auto rounded-xl border border-slate-200 p-1 bg-white"
-                />
+              {/* Razorpay Crisp Body */}
+              {activeOrder?.status === 'PAID' ? (
+                <div className="p-6 text-center space-y-3 bg-white">
+                  <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                    <CheckCircle2 className="w-10 h-10" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-lg font-black text-emerald-700">Payment Successful!</div>
+                    <div className="text-xs text-slate-600">
+                      ₹{previewAmountNum.toFixed(2)} received via UPI
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-700 font-mono space-y-1">
+                    <div>Order: {activeOrder.orderId}</div>
+                    <div>TXN: {activeOrder.transactionId || 'Verified'}</div>
+                  </div>
+                  <div className="text-[10.5px] font-bold text-emerald-600">
+                    Redirecting &amp; unlocking order...
+                  </div>
+                </div>
               ) : (
-                <div className="w-44 h-44 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-500">
-                  Generating QR...
+                <div className="p-3.5 space-y-3">
+                  {/* Method Header Strip */}
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+                      UPI / QR Payment
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      #{previewOrderId}
+                    </span>
+                  </div>
+
+                  {/* White Recommended QR Card */}
+                  <div className="rounded-xl bg-white border border-slate-200 p-3.5 text-center space-y-2.5 shadow-sm">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-800">Scan QR with any UPI App</span>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#1d6cf5] font-bold text-[10px]">
+                        Instant
+                      </span>
+                    </div>
+
+                    {qrDataUrl ? (
+                      <div className="inline-block p-2 rounded-xl border-2 border-slate-100 bg-white shadow-sm">
+                        <img
+                          src={qrDataUrl}
+                          alt="UPI Payment QR Code"
+                          className="w-40 h-40 mx-auto"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-40 h-40 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-500">
+                        Generating QR...
+                      </div>
+                    )}
+
+                    {activeOrder?.baseAmount !== undefined && activeOrder.amount !== activeOrder.baseAmount && (
+                      <div className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                        Unique paise ₹{(activeOrder.amount - activeOrder.baseAmount).toFixed(2)} added for auto-match
+                      </div>
+                    )}
+
+                    {/* Popular UPI App Pills */}
+                    <div className="flex items-center justify-center flex-wrap gap-1.5 pt-0.5">
+                      <span className="px-2 py-0.5 rounded-full bg-[#5f259f]/10 text-[#5f259f] text-[10px] font-extrabold">PhonePe</span>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-700 text-[10px] font-extrabold">GPay</span>
+                      <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 text-[10px] font-extrabold">Paytm</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 text-[10px] font-extrabold">FamApp</span>
+                    </div>
+                  </div>
+
+                  {/* UPI ID Copy Row */}
+                  <div className="rounded-xl bg-white border border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase text-slate-400">Merchant UPI ID ({previewMerchant})</div>
+                      <div className="font-mono font-bold text-xs text-slate-800 truncate">{previewUpiId}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(previewUpiId);
+                        onToast(`Copied UPI ID: ${previewUpiId}`);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3 h-3" /> Copy
+                    </button>
+                  </div>
+
+                  {/* Razorpay Electric Blue Primary Pay Button */}
+                  <a
+                    href={previewUpiUri}
+                    className="w-full py-3 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Pay ₹{previewAmountNum.toFixed(2)} Now
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => (activeOrder ? checkOrderStatus(activeOrder.orderId) : sendTestWebhook())}
+                    className="w-full py-2 rounded-xl bg-slate-200/80 hover:bg-slate-300/80 text-slate-800 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" /> {activeOrder ? 'Check Payment Status' : 'Simulate Payment Success'}
+                  </button>
+
+                  {/* Live Status Footer */}
+                  <div
+                    className={`rounded-lg px-2.5 py-2 text-center text-[10.5px] font-bold ${
+                      activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : 'bg-blue-50 text-[#072654] border border-blue-200'
+                    }`}
+                  >
+                    {activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
+                      ? `Session ${activeOrder.status} — Please create new order`
+                      : '🔒 Secured by UPI Auto-Verify • Checking every 4s...'}
+                  </div>
                 </div>
               )}
 
-              <div className="text-[10.5px] font-semibold text-slate-600">
-                Scan via FamApp / PhonePe / GPay / Paytm
+              {/* Razorpay Powered-By Footer Bar */}
+              <div className="bg-slate-100 border-t border-slate-200 px-4 py-2 flex items-center justify-between text-[9.5px] text-slate-500 font-semibold">
+                <span>🔒 256-bit Encrypted</span>
+                <span className="font-bold text-[#072654]">FamApp UPI Checkout</span>
               </div>
-            </div>
-
-            {/* Action Buttons inside Phone */}
-            <div className="space-y-2">
-              <a
-                href={previewUpiUri}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Pay ₹{previewAmountNum.toFixed(2)} with UPI App
-              </a>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(previewUpiId);
-                    onToast(`Copied UPI ID: ${previewUpiId}`);
-                  }}
-                  className="py-2 rounded-xl bg-[#0a1428] border border-sky-400/30 text-sky-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <Copy className="w-3 h-3" /> Copy UPI ID
-                </button>
-                <button
-                  type="button"
-                  onClick={() => (activeOrder ? checkOrderStatus(activeOrder.orderId) : sendTestWebhook())}
-                  className="py-2 rounded-xl bg-indigo-600/90 hover:bg-indigo-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3 h-3" /> {activeOrder ? 'I Have Paid' : 'Simulate Paid'}
-                </button>
-              </div>
-            </div>
-
-            {/* Live Verification Status Banner */}
-            <div
-              className={`rounded-xl p-3 text-center text-[11px] font-bold border ${
-                activeOrder?.status === 'PAID'
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
-                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
-                  : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-              }`}
-            >
-              {activeOrder?.status === 'PAID'
-                ? `✅ Payment Verified! TX: ${activeOrder.transactionId || 'Confirmed'}`
-                : activeOrder?.status === 'CANCELLED' || activeOrder?.status === 'EXPIRED'
-                ? `❌ Session ${activeOrder.status} — Please create new order`
-                : '⏳ Waiting for payment confirmation (Auto-checks every 4s)...'}
             </div>
           </div>
         </div>
