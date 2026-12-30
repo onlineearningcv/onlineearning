@@ -304,6 +304,7 @@ export interface UserAccount {
   location?: string;
   deviceId?: string;
   userAgent?: string;
+  photoURL?: string;
   suspendedAt?: string;
 }
 
@@ -373,7 +374,15 @@ export interface TelegramSettings {
 
 export interface RecycleItem {
   id: string;
-  kind: 'task' | 'notice' | 'submission' | 'withdrawal' | 'worker';
+  kind:
+    | 'task'
+    | 'notice'
+    | 'submission'
+    | 'withdrawal'
+    | 'worker'
+    | 'payment_txn'
+    | 'buyer_order'
+    | 'payment_complaint';
   label: string;
   deletedAt: string;
   payload: unknown;
@@ -453,6 +462,7 @@ export interface BuyerProfile {
   adminOtpHash?: string;
   adminOtpSalt?: string;
   updatedAtMs?: number;
+  photoURL?: string;
 }
 
 export interface BuyerGmailRecord {
@@ -477,6 +487,7 @@ export interface BuyerStoreConfig {
   gatewayUrl?: string;
   gatewayEnabled?: boolean;
   updatedAtMs?: number;
+  photoURL?: string;
 }
 
 export type BuyerOrderStatus = 'Pending' | 'Approved' | 'Rejected';

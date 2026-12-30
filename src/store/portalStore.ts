@@ -36,7 +36,7 @@ export const PORTAL_CONFIG = {
   buyerApkVersion: BUYER_APK_VERSION,
   buyerApkFileName: BUYER_APK_FILE,
   versionEpoch: VERSION_EPOCH,
-  appDownloadUrl: 'https://onlineearning.cv/services.html',
+  appDownloadUrl: `https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/${USER_APK_FILE}`,
   tgChannel: 'https://t.me/onlineearningdesk',
   tgSupport: 'https://t.me/onlineearningcv',
   tutorialUrl: 'https://youtube.com/shorts/UIsW3hKA3OY?si=kJV1taCwo5oWXk2u',

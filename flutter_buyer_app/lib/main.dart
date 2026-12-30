@@ -40,8 +40,24 @@ Future<Map<String, String>?> fetchLatestBuyerApkRelease() async {
     if (parseBuyerSemVer(clean).every((n) => n == 0)) return;
     if (bestVer.isEmpty || compareBuyerSemVer(clean, bestVer) > 0) {
       bestVer = clean.startsWith('v') || clean.startsWith('V') ? clean : 'v$clean';
-      if (url != null && url.startsWith(BuyerFirebaseOptions.trustedReleasePrefix)) bestUrl = url;
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url ?? '',
+        tag: 'latest-buyer-apk',
+        filePrefix: 'OnlineEarningBuyer',
+        version: bestVer,
+        defaultUrl: BuyerFirebaseOptions.buyerApkDownloadUrl,
+      );
       if (notes != null && notes.trim().isNotEmpty) bestNotes = notes.trim();
+    } else if (compareBuyerSemVer(clean, bestVer) == 0 &&
+        url != null &&
+        url.contains('OnlineEarningBuyer_$bestVer.apk')) {
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url,
+        tag: 'latest-buyer-apk',
+        filePrefix: 'OnlineEarningBuyer',
+        version: bestVer,
+        defaultUrl: BuyerFirebaseOptions.buyerApkDownloadUrl,
+      );
     }
   }
 
@@ -57,19 +73,20 @@ Future<Map<String, String>?> fetchLatestBuyerApkRelease() async {
       final rel = jsonDecode(gh.body);
       if (rel is Map) {
         final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch('${rel['name'] ?? ''} ${rel['body'] ?? ''}');
-        String? assetUrl;
-        final assets = rel['assets'];
-        if (assets is List) {
-          for (final a in assets.whereType<Map>()) {
-            final name = (a['name'] ?? '').toString();
-            final dl = (a['browser_download_url'] ?? '').toString();
-            if (name.endsWith('.apk') && dl.startsWith(BuyerFirebaseOptions.trustedReleasePrefix)) {
-              if (name.contains('_v') || assetUrl == null) assetUrl = dl;
-            }
-          }
-        }
         if (m != null) {
           final v = 'v${m.group(1)}';
+          final exactName = 'OnlineEarningBuyer_$v.apk';
+          if (assets is List) {
+            for (final a in assets.whereType<Map>()) {
+              final name = (a['name'] ?? '').toString();
+              final dl = (a['browser_download_url'] ?? '').toString();
+              if (dl.startsWith(BuyerFirebaseOptions.trustedReleasePrefix) &&
+                  (name == exactName || (assetUrl == null && name == 'OnlineEarningBuyer.apk'))) {
+                assetUrl = dl;
+              }
+            }
+          }
+          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/$exactName';
           consider(v, url: assetUrl, notes: (rel['body'] ?? '').toString());
         }
       }
@@ -237,6 +254,13 @@ class _BuyerRootShellState extends State<_BuyerRootShell> with WidgetsBindingObs
   }
 
   void _startOta() {
+    final safeUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+      rawUrl: _remoteUrl,
+      tag: 'latest-buyer-apk',
+      filePrefix: 'OnlineEarningBuyer',
+      version: _remoteVer,
+      defaultUrl: BuyerFirebaseOptions.buyerApkDownloadUrl,
+    );
     setState(() {
       _downloading = true;
       _progress = 0;
@@ -245,7 +269,7 @@ class _BuyerRootShellState extends State<_BuyerRootShell> with WidgetsBindingObs
     });
     _otaSub?.cancel();
     _otaSub = NativeOtaUpdater.startUpdate(
-      url: _remoteUrl,
+      url: safeUrl,
       fileName: 'OnlineEarningBuyer_$_remoteVer.apk',
       onEvent: (status, prog, msg) {
         if (!mounted) return;
@@ -327,9 +351,22 @@ class _BuyerRootShellState extends State<_BuyerRootShell> with WidgetsBindingObs
                           foregroundColor: const Color(0xFF38BDF8),
                           side: const BorderSide(color: Color(0xFF38BDF8)),
                         ),
-                        onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                        onPressed: () {
+                          if (!NativeOtaUpdater.canTriggerSingleFallback()) return;
+                          final singleUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+                            rawUrl: _remoteUrl,
+                            tag: 'latest-buyer-apk',
+                            filePrefix: 'OnlineEarningBuyer',
+                            version: _remoteVer,
+                            defaultUrl: BuyerFirebaseOptions.buyerApkDownloadUrl,
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Downloading ONLY Buyer APK ($_remoteVer)...')),
+                          );
+                          launchUrl(Uri.parse(singleUrl), mode: LaunchMode.externalApplication);
+                        },
                         icon: const Icon(Icons.open_in_browser),
-                        label: const Text('Manual Update (Browser Download)', style: TextStyle(fontWeight: FontWeight.w800)),
+                        label: Text('Download ONLY Buyer APK ($_remoteVer)', style: const TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
                   ],

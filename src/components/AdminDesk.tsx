@@ -61,6 +61,7 @@ import type {
   BuyerProfile,
   BuyerStatus,
   BuyerStoreConfig,
+  ComplaintTicket,
   NoticeCategory,
   PaymentTransactionRecord,
   PortalState,
@@ -170,6 +171,10 @@ interface AdminDeskProps {
     verified: { utr?: string; gatewayTxId?: string; amount: number; paymentSignature?: string }
   ) => Promise<void>;
   onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
+  onMovePaymentTxnToBin?: (tx: PaymentTransactionRecord) => Promise<void>;
+  onMoveBuyerOrderToBin?: (order: BuyerOrderRecord) => Promise<void>;
+  onMovePaymentComplaintToBin?: (ticket: ComplaintTicket) => Promise<void>;
+  onEmptyPaymentRecycleBin?: () => Promise<void>;
   onResolvePaymentComplaint?: (
     ticketId: string,
     reply: string,
@@ -274,6 +279,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onUpdatePaymentTxn,
     onReconcileVerifiedPayment,
     onDeletePaymentTxn,
+    onMovePaymentTxnToBin,
+    onMoveBuyerOrderToBin,
+    onMovePaymentComplaintToBin,
+    onEmptyPaymentRecycleBin,
     onResolvePaymentComplaint,
     onUpdateSettings,
     onSaveTask,
@@ -5070,6 +5079,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 availableApprovedGmails={availPool}
                 paymentTransactions={paymentTransactions}
                 complaints={state.complaints}
+                paymentRecycleItems={recycleItems.filter(
+                  (r) => r.kind === 'payment_txn' || r.kind === 'buyer_order' || r.kind === 'payment_complaint'
+                )}
                 buyerStoreConfig={state.buyerStoreConfig}
                 onSaveBuyerStoreConfig={onSaveBuyerStoreConfig || (async () => {})}
                 onCreateGatewayBuyerOrder={onCreateGatewayBuyerOrder || (async () => {})}
@@ -5078,6 +5090,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 onUpdatePaymentTxn={onUpdatePaymentTxn}
                 onReconcileVerifiedPayment={onReconcileVerifiedPayment}
                 onDeletePaymentTxn={onDeletePaymentTxn}
+                onMovePaymentTxnToBin={onMovePaymentTxnToBin}
+                onMoveBuyerOrderToBin={onMoveBuyerOrderToBin}
+                onMovePaymentComplaintToBin={onMovePaymentComplaintToBin}
+                onRestoreRecycleItem={onRestoreRecycleItem}
+                onDeleteRecycleItem={onDeleteRecycleItem}
+                onEmptyPaymentRecycleBin={onEmptyPaymentRecycleBin}
                 onResolvePaymentComplaint={onResolvePaymentComplaint}
                 onOpenGatewayLab={() => navigate('payment_testing')}
                 onToast={onToast}

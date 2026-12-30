@@ -65,23 +65,34 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.2.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.3.apk
 
       - name: Upload Native OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Native-Flutter-APK
-          path: OnlineEarning_v1.1.2.apk
+          path: OnlineEarning_v1.1.3.apk
           retention-days: 30
+
+      - name: Clean obsolete release APKs so Browser Download picks ONLY current User APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=$(gh release view latest-apk --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>/dev/null || true)
+          for a in $ASSETS; do
+            if [ "$a" != "OnlineEarning.apk" ] && [ "$a" != "OnlineEarning_v1.1.3.apk" ]; then
+              gh release delete-asset latest-apk "$a" --repo "${{ github.repository }}" -y || true
+            fi
+          done
 
       - name: Publish Direct Download APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Online Earning Native Flutter APK (v1.1.2)
-          body: Online Earning User APK v1.1.2 — Fixed Native In-App Auto-Update (MissingPluginException resolved by matching MainActivity namespace), Bank 25% Tax & Face Shield.
+          name: Online Earning Native Flutter APK (v1.1.3)
+          body: Online Earning User APK v1.1.3 — Fixed Single-APK Browser Fallback, Atomic OTA Installer, Locked Profile & Change Password.
           files: |
             OnlineEarning.apk
-            OnlineEarning_v1.1.2.apk
+            OnlineEarning_v1.1.3.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

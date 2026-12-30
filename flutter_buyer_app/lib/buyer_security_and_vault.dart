@@ -347,8 +347,15 @@ class BuyerCopyOnlyVaultScreen extends StatefulWidget {
 }
 
 class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
-  int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25), 2 = Payments & Help
+  int _tabIndex = 0; // 0 = My Vault, 1 = Buy Gmails (₹25), 2 = Payments & Help, 3 = Profile
   String _lastCopiedKey = '';
+
+  // Profile Password state
+  final _curPwdCtrl = TextEditingController();
+  final _newPwdCtrl = TextEditingController();
+  final _confPwdCtrl = TextEditingController();
+  bool _pwdBusy = false;
+  String? _pwdErr;
 
   // Buy Gmails (₹25/Gmail) & Auto-Verify Gateway state (Minimum Qty = 1, Manual Pay Removed)
   int _buyQty = 1;
@@ -386,6 +393,9 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     _claimUtrCtrl.dispose();
     _cmpOtherCtrl.dispose();
     _cmpMsgCtrl.dispose();
+    _curPwdCtrl.dispose();
+    _newPwdCtrl.dispose();
+    _confPwdCtrl.dispose();
     super.dispose();
   }
 
@@ -773,34 +783,58 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
             ),
             const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF2B84EA), width: 1.5),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFF1D4ED8), width: 1.5),
               ),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
-                  const Text(
-                    'Scan & Pay UPI QR Code (Auto-Verify)',
-                    style: TextStyle(color: Color(0xFF072654), fontWeight: FontWeight.w900, fontSize: 13.5),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Color(0xFF072654), Color(0xFF1A56B8)],
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('OE Trusted Checkout ✅', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5)),
+                            Text('${upiId} • ${payeeName}', style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 10.5, fontFamily: 'monospace')),
+                          ],
+                        ),
+                        Text('₹${(_gwAmount ?? total).toStringAsFixed(2)}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18)),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Pay Exact ₹${(_gwAmount ?? total).toStringAsFixed(2)} • ${upiId}',
-                    style: const TextStyle(color: Color(0xFF334155), fontWeight: FontWeight.w700, fontSize: 11.5),
-                  ),
-                  const SizedBox(height: 10),
-                  QrImageView(
-                    data: _gwUpiLink ?? fallbackUpi,
-                    version: QrVersions.auto,
-                    size: 185,
-                    backgroundColor: Colors.white,
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'PhonePe / GPay / Paytm / FamApp se scan karein',
-                    style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w600),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
+                        const Text(
+                          'Scan & Pay UPI QR Code (Auto-Verify)',
+                          style: TextStyle(color: Color(0xFF072654), fontWeight: FontWeight.w900, fontSize: 13),
+                        ),
+                        const SizedBox(height: 8),
+                        QrImageView(
+                          data: _gwUpiLink ?? fallbackUpi,
+                          version: QrVersions.auto,
+                          size: 185,
+                          backgroundColor: Colors.white,
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'PhonePe • GPay • Paytm • FamApp • 256-Bit SSL',
+                          style: TextStyle(color: Color(0xFF475569), fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -1365,6 +1399,219 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
     );
   }
 
+  Widget _buildBuyerProfileTab() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').doc(widget.uid).snapshots(),
+      builder: (_, userSnap) {
+        final uData = userSnap.data?.data() ?? const <String, dynamic>{};
+        final photoUrl = (uData['photoURL'] ?? FirebaseAuth.instance.currentUser?.photoURL ?? '').toString().trim();
+        final phone = (uData['phone'] ?? uData['mobile'] ?? widget.profile['userPhone'] ?? 'Not Set').toString();
+        final email = widget.buyerEmail.isNotEmpty ? widget.buyerEmail : (uData['email'] ?? '').toString();
+        final name = widget.buyerName.isNotEmpty ? widget.buyerName : (uData['name'] ?? 'Buyer').toString();
+
+        return ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF131C31),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.45)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 28,
+                        backgroundColor: const Color(0xFF064E3B),
+                        backgroundImage: photoUrl.startsWith('http') ? NetworkImage(photoUrl) : null,
+                        child: !photoUrl.startsWith('http')
+                            ? Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'B',
+                                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF34D399)),
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white), overflow: TextOverflow.ellipsis),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(color: const Color(0xFF10B981).withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
+                                  child: const Text('Locked 🔒', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF34D399))),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(email, style: const TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8))),
+                            Text('+91 $phone • Approved Buyer', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _lockedInfoTile('Full Name', name),
+                  _lockedInfoTile('Phone No.', phone),
+                  _lockedInfoTile('Email', email),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '🔒 Profile Image, Name, Phone No. aur Email permanent Read-Only hain. Sirf password change kiya ja sakta hai.',
+                    style: TextStyle(fontSize: 11, color: Colors.white60),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF131C31),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF22304D)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Change Buyer Password', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Colors.white)),
+                  const SizedBox(height: 10),
+                  if (_pwdErr != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF43F5E).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFF43F5E)),
+                      ),
+                      child: Text(_pwdErr!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                  TextField(
+                    controller: _curPwdCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: 'Current Password (if requested)',
+                      filled: true,
+                      fillColor: const Color(0xFF070D1A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _newPwdCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: 'New Password (min 6 chars) *',
+                      filled: true,
+                      fillColor: const Color(0xFF070D1A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _confPwdCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: 'Confirm New Password *',
+                      filled: true,
+                      fillColor: const Color(0xFF070D1A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                      onPressed: _pwdBusy
+                          ? null
+                          : () async {
+                              final np = _newPwdCtrl.text.trim();
+                              if (np.length < 6) {
+                                setState(() => _pwdErr = 'New password kam se kam 6 characters ka daalein.');
+                                return;
+                              }
+                              if (np != _confPwdCtrl.text.trim()) {
+                                setState(() => _pwdErr = 'New aur Confirm Password match nahi kar rahe.');
+                                return;
+                              }
+                              setState(() {
+                                _pwdBusy = true;
+                                _pwdErr = null;
+                              });
+                              try {
+                                final cu = FirebaseAuth.instance.currentUser;
+                                if (cu == null) throw Exception('Not signed in');
+                                if (_curPwdCtrl.text.trim().isNotEmpty && (cu.email ?? '').isNotEmpty) {
+                                  final cred = EmailAuthProvider.credential(email: cu.email!, password: _curPwdCtrl.text.trim());
+                                  await cu.reauthenticateWithCredential(cred);
+                                }
+                                await cu.updatePassword(np);
+                                _curPwdCtrl.clear();
+                                _newPwdCtrl.clear();
+                                _confPwdCtrl.clear();
+                                if (mounted) {
+                                  setState(() => _pwdBusy = false);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Buyer Password updated securely ✅')),
+                                  );
+                                }
+                              } catch (e) {
+                                final s = e.toString();
+                                if (mounted) {
+                                  setState(() {
+                                    _pwdBusy = false;
+                                    _pwdErr = s.contains('requires-recent-login')
+                                        ? 'Security Check: Please enter Current Password above OR logout & login again.'
+                                        : s.replaceAll('FirebaseAuthException:', '').trim();
+                                  });
+                                }
+                              }
+                            },
+                      icon: const Icon(Icons.vpn_key, size: 17),
+                      label: Text(_pwdBusy ? 'Updating...' : 'Update Buyer Password', style: const TextStyle(fontWeight: FontWeight.w900)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _lockedInfoTile(String label, String val) => Container(
+        margin: const EdgeInsets.only(bottom: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: const Color(0xFF070D1A),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF22304D)),
+        ),
+        child: Row(
+          children: [
+            SizedBox(width: 74, child: Text('$label:', style: const TextStyle(fontSize: 11.5, color: Colors.white54, fontWeight: FontWeight.w700))),
+            Expanded(child: Text(val, style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+            const Icon(Icons.lock, size: 13, color: Color(0xFF34D399)),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1385,22 +1632,28 @@ class _BuyerCopyOnlyVaultScreenState extends State<BuyerCopyOnlyVaultScreen> {
         ],
       ),
       bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
         backgroundColor: const Color(0xFF0F172A),
         selectedItemColor: const Color(0xFF10B981),
         unselectedItemColor: Colors.white54,
+        selectedFontSize: 11,
+        unselectedFontSize: 10.5,
         currentIndex: _tabIndex,
         onTap: (i) => setState(() => _tabIndex = i),
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.vpn_key), label: 'My Vault'),
-          BottomNavigationBarItem(icon: Icon(Icons.shopping_bag), label: 'Buy Gmails (₹25)'),
-          BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Payments & Help'),
+          BottomNavigationBarItem(icon: Icon(Icons.shopping_bag), label: 'Buy Gmails'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Payments'),
+          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
       ),
       body: _tabIndex == 1
           ? _buildBuyGmailsTab()
           : _tabIndex == 2
               ? _buildPaymentsAndComplaintsTab()
-              : Column(
+              : _tabIndex == 3
+                  ? _buildBuyerProfileTab()
+                  : Column(
         children: [
           Container(
             width: double.infinity,

@@ -313,6 +313,7 @@ async function ensureUserProfileInternal(
           name: displayName,
           ...(safeEmail ? { email: safeEmail } : {}),
           ...(safePhone ? { phone: safePhone } : {}),
+          ...(fbUser.photoURL ? { photoURL: fbUser.photoURL } : {}),
           balance: initBalance,
           totalEarned: initBalance,
           referralCode: refCode,
@@ -385,6 +386,10 @@ async function ensureUserProfileInternal(
         if (!userData.phone && safePhone) {
           patchUser.phone = safePhone;
           userData.phone = safePhone;
+        }
+        if (!userData.photoURL && fbUser.photoURL) {
+          patchUser.photoURL = fbUser.photoURL;
+          userData.photoURL = fbUser.photoURL;
         }
         if (Object.keys(patchUser).length > 0) {
           tx.update(userRef, { ...patchUser, updatedAt: serverTimestamp() });
@@ -575,6 +580,7 @@ export function mapUserDoc(
     location: data.location ? String(data.location) : data.city ? String(`${data.city}${data.region ? ', ' + data.region : ''}${data.country ? ', ' + data.country : ''}`) : undefined,
     deviceId: data.deviceId ? String(data.deviceId) : data.macAddress ? String(data.macAddress) : undefined,
     userAgent: data.userAgent ? String(data.userAgent) : undefined,
+    photoURL: data.photoURL ? String(data.photoURL) : undefined,
     suspendedAt: data.suspendedAt ? formatTimestamp(data.suspendedAt) : undefined,
   };
 }
@@ -2549,7 +2555,7 @@ function stripUndefinedDeep(val: unknown): unknown {
 
 export async function adminMoveItemToRecycleBin(
   item: RecycleItem,
-  deleteFrom?: { col: 'tasks' | 'notices' | 'submissions' | 'withdrawals' | 'workers'; id: string }
+  deleteFrom?: { col: 'tasks' | 'notices' | 'submissions' | 'withdrawals' | 'workers' | 'buyerOrders' | 'complaints'; id: string }
 ) {
   const binId = sanitizeId(item.id);
   const cleanPayload = (stripUndefinedDeep(item.payload ?? {}) || {}) as Record<string, unknown>;
@@ -2576,10 +2582,36 @@ export async function adminMoveItemToRecycleBin(
         await patchRtdbNode(RTDB_PATHS.withdrawals(deleteFrom.id), {
           deletedInRecycleBin: true,
         });
+      } else if (deleteFrom.col === 'buyerOrders') {
+        await adminDeleteBuyerOrderDoc(deleteFrom.id).catch(() => {});
+      } else if (deleteFrom.col === 'complaints') {
+        await rtdbRequestJson(`complaints/${deleteFrom.id}`, 'DELETE').catch(() => {});
+        notifyBuyerSyncListeners();
       }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `recycleBin/${binId}`);
+  }
+}
+
+export async function adminMovePaymentTxnToRecycleBin(tx: PaymentTransactionRecord) {
+  const binId = sanitizeId(`BIN-PAY-${tx.id}`);
+  const cleanPayload = (stripUndefinedDeep(tx ?? {}) || {}) as Record<string, unknown>;
+  await setDoc(doc(db, 'recycleBin', binId), {
+    id: binId,
+    kind: 'payment_txn',
+    label: clampStr(`${tx.userName} • ₹${tx.amount} (${tx.purposeLabel}) [${tx.status}]`, 200),
+    deletedAt: nowLabel(),
+    payload: cleanPayload,
+    updatedAt: serverTimestamp(),
+  });
+  if (tx.userId && tx.userId !== 'gateway') {
+    await adminDeletePaymentTransactionDoc(tx.userId, tx.id).catch(() => {});
+  } else {
+    const delCache = readLocalCacheMap<number>(LS_PAYMENT_TXNS_DELETED);
+    delCache[tx.id] = Date.now();
+    writeLocalCacheMap(LS_PAYMENT_TXNS_DELETED, delCache);
+    notifyPaymentTxnListeners();
   }
 }
 
@@ -2687,6 +2719,51 @@ export async function adminRestoreRecycleItemDoc(item: RecycleItem) {
       await patchRtdbNode(RTDB_PATHS.withdrawals(wd.id || wid), {
         deletedInRecycleBin: null,
       });
+    } else if (item.kind === 'payment_txn') {
+      const tx = rawPayload as unknown as PaymentTransactionRecord;
+      const txId = String(tx.id || binId.replace(/^BIN-PAY-/, ''));
+      const delCache = readLocalCacheMap<number>(LS_PAYMENT_TXNS_DELETED);
+      delete delCache[txId];
+      writeLocalCacheMap(LS_PAYMENT_TXNS_DELETED, delCache);
+      if (tx.userId && tx.userId !== 'gateway') {
+        const restored = { ...rawPayload, id: txId, deletedInRecycleBin: false, updatedAtMs: Date.now() };
+        const cache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
+        cache[txId] = restored;
+        writeLocalCacheMap(LS_PAYMENT_TXNS, cache);
+        await Promise.all([
+          rtdbRequestJson(`users/${tx.userId}/paymentTxns/${txId}`, 'PUT', restored),
+          setDoc(
+            doc(db, 'users', tx.userId, 'private', 'paymentTxns'),
+            { items: { [txId]: restored }, updatedAt: serverTimestamp() },
+            { merge: true }
+          ).catch(() => {}),
+        ]);
+      }
+      notifyPaymentTxnListeners();
+    } else if (item.kind === 'buyer_order') {
+      const ord = rawPayload as unknown as BuyerOrderRecord;
+      const oid = String(ord.id || binId.replace(/^BIN-ORD-/, ''));
+      const delCache = readLocalCacheMap<number>(LS_BUYER_ORDERS_DELETED);
+      delete delCache[oid];
+      writeLocalCacheMap(LS_BUYER_ORDERS_DELETED, delCache);
+      const restored = { ...rawPayload, id: oid, updatedAtMs: Date.now() };
+      const cache = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_ORDERS);
+      cache[oid] = restored;
+      writeLocalCacheMap(LS_BUYER_ORDERS, cache);
+      await Promise.all([
+        rtdbRequestJson(`buyerOrders/${oid}`, 'PUT', restored),
+        setDoc(doc(db, 'buyerOrders', oid), { ...restored, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {}),
+      ]);
+      notifyBuyerSyncListeners();
+    } else if (item.kind === 'payment_complaint') {
+      const cmp = rawPayload as unknown as ComplaintTicket;
+      const cid = String(cmp.id || binId.replace(/^BIN-CMP-/, ''));
+      const restored = { ...rawPayload, id: cid };
+      await Promise.all([
+        rtdbRequestJson(`complaints/${cid}`, 'PUT', restored),
+        setDoc(doc(db, 'complaints', cid), { ...restored, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {}),
+      ]);
+      notifyBuyerSyncListeners();
     }
     await deleteDoc(doc(db, 'recycleBin', binId));
   } catch (err) {
@@ -3087,7 +3164,8 @@ export async function adminPushApkVersionsToRtdb(
       body: JSON.stringify({
         version: clampStr(userVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
-        notes: `Update ${clampStr(userVersion, 24)} available with Native OTA Updater, Bank 25% Tax Withdrawals, Live Face Check, Image Task & VPN Shield.`,
+        apkUrl: `https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${clampStr(userVersion, 24)}.apk`,
+        notes: `Update ${clampStr(userVersion, 24)} available with Fixed Single-APK Updater, Bank 25% Tax Withdrawals, Live Face Check, Image Task & VPN Shield.`,
       }),
     }).catch(() => null),
     fetch(`${base}/adminAppVersion.json${q}`, {
@@ -3096,7 +3174,8 @@ export async function adminPushApkVersionsToRtdb(
       body: JSON.stringify({
         version: clampStr(adminVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
-        notes: `Admin Update ${clampStr(adminVersion, 24)} available with Full Buyer Control System, Native OTA Updater & Face Compare.`,
+        apkUrl: `https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_${clampStr(adminVersion, 24)}.apk`,
+        notes: `Admin Update ${clampStr(adminVersion, 24)} available with 5-Face Aadhaar FaceRD Local Cache Match, Payment Recycle Bin & Full Re-Check.`,
       }),
     }).catch(() => null),
     fetch(`${base}/buyerAppVersion.json${q}`, {
@@ -3105,7 +3184,8 @@ export async function adminPushApkVersionsToRtdb(
       body: JSON.stringify({
         version: clampStr(buyerVersion, 24),
         versionEpoch: PORTAL_CONFIG.versionEpoch,
-        notes: `Buyer APK Update ${clampStr(buyerVersion, 24)} available with Copy-Only Vault, 12-Digit Auth & Admin Lock Controls.`,
+        apkUrl: `https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/OnlineEarningBuyer_${clampStr(buyerVersion, 24)}.apk`,
+        notes: `Buyer APK Update ${clampStr(buyerVersion, 24)} available with Razorpay-Style Checkout, Locked Profile & Change Password.`,
       }),
     }).catch(() => null),
   ]);
@@ -5037,7 +5117,23 @@ export async function adminDeletePaymentTransactionDoc(userId: string, txId: str
   writeLocalCacheMap(LS_PAYMENT_TXNS, cache);
   notifyPaymentTxnListeners();
 
-  await rtdbRequestJson(`users/${userId}/paymentTxns/${txId}`, 'DELETE');
+  await Promise.all([
+    rtdbRequestJson(`users/${userId}/paymentTxns/${txId}`, 'DELETE'),
+    setDoc(
+      doc(db, 'users', userId, 'private', 'paymentTxns'),
+      {
+        items: { [txId]: { id: txId, userId, deletedInRecycleBin: true, updatedAtMs: ms } },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
+}
+
+export async function adminDeletePermanentPaymentTxnDoc(tx: PaymentTransactionRecord): Promise<void> {
+  if (tx.userId && tx.userId !== 'gateway') {
+    await adminDeletePaymentTransactionDoc(tx.userId, tx.id);
+  }
 }
 
 export function subscribePaymentTransactions(
@@ -5056,15 +5152,21 @@ export function subscribePaymentTransactions(
     const localCache = readLocalCacheMap<Record<string, unknown>>(LS_PAYMENT_TXNS);
 
     for (const [id, v] of Object.entries(localCache)) {
+      if (v.deletedInRecycleBin) continue;
       if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
       if (isAdmin || String(v.userId || '') === uid) merged[id] = v;
     }
     for (const [id, v] of Object.entries(rtdbMap)) {
+      if (v.deletedInRecycleBin) continue;
       if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
       const curMs = Number(merged[id]?.updatedAtMs || 0);
       if (!merged[id] || Number(v.updatedAtMs || 0) >= curMs) merged[id] = v;
     }
     for (const [id, v] of Object.entries(fsMap)) {
+      if (v.deletedInRecycleBin) {
+        delete merged[id];
+        continue;
+      }
       if (delMap[id] && delMap[id] >= Number(v.updatedAtMs || 0)) continue;
       const curMs = Number(merged[id]?.updatedAtMs || 0);
       if (!merged[id] || Number(v.updatedAtMs || 0) >= curMs) merged[id] = v;

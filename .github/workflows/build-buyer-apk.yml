@@ -65,23 +65,34 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.2.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarningBuyer_v1.2.1.apk
 
       - name: Upload Buyer APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Buyer-APK
-          path: OnlineEarningBuyer_v1.2.0.apk
+          path: OnlineEarningBuyer_v1.2.1.apk
           retention-days: 30
+
+      - name: Clean obsolete release APKs so Browser Download picks ONLY current Buyer APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=$(gh release view latest-buyer-apk --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>/dev/null || true)
+          for a in $ASSETS; do
+            if [ "$a" != "OnlineEarningBuyer.apk" ] && [ "$a" != "OnlineEarningBuyer_v1.2.1.apk" ]; then
+              gh release delete-asset latest-buyer-apk "$a" --repo "${{ github.repository }}" -y || true
+            fi
+          done
 
       - name: Publish Buyer APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-buyer-apk
-          name: Online Earning Buyer APK (v1.2.0)
-          body: OE Buyer APK v1.2.0 — Native In-App Auto-Update Fixed (MissingPluginException resolved), In-App QR Code Checkout, Auto-Verify Only + Anti-Fraud UTR Lock, Minimum Qty 1.
+          name: Online Earning Buyer APK (v1.2.1)
+          body: OE Buyer APK v1.2.1 — Razorpay-Style Checkout Modal, Single-APK Updater, Locked Profile & Change Password.
           files: |
             OnlineEarningBuyer.apk
-            OnlineEarningBuyer_v1.2.0.apk
+            OnlineEarningBuyer_v1.2.1.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

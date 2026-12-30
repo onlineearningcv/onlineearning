@@ -208,15 +208,24 @@ Future<Map<String, String>?> fetchLatestAdminApkRelease({User? adminUser}) async
     if (parseSemVer(cleanVer).every((n) => n == 0)) return;
     if (bestVer.isEmpty || compareSemVer(cleanVer, bestVer) > 0) {
       bestVer = cleanVer.startsWith('v') || cleanVer.startsWith('V') ? cleanVer : 'v$cleanVer';
-      if (url != null && url.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) {
-        bestUrl = url;
-      }
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url ?? '',
+        tag: 'latest-admin-apk',
+        filePrefix: 'OnlineEarningAdmin',
+        version: bestVer,
+        defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+      );
       if (notes != null && notes.trim().isNotEmpty) bestNotes = notes.trim();
     } else if (compareSemVer(cleanVer, bestVer) == 0 &&
         url != null &&
-        url.startsWith(AdminFirebaseOptions.trustedReleasePrefix) &&
-        url.contains('OnlineEarningAdmin_v')) {
-      bestUrl = url;
+        url.contains('OnlineEarningAdmin_$bestVer.apk')) {
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url,
+        tag: 'latest-admin-apk',
+        filePrefix: 'OnlineEarningAdmin',
+        version: bestVer,
+        defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+      );
     }
   }
 
@@ -233,20 +242,20 @@ Future<Map<String, String>?> fetchLatestAdminApkRelease({User? adminUser}) async
       if (rel is Map) {
         final text = '${rel['name'] ?? ''} ${rel['body'] ?? ''}';
         final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch(text);
-        String? assetUrl;
-        final assets = rel['assets'];
-        if (assets is List) {
-          for (final a in assets.whereType<Map>()) {
-            final aname = (a['name'] ?? '').toString();
-            final dl = (a['browser_download_url'] ?? '').toString();
-            if (aname.endsWith('.apk') && dl.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) {
-              if (aname.contains('_v') || assetUrl == null) assetUrl = dl;
-            }
-          }
-        }
         if (m != null) {
           final verStr = 'v${m.group(1)}';
-          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_$verStr.apk';
+          final exactName = 'OnlineEarningAdmin_$verStr.apk';
+          if (assets is List) {
+            for (final a in assets.whereType<Map>()) {
+              final aname = (a['name'] ?? '').toString();
+              final dl = (a['browser_download_url'] ?? '').toString();
+              if (dl.startsWith(AdminFirebaseOptions.trustedReleasePrefix) &&
+                  (aname == exactName || (assetUrl == null && aname == 'OnlineEarningAdmin.apk'))) {
+                assetUrl = dl;
+              }
+            }
+          }
+          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/$exactName';
           consider(verStr, url: assetUrl, notes: (rel['body'] ?? '').toString());
         }
       }
@@ -430,6 +439,7 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
   String _dlStatus = '';
   String? _otaError;
   StreamSubscription<User?>? _authSub;
+  StreamSubscription? _otaSub;
 
   @override
   void initState() {
@@ -445,6 +455,7 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
+    _otaSub?.cancel();
     super.dispose();
   }
 
@@ -467,7 +478,13 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
   }
 
   void _startOta() {
-    if (!_remoteUrl.startsWith(AdminFirebaseOptions.trustedReleasePrefix)) return;
+    final safeUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+      rawUrl: _remoteUrl,
+      tag: 'latest-admin-apk',
+      filePrefix: 'OnlineEarningAdmin',
+      version: _remoteVer,
+      defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+    );
     final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     final destFile = cleanVer.isEmpty ? 'OnlineEarningAdmin.apk' : 'OnlineEarningAdmin_$cleanVer.apk';
     setState(() {
@@ -476,8 +493,9 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
       _otaError = null;
       _dlStatus = 'Downloading $_remoteVer...';
     });
-    NativeOtaUpdater.startUpdate(
-      url: _remoteUrl,
+    _otaSub?.cancel();
+    _otaSub = NativeOtaUpdater.startUpdate(
+      url: safeUrl,
       fileName: destFile,
       onEvent: (status, prog, msg) {
         if (!mounted) return;
@@ -559,9 +577,22 @@ class _AdminGlobalUpdateGateState extends State<_AdminGlobalUpdateGate> with Wid
                         foregroundColor: kSky,
                         side: const BorderSide(color: kSky),
                       ),
-                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                      onPressed: () {
+                        if (!NativeOtaUpdater.canTriggerSingleFallback()) return;
+                        final singleUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+                          rawUrl: _remoteUrl,
+                          tag: 'latest-admin-apk',
+                          filePrefix: 'OnlineEarningAdmin',
+                          version: _remoteVer,
+                          defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Downloading ONLY OE Admin APK ($_remoteVer)...')),
+                        );
+                        launchUrl(Uri.parse(singleUrl), mode: LaunchMode.externalApplication);
+                      },
                       icon: const Icon(Icons.open_in_browser, color: kSky),
-                      label: const Text('Manual Update (Browser Download)', style: TextStyle(color: kSky, fontWeight: FontWeight.w800)),
+                      label: Text('Download ONLY Admin APK ($_remoteVer)', style: const TextStyle(color: kSky, fontWeight: FontWeight.w800)),
                     ),
                   ),
                 ],
@@ -655,7 +686,7 @@ class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
   }
 
   Future<void> _loadFaceGate() async {
-    final f = await AdminFaceStorage.loadFromCloudAndSyncCache();
+    final f = await AdminFaceStorage.loadLocalFirstThenSyncOnce();
     if (!mounted) return;
     setState(() {
       _enrolledFace = f;
@@ -725,7 +756,7 @@ class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
       return AdminCommandShell(
         adminUser: widget.adminUser,
         onLockApp: () async {
-          final latest = await AdminFaceStorage.loadFromCloudAndSyncCache();
+          final latest = await AdminFaceStorage.loadLocalFirstThenSyncOnce();
           if (!mounted) return;
           if (latest == null) {
             setState(() => _pinUnlocked = false);
@@ -772,7 +803,8 @@ class _AdminFaceLockGateState extends State<_AdminFaceLockGate> {
               Text(widget.adminUser.email ?? AdminFirebaseOptions.adminEmail, style: const TextStyle(color: kSky, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
-                'Threshold: ${(_enrolledFace!.threshold * 100).toInt()}% • 4x4 LBP Texture + 5-Frame Burst + Blink Active',
+                'Need >= ${(_enrolledFace!.samples.length >= 5 ? 4 : _enrolledFace!.samples.length)}/${_enrolledFace!.samples.length} Bg-Removed DB Faces Matched • Threshold ${(_enrolledFace!.threshold * 100).toInt()}% (Cached Locally)',
+                textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white60, fontSize: 11),
               ),
               const SizedBox(height: 20),
@@ -1539,6 +1571,13 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
   }
 
   void _startOta() {
+    final safeUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+      rawUrl: _remoteUrl,
+      tag: 'latest-admin-apk',
+      filePrefix: 'OnlineEarningAdmin',
+      version: _remoteVer,
+      defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+    );
     final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     final destFile = cleanVer.isEmpty ? 'OnlineEarningAdmin.apk' : 'OnlineEarningAdmin_$cleanVer.apk';
     setState(() {
@@ -1547,7 +1586,7 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
       _dlStatus = 'Starting download...';
     });
     NativeOtaUpdater.startUpdate(
-      url: _remoteUrl,
+      url: safeUrl,
       fileName: destFile,
       onEvent: (status, prog, msg) {
         if (!mounted) return;
@@ -1673,9 +1712,22 @@ class _AdminCommandShellState extends State<AdminCommandShell> with WidgetsBindi
                           foregroundColor: kSky,
                           side: const BorderSide(color: kSky),
                         ),
-                        onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                        onPressed: () {
+                          if (!NativeOtaUpdater.canTriggerSingleFallback()) return;
+                          final singleUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+                            rawUrl: _remoteUrl,
+                            tag: 'latest-admin-apk',
+                            filePrefix: 'OnlineEarningAdmin',
+                            version: _remoteVer,
+                            defaultUrl: AdminFirebaseOptions.adminApkDownloadUrl,
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Downloading ONLY OE Admin APK ($_remoteVer)...')),
+                          );
+                          launchUrl(Uri.parse(singleUrl), mode: LaunchMode.externalApplication);
+                        },
                         icon: const Icon(Icons.open_in_browser, color: kSky, size: 18),
-                        label: const Text('Manual Update (Browser Download)', style: TextStyle(color: kSky, fontWeight: FontWeight.w800)),
+                        label: Text('Download ONLY Admin APK ($_remoteVer)', style: const TextStyle(color: kSky, fontWeight: FontWeight.w800)),
                       ),
                     ),
                   ],
@@ -4435,12 +4487,14 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
     _loadFace();
   }
 
-  Future<void> _loadFace() async {
-    final f = await AdminFaceStorage.loadFromCloudAndSyncCache();
+  Future<void> _loadFace({bool forceDbSync = false}) async {
+    final f = forceDbSync
+        ? await AdminFaceStorage.loadFromCloudAndSyncCache()
+        : await AdminFaceStorage.loadLocalFirstThenSyncOnce();
     if (!mounted) return;
     setState(() {
       _enrolledFace = f;
-      _threshold = (f?.threshold ?? 0.86).clamp(0.82, 0.95);
+      _threshold = (f?.threshold ?? 0.87).clamp(0.84, 0.96);
       _faceLoading = false;
     });
   }
@@ -4494,6 +4548,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
   @override
   Widget build(BuildContext context) {
     final faceBytes = _enrolledFace?.previewBytes;
+    final dbPortraits = _enrolledFace?.dbPortraitBytes ?? const <Uint8List>[];
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -4534,14 +4589,14 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                           _faceLoading
                               ? 'Loading face status...'
                               : _enrolledFace != null
-                                  ? (_enrolledFace!.hasTextureV2
-                                      ? 'Texture v2 Active ✅ • Enrolled: ${_enrolledFace!.enrolledAt}'
-                                      : 'Legacy v1 ⚠️ Re-Enroll for Texture v2!')
-                                  : 'Not Enrolled ⚠️ • Guided Setup Karein',
+                                  ? (_enrolledFace!.hasFiveDbFaces
+                                      ? '5/5 Bg-Removed DB Faces Cached ✅ • Strict >= 4/5 Match'
+                                      : 'Legacy (<5 faces) ⚠️ Re-Enroll 5 Faces Now!')
+                                  : 'Not Enrolled ⚠️ • Setup 5 Faces Now',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: _enrolledFace != null && _enrolledFace!.hasTextureV2 ? kEmerald : kAmber,
+                            color: _enrolledFace != null && _enrolledFace!.hasFiveDbFaces ? kEmerald : kAmber,
                           ),
                         ),
                         if (_enrolledFace != null && _enrolledFace!.lastVerifiedAt.isNotEmpty)
@@ -4554,9 +4609,33 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                   ),
                 ],
               ),
+              if (dbPortraits.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Phone-Cached DB Faces (${dbPortraits.length}/5 • Background Stripped):',
+                  style: const TextStyle(fontSize: 10.5, color: kSky, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: List.generate(dbPortraits.length, (i) {
+                    return Container(
+                      width: 44,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: kEmerald.withValues(alpha: 0.7)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.memory(dbPortraits[i], fit: BoxFit.cover),
+                    );
+                  }),
+                ),
+              ],
               const SizedBox(height: 10),
               const Text(
-                'Setup Directions: Seedha -> Up -> Down -> Left -> Right -> Blink Eye. Anti-Spoof random liveness + rate limiter active.',
+                'Aadhaar FaceRD Engine: 5 pose captures save hote hain (Background Remove ke saath). Unlock sirf tab hoga jab aapke phone me cached 5 DB images me se kam-se-kam 4/5 match honge — capture score par nahi.',
                 style: TextStyle(fontSize: 11, color: Colors.white70),
               ),
               const SizedBox(height: 10),
@@ -4564,14 +4643,14 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('Match Strictness: ${(_threshold * 100).toInt()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kSky)),
-                  const Text('82% — 95%', style: TextStyle(fontSize: 10.5, color: Colors.white54)),
+                  const Text('84% — 96%', style: TextStyle(fontSize: 10.5, color: Colors.white54)),
                 ],
               ),
               Slider(
-                value: _threshold.clamp(0.82, 0.95),
-                min: 0.82,
-                max: 0.95,
-                divisions: 13,
+                value: _threshold.clamp(0.84, 0.96),
+                min: 0.84,
+                max: 0.96,
+                divisions: 12,
                 activeColor: kEmerald,
                 onChanged: (v) => setState(() => _threshold = v),
                 onChangeEnd: (v) async {
@@ -4602,7 +4681,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                   style: ElevatedButton.styleFrom(backgroundColor: kEmerald, foregroundColor: Colors.white),
                   onPressed: _setupFace,
                   icon: const Icon(Icons.face),
-                  label: Text(_enrolledFace != null ? 'Re-Enroll Admin Face (6 Steps)' : 'Setup Admin Face (Up/Down/Left/Right/Blink)', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  label: Text(_enrolledFace != null ? 'Re-Enroll 5 Admin Faces (FaceRD)' : 'Setup 5 Admin Faces (FaceRD)', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ),
               if (_enrolledFace != null) ...[
@@ -4613,10 +4692,25 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                       child: OutlinedButton.icon(
                         onPressed: _testFaceVerify,
                         icon: const Icon(Icons.verified_user, color: kSky, size: 17),
-                        label: const Text('Test Verify', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
+                        label: const Text('Verify 4/5', style: TextStyle(color: kSky, fontWeight: FontWeight.w700)),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          await _loadFace(forceDbSync: true);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('DB Faces synced to phone cache ✅')),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.sync, color: kEmerald, size: 17),
+                        label: const Text('Sync DB', style: TextStyle(color: kEmerald, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () async {
@@ -4627,7 +4721,7 @@ class _SettingsAdminTabState extends State<_SettingsAdminTab> {
                           }
                         },
                         icon: const Icon(Icons.delete_forever, color: kRose, size: 17),
-                        label: const Text('Remove Face', style: TextStyle(color: kRose, fontWeight: FontWeight.w700)),
+                        label: const Text('Remove', style: TextStyle(color: kRose, fontWeight: FontWeight.w700)),
                       ),
                     ),
                   ],

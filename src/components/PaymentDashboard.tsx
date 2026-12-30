@@ -11,6 +11,7 @@ import {
   Lock,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
@@ -29,6 +30,7 @@ import type {
   ComplaintTicket,
   PaymentTransactionRecord,
   PaymentTxnStatus,
+  RecycleItem,
   TaskSubmission,
   UserAccount,
 } from '../types';
@@ -40,6 +42,7 @@ interface PaymentDashboardProps {
   availableApprovedGmails: TaskSubmission[];
   paymentTransactions?: PaymentTransactionRecord[];
   complaints?: ComplaintTicket[];
+  paymentRecycleItems?: RecycleItem[];
   buyerStoreConfig?: BuyerStoreConfig;
   onSaveBuyerStoreConfig: (cfg: BuyerStoreConfig) => Promise<void>;
   onCreateGatewayBuyerOrder: (payload: {
@@ -73,6 +76,12 @@ interface PaymentDashboardProps {
     verified: { utr?: string; gatewayTxId?: string; amount: number; paymentSignature?: string }
   ) => Promise<void>;
   onDeletePaymentTxn?: (userId: string, txId: string) => Promise<void>;
+  onMovePaymentTxnToBin?: (tx: PaymentTransactionRecord) => Promise<void>;
+  onMoveBuyerOrderToBin?: (order: BuyerOrderRecord) => Promise<void>;
+  onMovePaymentComplaintToBin?: (ticket: ComplaintTicket) => Promise<void>;
+  onRestoreRecycleItem?: (item: RecycleItem) => void;
+  onDeleteRecycleItem?: (id: string) => void;
+  onEmptyPaymentRecycleBin?: () => Promise<void>;
   onResolvePaymentComplaint?: (
     ticketId: string,
     reply: string,
@@ -104,6 +113,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   availableApprovedGmails,
   paymentTransactions = [],
   complaints = [],
+  paymentRecycleItems = [],
   buyerStoreConfig,
   onSaveBuyerStoreConfig,
   onCreateGatewayBuyerOrder,
@@ -112,6 +122,12 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
   onUpdatePaymentTxn,
   onReconcileVerifiedPayment,
   onDeletePaymentTxn,
+  onMovePaymentTxnToBin,
+  onMoveBuyerOrderToBin,
+  onMovePaymentComplaintToBin,
+  onRestoreRecycleItem,
+  onDeleteRecycleItem,
+  onEmptyPaymentRecycleBin,
   onResolvePaymentComplaint,
   onOpenGatewayLab,
   onToast,
@@ -121,7 +137,8 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     [buyerProfiles]
   );
 
-  const [subTab, setSubTab] = useState<'overview' | 'transactions' | 'complaints' | 'buy'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'transactions' | 'complaints' | 'buy' | 'recycle'>('overview');
+  const [bulkRecheckStatus, setBulkRecheckStatus] = useState<string | null>(null);
 
   // Store & Gateway Activation Config
   const [unitPrice, setUnitPrice] = useState(String(buyerStoreConfig?.unitPriceInr ?? 25));
@@ -334,9 +351,14 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
         }
       }
     }
+    const recycledIds = new Set(
+      paymentRecycleItems.map((r) =>
+        r.id.replace(/^BIN-PAY-|^BIN-ORD-|^BIN-CMP-/, '')
+      )
+    );
     for (const gw of gatewayOrdersRaw) {
       const oid = String(gw.orderId || '');
-      if (!oid) continue;
+      if (!oid || recycledIds.has(`GW-${oid}`) || recycledIds.has(`TXN-${oid}`)) continue;
       const existing = Array.from(map.values()).find((t) => t.gatewayOrderId === oid || t.id === `TXN-${oid}`);
       const gwSt = String(gw.status || 'PENDING');
       const mappedSt: PaymentTxnStatus =
@@ -368,7 +390,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
       }
     }
     return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-  }, [paymentTransactions, buyerOrders, buyerProfiles, gatewayOrdersRaw]);
+  }, [paymentTransactions, buyerOrders, buyerProfiles, gatewayOrdersRaw, paymentRecycleItems]);
 
   const filteredTxns = useMemo(() => {
     const q = txnSearch.trim().toLowerCase();
@@ -413,6 +435,12 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     );
     const pendingTxns = allTransactions.filter((t) => t.status === 'Pending');
     const totalReceived = paidTxns.reduce((s, t) => s + Number(t.amount || 0), 0);
+    const upgradeRevenue = paidTxns
+      .filter((t) => t.purpose === 'buyer_upgrade')
+      .reduce((s, t) => s + Number(t.amount || 0), 0);
+    const storeRevenue = paidTxns
+      .filter((t) => t.purpose === 'gmail_order')
+      .reduce((s, t) => s + Number(t.amount || 0), 0);
     const failedAmount = failedTxns.reduce((s, t) => s + Number(t.amount || 0), 0);
     const pendingOrders = buyerOrders.filter((o) => o.status === 'Pending').length;
     const openComplaints = paymentComplaints.filter((c) => c.status === 'Open').length;
@@ -420,6 +448,8 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
       totalAll: allTransactions.length,
       paidCount: paidTxns.length,
       totalReceived,
+      upgradeRevenue,
+      storeRevenue,
       failedCount: failedTxns.length,
       failedAmount,
       pendingCount: pendingTxns.length,
@@ -606,6 +636,67 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
     () => buyerOrders.filter((o) => o.status === 'Pending'),
     [buyerOrders]
   );
+
+  const runBulkRecheckUnpaid = async (targets: PaymentTransactionRecord[]) => {
+    if (targets.length === 0) {
+      onToast('Re-Check karne ke liye koi unpaid/pending record nahi mila.');
+      return;
+    }
+    const apiKey = (() => {
+      try {
+        return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+      } catch {
+        return 'oe-famapp-test-2026';
+      }
+    })();
+    let recovered = 0;
+    const list = targets.slice(0, 25);
+    for (let i = 0; i < list.length; i++) {
+      const tx = list[i];
+      setBulkRecheckStatus(`Re-Checking ${i + 1}/${list.length}: ${tx.userName} (₹${tx.amount})...`);
+      const orderId = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
+      try {
+        const res = await fetch(`${cleanGatewayUrl}/api/orders/${encodeURIComponent(orderId)}/recheck`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+          body: JSON.stringify({
+            expectedAmount: tx.amount,
+            createdAtMs: tx.updatedAtMs || Date.now(),
+            utrHint: (tx.utrNumber ?? '').trim(),
+            metadata: { userId: tx.userId, userName: tx.userName, userEmail: tx.userEmail, purpose: tx.purpose },
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (res.ok && json?.ok && json.paid) {
+          recovered++;
+          const resolvedUtr = String(json.utr || json.transactionId || orderId);
+          if (onUpdatePaymentTxn && tx.userId && tx.userId !== 'gateway') {
+            await onUpdatePaymentTxn(tx.userId, tx.id, {
+              status: 'Paid',
+              utrNumber: resolvedUtr,
+              gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+              paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
+              recheckedAt: new Date().toLocaleString(),
+              note: 'Verified via Bulk Re-Check ✅',
+            });
+          }
+          if (onReconcileVerifiedPayment) {
+            await onReconcileVerifiedPayment(tx, {
+              utr: resolvedUtr,
+              gatewayTxId: json.transactionId ? String(json.transactionId) : undefined,
+              amount: Number(json.amount || tx.amount),
+              paymentSignature: json.paymentSignature ? String(json.paymentSignature) : undefined,
+            });
+          }
+        }
+      } catch {
+        // continue next item cleanly
+      }
+    }
+    setBulkRecheckStatus(null);
+    void checkGatewayHealth();
+    onToast(`Bulk Re-Check Complete: ${list.length} checked, ${recovered} recovered as Paid ✅`);
+  };
 
   const runAdminSecureRecheck = async (tx: PaymentTransactionRecord, explicitUtr?: string) => {
     const orderId = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
@@ -797,10 +888,12 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <div className="oe-theme-card rounded-xl border border-emerald-400/40 bg-[#060d1b] p-3.5">
+        <div className="oe-theme-card rounded-xl border border-emerald-400/40 bg-gradient-to-br from-[#06181c] to-[#060d1b] p-3.5 shadow-lg">
           <div className="text-[11px] text-emerald-300 font-semibold">Total Received</div>
           <div className="text-xl font-black text-white mt-0.5">₹{stats.totalReceived}</div>
-          <div className="text-[10px] text-emerald-200">{stats.paidCount} Paid txns</div>
+          <div className="text-[10px] text-emerald-200">
+            {stats.paidCount} Paid • Upg ₹{stats.upgradeRevenue} / Ord ₹{stats.storeRevenue}
+          </div>
         </div>
         <div className="oe-theme-card rounded-xl border border-rose-400/40 bg-[#060d1b] p-3.5">
           <div className="text-[11px] text-rose-300 font-semibold">Failed / Expired</div>
@@ -808,30 +901,44 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
           <div className="text-[10px] text-rose-200">₹{stats.failedAmount} incomplete</div>
         </div>
         <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-3.5">
-          <div className="text-[11px] text-sky-300 font-semibold">All Transactions</div>
-          <div className="text-xl font-black text-white mt-0.5">{stats.totalAll}</div>
-          <div className="text-[10px] text-slate-400">{stats.pendingCount} Pending check</div>
+          <div className="text-[11px] text-sky-300 font-semibold">Pending / Total</div>
+          <div className="text-xl font-black text-white mt-0.5">{stats.pendingCount} / {stats.totalAll}</div>
+          <div className="text-[10px] text-slate-400">Ready for Re-Check</div>
         </div>
         <div className="oe-theme-card rounded-xl border border-amber-400/40 bg-[#060d1b] p-3.5">
           <div className="text-[11px] text-amber-300 font-semibold">Payment Complaints</div>
           <div className="text-xl font-black text-amber-300 mt-0.5">{stats.openComplaints}</div>
           <div className="text-[10px] text-slate-400">{paymentComplaints.length} total tickets</div>
         </div>
-        <div className="oe-theme-card rounded-xl border border-indigo-400/35 bg-[#060d1b] p-3.5">
-          <div className="text-[11px] text-indigo-300 font-semibold">Rates / Stock</div>
-          <div className="text-sm font-black text-white mt-1">₹{effectiveUpgradeFee} Upgr • ₹{effectiveRate}/Mail</div>
-          <div className="text-[10px] text-slate-400">{availableApprovedGmails.length} Pool Stock</div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setSubTab('recycle')}
+          className="text-left oe-theme-card rounded-xl border border-rose-400/30 hover:border-rose-400 bg-[#060d1b] p-3.5 cursor-pointer transition-colors"
+        >
+          <div className="text-[11px] text-rose-300 font-semibold flex items-center justify-between">
+            <span>Recycle Bin</span>
+            <Trash2 className="w-3.5 h-3.5" />
+          </div>
+          <div className="text-xl font-black text-white mt-0.5">{paymentRecycleItems.length}</div>
+          <div className="text-[10px] text-slate-400">Tap to Restore / Purge</div>
+        </button>
         <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-3.5">
           <div className="text-[11px] text-slate-300 font-semibold">Gateway Status</div>
           <div className={`text-sm font-extrabold mt-1 ${healthOk ? 'text-emerald-400' : 'text-rose-400'}`}>
             {healthOk ? 'ONLINE ✅' : 'OFFLINE ❌'}
           </div>
           <div className="text-[10px] text-slate-400">
-            {emailAutoOn ? 'IMAP Auto-Verify ON ✅' : 'Check IMAP Lab'}
+            {emailAutoOn ? 'IMAP Auto-Verify ON ✅' : `${availableApprovedGmails.length} Pool Stock`}
           </div>
         </div>
       </div>
+
+      {bulkRecheckStatus && (
+        <div className="rounded-xl border border-amber-400/45 bg-amber-950/35 px-4 py-2.5 flex items-center gap-2 text-amber-200 font-bold">
+          <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
+          <span>{bulkRecheckStatus}</span>
+        </div>
+      )}
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-sky-400/20 pb-3">
@@ -840,6 +947,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
           { key: 'transactions', label: `2. All Transactions (${allTransactions.length})` },
           { key: 'complaints', label: `3. Payment Complaints (${stats.openComplaints} Open)` },
           { key: 'buy', label: `4. Choose Buyer & Orders (${stats.pendingOrders} Pending)` },
+          { key: 'recycle', label: `5. Recycle Bin (${paymentRecycleItems.length})` },
         ].map((t) => (
           <button
             key={t.key}
@@ -978,16 +1086,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {tx.status !== 'Paid' && tx.status !== 'Refunded' && (
-                        <button
-                          type="button"
-                          onClick={() => void runAdminSecureRecheck(tx)}
-                          className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
-                          title="Re-Check Gateway & Gmail Statement"
-                        >
-                          <RefreshCw className="w-3 h-3" /> Re-Check
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void runAdminSecureRecheck(tx)}
+                        className={`px-2 py-1 rounded text-white text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                          tx.status === 'Paid' ? 'bg-slate-700 hover:bg-slate-600' : 'bg-amber-600 hover:bg-amber-500'
+                        }`}
+                        title="Re-Check Gateway & Gmail Statement"
+                      >
+                        <RefreshCw className="w-3 h-3" /> {tx.status === 'Paid' ? 'Re-Verify' : 'Re-Check'}
+                      </button>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
                           tx.status === 'Paid'
@@ -1125,11 +1233,100 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
         </div>
       )}
 
+      {/* TAB 5: PAYMENT RECYCLE BIN */}
+      {subTab === 'recycle' && (
+        <div className="oe-theme-card rounded-xl border border-rose-400/35 bg-[#060d1b] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+              </p>
+            </div>
+            {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Permanently delete all ${paymentRecycleItems.length} Payment Recycle Bin items?`)) {
+                    void onEmptyPaymentRecycleBin();
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Empty Payment Bin ({paymentRecycleItems.length})
+              </button>
+            )}
+          </div>
+
+          {paymentRecycleItems.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
+              Payment Recycle Bin abhi khali hai.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {paymentRecycleItems.map((item) => {
+                const payload = (item.payload || {}) as Record<string, unknown>;
+                const kindLabel =
+                  item.kind === 'payment_txn'
+                    ? 'Transaction'
+                    : item.kind === 'buyer_order'
+                    ? 'Buyer Order'
+                    : 'Payment Complaint';
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-xl bg-[#030a17] border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-[220px] flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-extrabold uppercase">
+                          {kindLabel}
+                        </span>
+                        <span className="font-bold text-white">{item.label}</span>
+                      </div>
+                      <div className="text-[10.5px] font-mono text-sky-300">
+                        {payload.userEmail || payload.buyerEmail ? `${String(payload.userEmail || payload.buyerEmail)} • ` : ''}
+                        {payload.utrNumber ? `UTR: ${String(payload.utrNumber)} • ` : ''}
+                        {payload.gatewayOrderId ? `Sess: ${String(payload.gatewayOrderId)} • ` : ''}
+                        Deleted: {item.deletedAt}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onRestoreRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreRecycleItem(item)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Restore
+                        </button>
+                      )}
+                      {onDeleteRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecycleItem(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Forever
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB 2: FULL TRANSACTIONS LEDGER (ALL: Paid, Failed, Expired, Pending, Refunded) */}
       {subTab === 'transactions' && (
         <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['All', 'Paid', 'Failed', 'Pending', 'Refunded'] as const).map((k) => (
                 <button
                   key={k}
@@ -1144,6 +1341,19 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                   {k === 'Failed' ? `Failed / Expired (${stats.failedCount})` : k}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={Boolean(bulkRecheckStatus)}
+                onClick={() =>
+                  void runBulkRecheckUnpaid(
+                    allTransactions.filter((t) => t.status !== 'Paid' && t.status !== 'Refunded')
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                title="Re-Check All Pending & Failed Payments at once"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Re-Check All Unpaid ({stats.pendingCount + stats.failedCount})
+              </button>
             </div>
             <div className="relative min-w-[230px]">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
@@ -1229,16 +1439,18 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                           </span>
                         </td>
                         <td className="p-2.5 text-right space-x-1 space-y-1">
-                          {tx.status !== 'Paid' && tx.status !== 'Refunded' && (
-                            <button
-                              type="button"
-                              onClick={() => void runAdminSecureRecheck(tx)}
-                              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer inline-flex items-center gap-1"
-                              title="Re-Check Bank/Gmail Statement & Gateway"
-                            >
-                              <RefreshCw className="w-3 h-3" /> Re-Check
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => void runAdminSecureRecheck(tx)}
+                            className={`px-2.5 py-1 rounded text-white font-extrabold cursor-pointer inline-flex items-center gap-1 ${
+                              tx.status === 'Paid' || tx.status === 'Refunded'
+                                ? 'bg-slate-700 hover:bg-slate-600'
+                                : 'bg-amber-600 hover:bg-amber-500'
+                            }`}
+                            title="Re-Check Bank/Gmail Statement & Gateway"
+                          >
+                            <RefreshCw className="w-3 h-3" /> {tx.status === 'Paid' ? 'Re-Verify' : 'Re-Check'}
+                          </button>
                           {tx.screenshotDataUrl && (
                             <button
                               type="button"
@@ -1275,12 +1487,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                               Refunded
                             </button>
                           )}
-                          {isFirebaseTxn && onDeletePaymentTxn && (
+                          {(onMovePaymentTxnToBin || (isFirebaseTxn && onDeletePaymentTxn)) && (
                             <button
                               type="button"
-                              onClick={() => onDeletePaymentTxn(tx.userId, tx.id)}
+                              onClick={() =>
+                                onMovePaymentTxnToBin
+                                  ? void onMovePaymentTxnToBin(tx)
+                                  : onDeletePaymentTxn?.(tx.userId, tx.id)
+                              }
                               className="p-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 cursor-pointer"
-                              title="Delete Record"
+                              title="Move to Payment Recycle Bin"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1421,6 +1637,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                             className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5" /> View Proof
+                          </button>
+                        )}
+                        {onMovePaymentComplaintToBin && (
+                          <button
+                            type="button"
+                            onClick={() => void onMovePaymentComplaintToBin(c)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-700 text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="Move Complaint to Recycle Bin"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Bin
                           </button>
                         )}
                       </div>
@@ -1718,7 +1944,39 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-400">{ord.createdAt}</div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAdminSecureRecheck({
+                              id: ord.gatewayOrderId ? `TXN-${ord.gatewayOrderId}` : ord.id,
+                              userId: ord.buyerUid,
+                              userName: ord.buyerName,
+                              userEmail: ord.buyerEmail,
+                              purpose: 'gmail_order',
+                              purposeLabel: `Buy ${ord.qtyRequested} Gmails`,
+                              amount: ord.totalPaidInr,
+                              status:
+                                ord.status === 'Approved'
+                                  ? 'Paid'
+                                  : ord.status === 'Rejected'
+                                  ? 'Failed'
+                                  : ord.gatewayPaid
+                                  ? 'Paid'
+                                  : 'Pending',
+                              method: ord.gatewayPaid ? 'FamApp Gateway' : 'Manual UPI + UTR',
+                              gatewayOrderId: ord.gatewayOrderId,
+                              gatewayTxId: ord.gatewayTxId,
+                              utrNumber: ord.utrNumber,
+                              createdAt: ord.createdAt,
+                              updatedAtMs: ord.updatedAtMs,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
+                          title="Re-Check Gateway & Statement for this Buyer Order"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" /> Re-Check
+                        </button>
                         {ord.status === 'Pending' ? (
                           <>
                             <button
@@ -1776,6 +2034,16 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                             {ord.status}
                           </span>
                         )}
+                        {onMoveBuyerOrderToBin && (
+                          <button
+                            type="button"
+                            onClick={() => void onMoveBuyerOrderToBin(ord)}
+                            className="p-1.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 cursor-pointer"
+                            title="Move Order to Payment Recycle Bin"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1783,6 +2051,95 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 5: PAYMENT RECYCLE BIN */}
+      {subTab === 'recycle' && (
+        <div className="oe-theme-card rounded-xl border border-rose-400/35 bg-[#060d1b] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+              </p>
+            </div>
+            {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Permanently delete all ${paymentRecycleItems.length} Payment Recycle Bin items?`)) {
+                    void onEmptyPaymentRecycleBin();
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Empty Payment Bin ({paymentRecycleItems.length})
+              </button>
+            )}
+          </div>
+
+          {paymentRecycleItems.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
+              Payment Recycle Bin abhi khali hai.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {paymentRecycleItems.map((item) => {
+                const payload = (item.payload || {}) as Record<string, unknown>;
+                const kindLabel =
+                  item.kind === 'payment_txn'
+                    ? 'Transaction'
+                    : item.kind === 'buyer_order'
+                    ? 'Buyer Order'
+                    : 'Payment Complaint';
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-xl bg-[#030a17] border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-[220px] flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-extrabold uppercase">
+                          {kindLabel}
+                        </span>
+                        <span className="font-bold text-white">{item.label}</span>
+                      </div>
+                      <div className="text-[10.5px] font-mono text-sky-300">
+                        {payload.userEmail || payload.buyerEmail ? `${String(payload.userEmail || payload.buyerEmail)} • ` : ''}
+                        {payload.utrNumber ? `UTR: ${String(payload.utrNumber)} • ` : ''}
+                        {payload.gatewayOrderId ? `Sess: ${String(payload.gatewayOrderId)} • ` : ''}
+                        Deleted: {item.deletedAt}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onRestoreRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreRecycleItem(item)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Restore
+                        </button>
+                      )}
+                      {onDeleteRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecycleItem(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Forever
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1896,6 +2253,95 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 5: PAYMENT RECYCLE BIN */}
+      {subTab === 'recycle' && (
+        <div className="oe-theme-card rounded-xl border border-rose-400/35 bg-[#060d1b] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                Payment Dashboard Recycle Bin ({paymentRecycleItems.length})
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Deleted Transactions, Buyer Payment Orders aur Payment Complaints yahan safe rehte hain — kisi bhi waqt Restore ya Forever Delete karein.
+              </p>
+            </div>
+            {paymentRecycleItems.length > 0 && onEmptyPaymentRecycleBin && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Permanently delete all ${paymentRecycleItems.length} Payment Recycle Bin items?`)) {
+                    void onEmptyPaymentRecycleBin();
+                  }
+                }}
+                className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Empty Payment Bin ({paymentRecycleItems.length})
+              </button>
+            )}
+          </div>
+
+          {paymentRecycleItems.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 bg-[#030a17] rounded-xl border border-slate-800">
+              Payment Recycle Bin abhi khali hai.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {paymentRecycleItems.map((item) => {
+                const payload = (item.payload || {}) as Record<string, unknown>;
+                const kindLabel =
+                  item.kind === 'payment_txn'
+                    ? 'Transaction'
+                    : item.kind === 'buyer_order'
+                    ? 'Buyer Order'
+                    : 'Payment Complaint';
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-xl bg-[#030a17] border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-[220px] flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-extrabold uppercase">
+                          {kindLabel}
+                        </span>
+                        <span className="font-bold text-white">{item.label}</span>
+                      </div>
+                      <div className="text-[10.5px] font-mono text-sky-300">
+                        {payload.userEmail || payload.buyerEmail ? `${String(payload.userEmail || payload.buyerEmail)} • ` : ''}
+                        {payload.utrNumber ? `UTR: ${String(payload.utrNumber)} • ` : ''}
+                        {payload.gatewayOrderId ? `Sess: ${String(payload.gatewayOrderId)} • ` : ''}
+                        Deleted: {item.deletedAt}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onRestoreRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreRecycleItem(item)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Restore
+                        </button>
+                      )}
+                      {onDeleteRecycleItem && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecycleItem(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Forever
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

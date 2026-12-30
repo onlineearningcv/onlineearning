@@ -37,7 +37,18 @@ service cloud.firestore {
       let curSt = resource.data.get('status', 'active');
       let nextSt = request.resource.data.get('status', 'active');
       let statusOk = (nextSt == curSt) || (curSt == 'active' && nextSt in ['suspended', 'pending_review']);
-      return request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
+      let alreadyHasIdentity = resource.data.get('phone', '').size() >= 10 &&
+          resource.data.get('email', '').size() >= 3 &&
+          resource.data.get('name', '').size() >= 2 &&
+          resource.data.get('name', '') != 'Member';
+      let identityLockedOk = !alreadyHasIdentity || (
+        request.resource.data.get('name', '') == resource.data.get('name', '') &&
+        request.resource.data.get('phone', '') == resource.data.get('phone', '') &&
+        request.resource.data.get('email', '') == resource.data.get('email', '') &&
+        request.resource.data.get('photoURL', '') == resource.data.get('photoURL', '')
+      );
+      return identityLockedOk &&
+             request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
              statusOk &&
              request.resource.data.get('totalEarned', 0) == resource.data.get('totalEarned', 0) &&
              request.resource.data.get('pendingHold', 0) == resource.data.get('pendingHold', 0) &&

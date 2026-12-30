@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -8,6 +8,7 @@ import {
   CreditCard,
   History,
   Home,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -15,6 +16,7 @@ import {
   Palette,
   Settings,
   Shield,
+  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Star,
@@ -75,6 +77,9 @@ interface DashboardProps {
   isDark: boolean;
   methodAvailability: MethodAvailability;
   submitCooldownSec?: number;
+  requestedTab?: DashboardTab | null;
+  requestedTaskCode?: TaskDefinition['code'] | null;
+  onClearRequestedRoute?: () => void;
   onOpenThemeStudio: () => void;
   onOpenNotifications: () => void;
   onToggleTheme: () => void;
@@ -162,6 +167,7 @@ interface DashboardProps {
   onVerifyBuyerAdminOtp?: (enteredCode: string) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<string | null>;
   onMarkMobileVerified: (phone: string) => void;
   onToast: (msg: string) => void;
 }
@@ -200,16 +206,26 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
     'all'
   );
 
+  useEffect(() => {
+    if (props.requestedTab) {
+      setTab(props.requestedTab);
+      if (props.requestedTaskCode) {
+        setTaskSeed(props.requestedTaskCode);
+      }
+      props.onClearRequestedRoute?.();
+    }
+  }, [props.requestedTab, props.requestedTaskCode]);
+
   // Mobile OTP tab state
   const [otpPhone, setOtpPhone] = useState(stripIndianPrefix(user.phone));
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
 
-  // Settings tab state
-  const [setName, setSetName] = useState(user.name);
-  const [setPhone, setSetPhone] = useState(stripIndianPrefix(user.phone));
-  const [wantPwd, setWantPwd] = useState(false);
+  // Locked Profile & Change Password state
+  const [curPwd, setCurPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
+  const [confPwd, setConfPwd] = useState('');
+  const [pwdErr, setPwdErr] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const openTask = (code: TaskDefinition['code']) => {
@@ -750,77 +766,161 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           )}
 
           {tab === 'settings' && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setSavingSettings(true);
-                const err = await props.onSaveProfile({
-                  name: setName.trim(),
-                  phone: stripIndianPrefix(setPhone),
-                  newPassword: wantPwd && newPwd.length >= 6 ? newPwd : undefined,
-                });
-                setSavingSettings(false);
-                if (err) {
-                  onToast(err);
-                } else {
-                  setWantPwd(false);
-                  setNewPwd('');
-                  onToast('Account settings saved.');
-                }
-              }}
-              className="oe-theme-card max-w-xl bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 rounded p-6 space-y-4"
-            >
-              <h2 className="font-display text-lg font-bold text-white dark:text-white">
-                Account Settings
-              </h2>
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">Full Name</span>
-                <input
-                  required
-                  type="text"
-                  value={setName}
-                  onChange={(e) => setSetName(e.target.value)}
-                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">10-Digit Mobile</span>
-                <input
-                  required
-                  type="tel"
-                  value={setPhone}
-                  onChange={(e) => setSetPhone(stripIndianPrefix(e.target.value))}
-                  className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm font-mono-nums"
-                />
-              </label>
-              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={wantPwd}
-                  onChange={(e) => setWantPwd(e.target.checked)}
-                  className="w-4 h-4 accent-[#0D9488]"
-                />
-                <span>Do you want to update password?</span>
-              </label>
-              {wantPwd && (
+            <div className="oe-theme-card max-w-xl bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 rounded-xl p-6 space-y-5">
+              <div className="flex items-center gap-4 border-b border-sky-400/20 pb-4">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.name}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-full object-cover border-2 border-emerald-400 shadow"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-black text-2xl flex items-center justify-center border-2 border-emerald-300 shadow">
+                    {(user.name || 'M').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-display text-lg font-extrabold text-white">{user.name}</h2>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold">
+                      <Lock className="w-3 h-3" /> Identity Locked
+                    </span>
+                  </div>
+                  <p className="text-xs text-sky-300 font-mono mt-0.5">{user.email}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">ID: {user.appId} • Joined {user.joinedAt || 'Active'}</p>
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-amber-950/25 border border-amber-400/30 px-3.5 py-2.5 text-[11.5px] text-amber-200 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Security Policy: Aapki Profile Image, Full Name, Phone No. aur Email permanent <strong>Read-Only Locked</strong> hain — user inhe modify nahi kar sakta. Sirf Account Password change kiya ja sakta hai.
+                </span>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3 text-xs">
                 <label className="block space-y-1">
-                  <span className="text-xs font-semibold">New Password (min 6 chars)</span>
+                  <span className="font-semibold text-slate-300 flex items-center gap-1">
+                    Full Name <Lock className="w-3 h-3 text-slate-400" />
+                  </span>
                   <input
-                    type="password"
-                    value={newPwd}
-                    onChange={(e) => setNewPwd(e.target.value)}
-                    className="w-full h-10 px-3 rounded border border-sky-400/25 dark:border-slate-700 bg-[#030a17] dark:bg-[#060d1b] text-sm"
+                    type="text"
+                    readOnly
+                    disabled
+                    value={user.name}
+                    className="w-full h-10 px-3 rounded border border-slate-700 bg-[#030a17]/80 text-slate-300 text-sm cursor-not-allowed opacity-85"
                   />
                 </label>
-              )}
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="px-5 py-2.5 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer"
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-300 flex items-center gap-1">
+                    Mobile Number <Lock className="w-3 h-3 text-slate-400" />
+                  </span>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={user.phone ? `+91 ${stripIndianPrefix(user.phone)}` : 'Not Set'}
+                    className="w-full h-10 px-3 rounded border border-slate-700 bg-[#030a17]/80 text-slate-300 text-sm font-mono-nums cursor-not-allowed opacity-85"
+                  />
+                </label>
+                <label className="block space-y-1 sm:col-span-2">
+                  <span className="font-semibold text-slate-300 flex items-center gap-1">
+                    Registered Email <Lock className="w-3 h-3 text-slate-400" />
+                  </span>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={user.email}
+                    className="w-full h-10 px-3 rounded border border-slate-700 bg-[#030a17]/80 text-slate-300 text-sm font-mono cursor-not-allowed opacity-85"
+                  />
+                </label>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPwdErr(null);
+                  if (newPwd.length < 6) {
+                    setPwdErr('New password kam se kam 6 characters ka daalein.');
+                    return;
+                  }
+                  if (newPwd !== confPwd) {
+                    setPwdErr('New Password aur Confirm Password match nahi kar rahe.');
+                    return;
+                  }
+                  setSavingSettings(true);
+                  const err = props.onChangePassword
+                    ? await props.onChangePassword(curPwd, newPwd)
+                    : await props.onSaveProfile({
+                        name: user.name,
+                        phone: user.phone,
+                        newPassword: newPwd,
+                      });
+                  setSavingSettings(false);
+                  if (err) {
+                    setPwdErr(err);
+                    onToast(err);
+                  } else {
+                    setCurPwd('');
+                    setNewPwd('');
+                    setConfPwd('');
+                  }
+                }}
+                className="pt-4 border-t border-sky-400/20 space-y-3"
               >
-                {savingSettings ? 'Saving...' : 'Save Settings'}
-              </button>
-            </form>
+                <h3 className="text-sm font-extrabold text-white">Change Account Password</h3>
+                {pwdErr && (
+                  <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-400/50 text-rose-200 text-xs font-semibold">
+                    {pwdErr}
+                  </div>
+                )}
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-300">
+                    Current Password (recent login nahi hone par zaroori)
+                  </span>
+                  <input
+                    type="password"
+                    value={curPwd}
+                    onChange={(e) => setCurPwd(e.target.value)}
+                    placeholder="Enter current password (optional if just signed in)"
+                    className="w-full h-10 px-3 rounded border border-sky-400/25 bg-[#030a17] text-sm text-white"
+                  />
+                </label>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-300">New Password (min 6 chars)</span>
+                    <input
+                      required
+                      type="password"
+                      value={newPwd}
+                      onChange={(e) => setNewPwd(e.target.value)}
+                      placeholder="New password"
+                      className="w-full h-10 px-3 rounded border border-sky-400/25 bg-[#030a17] text-sm text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-300">Confirm New Password</span>
+                    <input
+                      required
+                      type="password"
+                      value={confPwd}
+                      onChange={(e) => setConfPwd(e.target.value)}
+                      placeholder="Confirm password"
+                      className="w-full h-10 px-3 rounded border border-sky-400/25 bg-[#030a17] text-sm text-white"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="px-5 py-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
+                >
+                  {savingSettings ? 'Updating Password...' : 'Update Password'}
+                </button>
+              </form>
+            </div>
           )}
 
           {tab === 'history' && (
@@ -956,6 +1056,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               onSubmitBuyerOrder={props.onSubmitBuyerOrder}
               onRecordPaymentTxn={props.onRecordPaymentTxn}
               onOpenPaymentsTab={() => setTab('payments')}
+              onChangePassword={props.onChangePassword}
               onToast={onToast}
             />
           )}

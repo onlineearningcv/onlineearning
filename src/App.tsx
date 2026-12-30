@@ -79,6 +79,7 @@ import {
   adminEmptyRecycleBinDoc,
   adminGrantManualBonus,
   adminMoveItemToRecycleBin,
+  adminMovePaymentTxnToRecycleBin,
   adminPayWithdrawal,
   adminReconcilePaidUpgradeDoc,
   adminRejectBuyerOrderDoc,
@@ -100,7 +101,6 @@ import {
   adminUnassignBuyerGmailBatch,
   adminUpdateBuyerControlsDoc,
   adminUpdatePaymentTransactionDoc,
-  adminDeletePaymentTransactionDoc,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminVerifyReferralBonusBatch,
@@ -170,6 +170,7 @@ import type {
   BuyerStoreConfig,
   ComplaintTicket,
   ContactMessage,
+  DashboardTab,
   NoticeCategory,
   NoticeItem,
   PaymentTransactionRecord,
@@ -220,6 +221,10 @@ export default function App() {
   });
   const [toast, setToast] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [pendingRoute, setPendingRoute] = useState<{
+    tab: DashboardTab;
+    taskCode?: TaskDefinition['code'];
+  } | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
   const [activeTheme, setActiveTheme] = useState<PlatformThemeId>(getStoredTheme);
@@ -848,6 +853,18 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
+  const handleOpenServiceFeature = (tab: DashboardTab, taskCode?: TaskDefinition['code']) => {
+    setPendingRoute({ tab, taskCode });
+    if (hydratedUser) {
+      navigateWithHistory('dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      navigateWithHistory('auth', 'login');
+      window.scrollTo({ top: 0 });
+      showToast('1 Login se yeh portal card aur sabhi services unlock ho jayengi!');
+    }
+  };
+
   const handleGoogleSignIn = async (referralCode: string): Promise<string | null> => {
     setAuthBusy(true);
     try {
@@ -1063,6 +1080,33 @@ export default function App() {
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Could not update profile.';
+    }
+  };
+
+  const handleChangePasswordOnly = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<string | null> => {
+    const curUser = auth.currentUser;
+    if (!curUser) return 'Session expired. Please sign in again.';
+    if (newPassword.length < 6) return 'New password kam se kam 6 characters ka hona chahiye.';
+    try {
+      if (currentPassword.trim() && curUser.email) {
+        const cred = EmailAuthProvider.credential(curUser.email, currentPassword);
+        await reauthenticateWithCredential(curUser, cred);
+      }
+      await updatePassword(curUser, newPassword);
+      showToast('Account password updated securely ✅');
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not update password.';
+      if (msg.includes('requires-recent-login')) {
+        return 'Security Check: Please enter your Current Password above OR logout and login again to change password.';
+      }
+      if (msg.includes('wrong-password') || msg.includes('invalid-credential')) {
+        return 'Current Password galat hai.';
+      }
+      return msg.replace('Firebase: ', '');
     }
   };
 
@@ -1710,9 +1754,46 @@ export default function App() {
     }
   };
 
-  const handleDeletePaymentTxnAdmin = async (userId: string, txId: string) => {
-    await adminDeletePaymentTransactionDoc(userId, txId);
-    showToast(`Transaction ${txId} deleted`);
+  const handleMovePaymentTxnToBinAdmin = async (tx: PaymentTransactionRecord) => {
+    await adminMovePaymentTxnToRecycleBin(tx);
+    showToast(`Transaction ${tx.id} moved to Payment Recycle Bin`);
+  };
+
+  const handleMoveBuyerOrderToBinAdmin = async (ord: BuyerOrderRecord) => {
+    await adminMoveItemToRecycleBin(
+      {
+        id: `BIN-ORD-${ord.id}`,
+        kind: 'buyer_order',
+        label: `${ord.buyerName} • ${ord.qtyRequested} Gmails (₹${ord.totalPaidInr}) [${ord.status}]`,
+        deletedAt: nowLabel(),
+        payload: ord,
+      },
+      { col: 'buyerOrders', id: ord.id }
+    );
+    showToast(`Buyer order ${ord.id} moved to Payment Recycle Bin`);
+  };
+
+  const handleMovePaymentComplaintToBinAdmin = async (cmp: ComplaintTicket) => {
+    await adminMoveItemToRecycleBin(
+      {
+        id: `BIN-CMP-${cmp.id}`,
+        kind: 'payment_complaint',
+        label: `${cmp.userName} • ${cmp.paymentReason || cmp.subject}`,
+        deletedAt: nowLabel(),
+        payload: cmp,
+      },
+      { col: 'complaints', id: cmp.id }
+    );
+    showToast(`Payment complaint ${cmp.id} moved to Payment Recycle Bin`);
+  };
+
+  const handleEmptyPaymentRecycleBinAdmin = async () => {
+    const paymentIds = recycleItems
+      .filter((r) => r.kind === 'payment_txn' || r.kind === 'buyer_order' || r.kind === 'payment_complaint')
+      .map((r) => r.id);
+    if (paymentIds.length === 0) return;
+    await adminEmptyRecycleBinDoc(paymentIds);
+    showToast(`Cleared ${paymentIds.length} items from Payment Recycle Bin permanently`);
   };
 
   const handleResolvePaymentComplaintAdmin = async (
@@ -1975,6 +2056,9 @@ export default function App() {
           isDark={isDark}
           methodAvailability={methodAvailability}
           submitCooldownSec={submitCooldownSec}
+          requestedTab={pendingRoute?.tab || null}
+          requestedTaskCode={pendingRoute?.taskCode || null}
+          onClearRequestedRoute={() => setPendingRoute(null)}
           onOpenThemeStudio={() => setThemeStudioOpen(true)}
           onOpenNotifications={() => setNotifOpen(true)}
           onToggleTheme={handleToggleDarkLight}
@@ -2003,6 +2087,7 @@ export default function App() {
           onSubmitPaymentComplaint={handleSubmitPaymentComplaint}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
+          onChangePassword={handleChangePasswordOnly}
           onMarkMobileVerified={handleMarkMobileVerified}
           onToast={showToast}
         />
@@ -2121,7 +2206,10 @@ export default function App() {
           paymentTransactions={paymentTransactions}
           onUpdatePaymentTxn={handleUpdatePaymentTxnAdmin}
           onReconcileVerifiedPayment={handleReconcileVerifiedPaymentAdmin}
-          onDeletePaymentTxn={handleDeletePaymentTxnAdmin}
+          onMovePaymentTxnToBin={handleMovePaymentTxnToBinAdmin}
+          onMoveBuyerOrderToBin={handleMoveBuyerOrderToBinAdmin}
+          onMovePaymentComplaintToBin={handleMovePaymentComplaintToBinAdmin}
+          onEmptyPaymentRecycleBin={handleEmptyPaymentRecycleBinAdmin}
           onResolvePaymentComplaint={handleResolvePaymentComplaintAdmin}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
@@ -2169,6 +2257,7 @@ export default function App() {
           settings={settings}
           isAuthenticated={Boolean(hydratedUser)}
           onOpenDashboard={() => navigateWithHistory(isAdmin ? 'admin' : 'dashboard')}
+          onOpenServiceFeature={handleOpenServiceFeature}
         >
           {settings.maintenanceMode && (
             <div className="bg-amber-500 text-slate-950 text-xs font-semibold text-center py-2 px-4">
@@ -2184,6 +2273,7 @@ export default function App() {
               onOpenAuth={openAuth}
               isAuthenticated={Boolean(hydratedUser)}
               onOpenDashboard={() => navigateWithHistory('dashboard')}
+              onOpenServiceFeature={handleOpenServiceFeature}
             />
           )}
           {view === 'services' && (

@@ -212,6 +212,15 @@ input::placeholder, textarea::placeholder {
     animation: oe-special-glow 3s ease-in-out infinite;
   }
 
+  @keyframes marquee {
+    0% {
+      transform: translateX(0%);
+    }
+    100% {
+      transform: translateX(-50%);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;

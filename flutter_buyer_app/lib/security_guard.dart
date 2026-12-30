@@ -30,6 +30,41 @@ class SecurityGuard {
 class NativeOtaUpdater {
   static const MethodChannel _cmd = MethodChannel('cv.onlineearning/ota');
   static const EventChannel _events = EventChannel('cv.onlineearning/ota_progress');
+  static DateTime? _lastFallbackLaunchAt;
+
+  static bool canTriggerSingleFallback() {
+    final now = DateTime.now();
+    if (_lastFallbackLaunchAt != null && now.difference(_lastFallbackLaunchAt!).inSeconds < 5) {
+      return false;
+    }
+    _lastFallbackLaunchAt = now;
+    return true;
+  }
+
+  static String resolveExactSingleApkUrl({
+    required String rawUrl,
+    required String tag,
+    required String filePrefix,
+    required String version,
+    required String defaultUrl,
+  }) {
+    final cleanVer = version.trim().isEmpty
+        ? ''
+        : (version.trim().startsWith('v') || version.trim().startsWith('V')
+            ? version.trim()
+            : 'v${version.trim()}');
+    final u = rawUrl.trim();
+    if (u.startsWith('https://github.com/onlineearningcv/onlineearning/releases/download/$tag/$filePrefix') &&
+        u.endsWith('.apk') &&
+        !u.contains(' ') &&
+        (cleanVer.isEmpty || u.contains(cleanVer))) {
+      return u;
+    }
+    if (cleanVer.isNotEmpty) {
+      return 'https://github.com/onlineearningcv/onlineearning/releases/download/$tag/${filePrefix}_$cleanVer.apk';
+    }
+    return defaultUrl;
+  }
 
   static Future<bool> canInstallPackages() async {
     try {
@@ -52,19 +87,28 @@ class NativeOtaUpdater {
     required void Function(String status, int progress, String message) onEvent,
   }) {
     StreamSubscription<dynamic>? sub;
-    sub = _events.receiveBroadcastStream().listen(
-      (raw) {
-        if (raw is Map) {
-          final st = (raw['status'] ?? 'DOWNLOADING').toString();
-          final prog = (raw['progress'] as num?)?.toInt() ?? 0;
-          final msg = (raw['message'] ?? '').toString();
-          onEvent(st, prog, msg);
-        }
-      },
-      onError: (err) {
-        onEvent('ERROR', 0, 'Native updater error: $err');
-      },
-    );
+    try {
+      sub = _events.receiveBroadcastStream().listen(
+        (raw) {
+          if (raw is Map) {
+            final st = (raw['status'] ?? 'DOWNLOADING').toString();
+            final prog = (raw['progress'] as num?)?.toInt() ?? 0;
+            final msg = (raw['message'] ?? '').toString();
+            onEvent(st, prog, msg);
+          }
+        },
+        onError: (err) {
+          final s = err.toString();
+          onEvent(
+            'ERROR',
+            0,
+            s.contains('MissingPluginException')
+                ? 'Purane APK me auto-installer missing hai — neeche "Download ONLY Buyer APK" se 1 baar install karein!'
+                : 'Native updater error: $err',
+          );
+        },
+      );
+    } catch (_) {}
 
     () async {
       try {
@@ -86,10 +130,17 @@ class NativeOtaUpdater {
         onEvent(
           'ERROR',
           0,
-          'Purane APK me updater plugin missing hai — neeche "Browser Download" se ek baar install karein, uske baad sabhi updates automatic in-app honge!',
+          'Purane APK me updater plugin missing hai — neeche "Download ONLY Buyer APK" se ek baar install karein, uske baad sabhi updates automatic in-app honge!',
         );
       } catch (e) {
-        onEvent('ERROR', 0, 'Could not launch updater: $e');
+        final s = e.toString();
+        onEvent(
+          'ERROR',
+          0,
+          s.contains('MissingPluginException')
+              ? 'Purane APK me updater plugin missing hai — neeche "Download ONLY Buyer APK" se ek baar install karein!'
+              : 'Could not launch updater: $e',
+        );
       }
     }();
 

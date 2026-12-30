@@ -17,7 +17,7 @@ import 'security_guard.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.1.2';
+const String kAppVersion = 'v1.1.3';
 const int kVersionEpoch = 3;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
@@ -97,13 +97,24 @@ Future<Map<String, String>?> fetchLatestUserApkRelease() async {
     if (parseUserSemVer(cleanVer).every((n) => n == 0)) return;
     if (bestVer.isEmpty || compareUserSemVer(cleanVer, bestVer) > 0) {
       bestVer = cleanVer.startsWith('v') || cleanVer.startsWith('V') ? cleanVer : 'v$cleanVer';
-      if (url != null && url.startsWith(kTrustedReleasePrefix)) bestUrl = url;
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url ?? '',
+        tag: 'latest-apk',
+        filePrefix: 'OnlineEarning',
+        version: bestVer,
+        defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+      );
       if (notes != null && notes.trim().isNotEmpty) bestNotes = notes.trim();
     } else if (compareUserSemVer(cleanVer, bestVer) == 0 &&
         url != null &&
-        url.startsWith(kTrustedReleasePrefix) &&
-        url.contains('OnlineEarning_v')) {
-      bestUrl = url;
+        url.contains('OnlineEarning_$bestVer.apk')) {
+      bestUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+        rawUrl: url,
+        tag: 'latest-apk',
+        filePrefix: 'OnlineEarning',
+        version: bestVer,
+        defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+      );
     }
   }
 
@@ -120,20 +131,20 @@ Future<Map<String, String>?> fetchLatestUserApkRelease() async {
       if (rel is Map) {
         final text = '${rel['name'] ?? ''} ${rel['body'] ?? ''}';
         final m = RegExp(r'v?(\d+\.\d+\.\d+)').firstMatch(text);
-        String? assetUrl;
-        final assets = rel['assets'];
-        if (assets is List) {
-          for (final a in assets.whereType<Map>()) {
-            final aname = (a['name'] ?? '').toString();
-            final dl = (a['browser_download_url'] ?? '').toString();
-            if (aname.endsWith('.apk') && dl.startsWith(kTrustedReleasePrefix)) {
-              if (aname.contains('_v') || assetUrl == null) assetUrl = dl;
-            }
-          }
-        }
         if (m != null) {
           final verStr = 'v${m.group(1)}';
-          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_$verStr.apk';
+          final exactName = 'OnlineEarning_$verStr.apk';
+          if (assets is List) {
+            for (final a in assets.whereType<Map>()) {
+              final aname = (a['name'] ?? '').toString();
+              final dl = (a['browser_download_url'] ?? '').toString();
+              if (dl.startsWith(kTrustedReleasePrefix) &&
+                  (aname == exactName || (assetUrl == null && aname == 'OnlineEarning.apk'))) {
+                assetUrl = dl;
+              }
+            }
+          }
+          assetUrl ??= 'https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/$exactName';
           consider(verStr, url: assetUrl, notes: (rel['body'] ?? '').toString());
         }
       }
@@ -513,6 +524,7 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
   String _dlStatus = '';
   String? _otaError;
   StreamSubscription<User?>? _authSub;
+  StreamSubscription? _otaSub;
 
   @override
   void initState() {
@@ -528,6 +540,7 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
+    _otaSub?.cancel();
     super.dispose();
   }
 
@@ -550,7 +563,13 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
   }
 
   void _startOtaDownload() {
-    if (!_remoteUrl.startsWith(kTrustedReleasePrefix)) return;
+    final safeUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+      rawUrl: _remoteUrl,
+      tag: 'latest-apk',
+      filePrefix: 'OnlineEarning',
+      version: _remoteVer,
+      defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+    );
     final cleanVer = _remoteVer.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     final destFile = cleanVer.isEmpty ? 'OnlineEarning.apk' : 'OnlineEarning_$cleanVer.apk';
     setState(() {
@@ -559,8 +578,9 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
       _otaError = null;
       _dlStatus = 'Downloading $_remoteVer...';
     });
-    NativeOtaUpdater.startUpdate(
-      url: _remoteUrl,
+    _otaSub?.cancel();
+    _otaSub = NativeOtaUpdater.startUpdate(
+      url: safeUrl,
       fileName: destFile,
       onEvent: (status, prog, msg) {
         if (!mounted) return;
@@ -648,9 +668,22 @@ class _UserGlobalUpdateGateState extends State<_UserGlobalUpdateGate> with Widge
                         side: const BorderSide(color: kGreenPrimary, width: 1.5),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      onPressed: () => launchUrl(Uri.parse(_remoteUrl), mode: LaunchMode.externalApplication),
+                      onPressed: () {
+                        if (!NativeOtaUpdater.canTriggerSingleFallback()) return;
+                        final singleUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+                          rawUrl: _remoteUrl,
+                          tag: 'latest-apk',
+                          filePrefix: 'OnlineEarning',
+                          version: _remoteVer,
+                          defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Downloading ONLY OnlineEarning User APK ($_remoteVer)...')),
+                        );
+                        launchUrl(Uri.parse(singleUrl), mode: LaunchMode.externalApplication);
+                      },
                       icon: const Icon(Icons.open_in_browser, color: kGreenDark),
-                      label: const Text('Manual Update (Browser Download)', style: TextStyle(color: kGreenDark, fontWeight: FontWeight.w800)),
+                      label: Text('Download ONLY User APK ($_remoteVer)', style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w800)),
                     ),
                   ),
                 ],
@@ -1400,7 +1433,13 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
   }
 
   void _startOtaDownload() {
-    if (!_remoteApkUrl.startsWith(kTrustedReleasePrefix)) return;
+    final safeUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+      rawUrl: _remoteApkUrl,
+      tag: 'latest-apk',
+      filePrefix: 'OnlineEarning',
+      version: _remoteVersion,
+      defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+    );
     final cleanVer = _remoteVersion.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     final destFile = cleanVer.isEmpty ? 'OnlineEarning.apk' : 'OnlineEarning_$cleanVer.apk';
     setState(() {
@@ -1410,7 +1449,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
     });
     _otaSub?.cancel();
     _otaSub = NativeOtaUpdater.startUpdate(
-      url: _remoteApkUrl,
+      url: safeUrl,
       fileName: destFile,
       onEvent: (status, prog, msg) {
         if (!mounted) return;
@@ -1489,8 +1528,19 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () => launchUrl(Uri.parse(_remoteApkUrl), mode: LaunchMode.externalApplication),
-                      child: const Text('Download Manually', style: TextStyle(color: kGreenDark, fontWeight: FontWeight.w700)),
+                      onPressed: () {
+                        if (!NativeOtaUpdater.canTriggerSingleFallback()) return;
+                        final singleUrl = NativeOtaUpdater.resolveExactSingleApkUrl(
+                          rawUrl: _remoteApkUrl,
+                          tag: 'latest-apk',
+                          filePrefix: 'OnlineEarning',
+                          version: _remoteVersion,
+                          defaultUrl: OnlineEarningFirebaseOptions.apkDownloadUrl,
+                        );
+                        _snack('Downloading ONLY OnlineEarning User APK ($_remoteVersion)...');
+                        launchUrl(Uri.parse(singleUrl), mode: LaunchMode.externalApplication);
+                      },
+                      child: Text('Download ONLY User APK ($_remoteVersion)', style: const TextStyle(color: kGreenDark, fontWeight: FontWeight.w700)),
                     ),
                   ],
                 ],
@@ -4574,25 +4624,173 @@ class _MyTab extends StatelessWidget {
     required this.onCheckUpdate,
   });
 
+  Future<void> _showChangePasswordDialog(BuildContext context) async {
+    final curCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confCtrl = TextEditingController();
+    bool busy = false;
+    String? err;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Change Account Password', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Name, Phone No., Email aur Image locked hain (read-only). Aap yahan se apna password badal sakte hain.',
+                style: TextStyle(fontSize: 11.5, color: kTextMuted),
+              ),
+              const SizedBox(height: 10),
+              if (err != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFEF4444))),
+                  child: Text(err!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 8),
+              ],
+              TextField(
+                controller: curCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Current Password (if needed)', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: newCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'New Password (min 6 chars)', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: confCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirm New Password', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final np = newCtrl.text.trim();
+                      if (np.length < 6) {
+                        setS(() => err = 'Password kam se kam 6 characters ka daalein.');
+                        return;
+                      }
+                      if (np != confCtrl.text.trim()) {
+                        setS(() => err = 'Dono passwords match nahi kar rahe.');
+                        return;
+                      }
+                      setS(() {
+                        busy = true;
+                        err = null;
+                      });
+                      try {
+                        final u = FirebaseAuth.instance.currentUser;
+                        if (u == null) throw Exception('Not signed in');
+                        if (curCtrl.text.trim().isNotEmpty && (u.email ?? '').isNotEmpty) {
+                          final cred = EmailAuthProvider.credential(email: u.email!, password: curCtrl.text.trim());
+                          await u.reauthenticateWithCredential(cred);
+                        }
+                        await u.updatePassword(np);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Password changed securely ✅')),
+                          );
+                        }
+                      } catch (e) {
+                        final msg = e.toString();
+                        setS(() {
+                          busy = false;
+                          err = msg.contains('requires-recent-login')
+                              ? 'Security Check: Please enter Current Password above OR logout and login again.'
+                              : msg.replaceAll('FirebaseAuthException:', '').trim();
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Saving...' : 'Update Password'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final photoUrl = (userData['photoURL'] ?? FirebaseAuth.instance.currentUser?.photoURL ?? '').toString().trim();
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(radius: 26, backgroundColor: const Color(0xFFDCFCE7), child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'M', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kGreenDark))),
-              const SizedBox(width: 14),
-              Expanded(
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: const Color(0xFFDCFCE7),
+                    backgroundImage: photoUrl.startsWith('http') ? NetworkImage(photoUrl) : null,
+                    child: !photoUrl.startsWith('http')
+                        ? Text(name.isNotEmpty ? name[0].toUpperCase() : 'M', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kGreenDark))
+                        : null,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(8)),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.lock, size: 10, color: kGreenDark),
+                                  SizedBox(width: 3),
+                                  Text('Locked', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: kGreenDark)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(email, style: const TextStyle(fontSize: 12.5, color: kTextMuted)),
+                        Text('${phone.isNotEmpty ? "+91 $phone • " : ""}${status.toUpperCase()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kGreenPrimary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE2E8F0))),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                    Text(email, style: const TextStyle(fontSize: 12.5, color: kTextMuted)),
-                    Text('${phone.isNotEmpty ? "+91 $phone • " : ""}${status.toUpperCase()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kGreenPrimary)),
+                    _lockedFieldRow('Name', name),
+                    _lockedFieldRow('Phone', phone.isNotEmpty ? '+91 $phone' : 'Locked'),
+                    _lockedFieldRow('Email', email),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        '🔒 Profile image, Name, Phone No. & Email user change nahi kar sakta.',
+                        style: TextStyle(fontSize: 10.5, color: kTextMuted, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -4600,6 +4798,7 @@ class _MyTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        _tile(Icons.password, 'Change Account Password', () => _showChangePasswordDialog(context)),
         _tile(Icons.account_balance_wallet, 'Bank Withdraw (${fmtINR(balance)})', onWithdraw),
         _tile(Icons.receipt_long, 'Full Withdrawal History', onOpenWallet),
         _tile(Icons.campaign_outlined, 'Announcements & News', onOpenNews),
@@ -4671,6 +4870,17 @@ class _MyTab extends StatelessWidget {
       ],
     );
   }
+
+  Widget _lockedFieldRow(String label, String val) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            SizedBox(width: 58, child: Text('$label:', style: const TextStyle(fontSize: 11.5, color: kTextMuted, fontWeight: FontWeight.w700))),
+            Expanded(child: Text(val, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kTextDark), overflow: TextOverflow.ellipsis)),
+            const Icon(Icons.lock_outline, size: 13, color: kTextMuted),
+          ],
+        ),
+      );
 
   Widget _tile(IconData icon, String title, VoidCallback onTap) => Container(
         margin: const EdgeInsets.only(bottom: 8),

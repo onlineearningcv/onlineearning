@@ -13,8 +13,10 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  UserCheck,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { RazorpayCheckoutModal } from './RazorpayCheckoutModal';
 import { PORTAL_CONFIG } from '../store/portalStore';
 import {
   findRecentMatchingGatewaySession,
@@ -65,6 +67,7 @@ interface BuyerDeskProps {
     tx: Omit<import('../types').PaymentTransactionRecord, 'createdAt' | 'updatedAtMs'>
   ) => Promise<void>;
   onOpenPaymentsTab?: () => void;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<string | null>;
   onToast: (msg: string) => void;
 }
 
@@ -78,12 +81,20 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   onSubmitBuyerOrder,
   onRecordPaymentTxn,
   onOpenPaymentsTab,
+  onChangePassword,
   onToast,
 }) => {
   const [pin1, setPin1] = useState('');
   const [pin2, setPin2] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [showBuyerProfile, setShowBuyerProfile] = useState(false);
+  const [bpCurPwd, setBpCurPwd] = useState('');
+  const [bpNewPwd, setBpNewPwd] = useState('');
+  const [bpConfPwd, setBpConfPwd] = useState('');
+  const [bpPwdErr, setBpPwdErr] = useState<string | null>(null);
+  const [bpPwdBusy, setBpPwdBusy] = useState(false);
 
   const unitPrice = buyerStoreConfig?.unitPriceInr ?? 25;
   const upgradeFee = buyerStoreConfig?.upgradeFeeInr ?? 15;
@@ -1023,92 +1034,56 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="p-4 grid sm:grid-cols-12 gap-4 items-center bg-white text-xs">
-                  <div className="sm:col-span-5 text-center space-y-2">
-                    {upgQrUrl ? (
-                      <div className="inline-block p-2 rounded-2xl border-2 border-sky-200 bg-white shadow-sm">
-                        <img
-                          src={upgQrUrl}
-                          alt="₹15 Upgrade QR"
-                          className="w-40 h-40 mx-auto"
-                          style={{ imageRendering: 'pixelated' }}
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-40 h-40 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 font-semibold">
-                        Loading Live QR...
-                      </div>
-                    )}
-                    <div className="text-[11px] font-bold text-slate-600">Scan via PhonePe / GPay / Paytm / FamApp</div>
+                <div className="p-5 bg-white space-y-3 text-xs text-center">
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-emerald-900 font-bold">
+                    {upgGwOrder.status === 'PAID'
+                      ? `✅ ₹${upgGwOrder.amount} Fee Verified (${upgGwOrder.orderId})`
+                      : `⏳ Secure Checkout Modal Active (${upgGwOrder.orderId} • ${upgCountdown})`}
                   </div>
-                  <div className="sm:col-span-7 space-y-2.5">
-                    {upgGwOrder.status === 'PAID' ? (
-                      <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 text-emerald-800 font-bold text-center">
-                        ✅ ₹{upgGwOrder.amount} Fee Verified! ({upgGwOrder.orderId})
-                      </div>
-                    ) : (
-                      <>
-                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-bold text-center">
-                          ⏳ Auto-Verify Active ({upgGwOrder.orderId} • {upgCountdown}) — Statement checking...
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          <a
-                            href={upgUriLive}
-                            className="flex-1 py-2.5 px-3 rounded-lg bg-[#2b84ea] hover:bg-[#1d6cf5] text-white font-extrabold inline-flex items-center justify-center gap-1"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" /> Pay ₹{upgGwOrder.amount.toFixed(2)} in App
-                          </a>
-                          <button
-                            type="button"
-                            onClick={markUpgradeFailedManually}
-                            className="py-2.5 px-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 font-bold cursor-pointer"
-                          >
-                            Failed? Record
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUpgGwOrder(null);
-                              setUpgClaimError(null);
-                              onToast(`QR closed — ${upgGwOrder.orderId} background me check hota rahega!`);
-                            }}
-                            className="py-2.5 px-3 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 font-bold cursor-pointer"
-                          >
-                            Hide (Verify in Bg)
-                          </button>
-                        </div>
-                        <div className="mt-1 pt-2 border-t border-slate-200 space-y-1.5">
-                          <div className="text-[11px] font-bold text-amber-800">
-                            Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use):
-                          </div>
-                          {upgClaimError && (
-                            <div className="p-2 rounded bg-rose-50 border border-rose-300 text-rose-700 font-bold text-[11px]">
-                              {upgClaimError}
-                            </div>
-                          )}
-                          <div className="flex gap-1.5">
-                            <input
-                              type="text"
-                              value={upgClaimUtr}
-                              onChange={(e) => setUpgClaimUtr(e.target.value)}
-                              placeholder="Enter 12-Digit UTR No."
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs text-slate-900"
-                            />
-                            <button
-                              type="button"
-                              disabled={upgClaimBusy}
-                              onClick={verifyUpgradeUtrViaServer}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
-                            >
-                              {upgClaimBusy ? 'Checking...' : 'Verify UTR'}
-                            </button>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUpgGwOrder({ ...upgGwOrder })}
+                    className="w-full py-2.5 rounded-xl bg-[#072654] hover:bg-[#0c3572] text-white font-extrabold cursor-pointer"
+                  >
+                    Re-Open Checkout Sheet
+                  </button>
                 </div>
               )}
+              <RazorpayCheckoutModal
+                open={Boolean(upgGwOrder)}
+                title="Online Earning Buyer Upgrade"
+                subtitle="1-Time Official Buyer Activation Fee"
+                customerName={user.name}
+                customerEmail={user.email}
+                customerPhone={user.phone}
+                upiId={upiId}
+                payeeName={payeeName}
+                orderId={upgGwOrder?.orderId || ''}
+                amount={upgGwOrder?.amount ?? upgradeFee}
+                upiLink={upgUriLive}
+                qrDataUrl={upgQrUrl}
+                countdown={upgCountdown}
+                status={upgGwOrder?.status || 'PENDING'}
+                transactionId={upgGwOrder?.transactionId}
+                utr={upgGwOrder?.utr}
+                utrInput={upgClaimUtr}
+                onChangeUtrInput={setUpgClaimUtr}
+                utrBusy={upgClaimBusy}
+                utrError={upgClaimError}
+                onVerifyUtr={() => void verifyUpgradeUtrViaServer()}
+                onHideBackground={() => {
+                  const oid = upgGwOrder?.orderId;
+                  setUpgGwOrder(null);
+                  setUpgClaimError(null);
+                  if (oid) onToast(`Checkout hidden — ${oid} background me verify hota rahega!`);
+                }}
+                onNewQr={() => {
+                  if (upgGwOrder) removePendingGatewaySession(upgGwOrder.orderId);
+                  void startUpgradeGatewaySession(true);
+                }}
+                onMarkFailedComplaint={() => void markUpgradeFailedManually()}
+                onToast={onToast}
+              />
             </div>
 
             {/* Step B: Mandatory 12-Digit Auth Code */}
@@ -1332,11 +1307,19 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
             download={PORTAL_CONFIG.buyerApkFileName}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 min-w-[240px] py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg"
+            className="flex-1 min-w-[220px] py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg"
           >
             <Download className="w-5 h-5" />
             Download Official Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
           </a>
+          <button
+            type="button"
+            onClick={() => setShowBuyerProfile((v) => !v)}
+            className="py-3 px-4 rounded-xl bg-[#030a17] hover:bg-sky-950/60 border border-sky-400/35 text-sky-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <UserCheck className="w-4 h-4 text-sky-400" />
+            {showBuyerProfile ? 'Hide Buyer Profile' : 'Buyer Profile & Password'}
+          </button>
           <div className="text-xs text-slate-300 bg-[#030a17] px-3.5 py-2.5 rounded-xl border border-sky-400/20">
             Vault Gmails Ready: <strong className="text-emerald-300">{buyerProfile.assignedCount ?? 0}</strong>
             {buyerProfile.maxQuota && buyerProfile.maxQuota > 0
@@ -1344,6 +1327,141 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
               : ''}
           </div>
         </div>
+
+        {showBuyerProfile && (
+          <div className="rounded-xl border border-sky-400/35 bg-[#030a17] p-5 space-y-4">
+            <div className="flex items-center gap-3.5 border-b border-sky-400/20 pb-3.5">
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.name}
+                  referrerPolicy="no-referrer"
+                  className="w-14 h-14 rounded-full object-cover border-2 border-emerald-400"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-white font-black text-xl flex items-center justify-center border-2 border-sky-300">
+                  {(user.name || 'B').slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-extrabold text-white text-sm">{user.name}</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                    <Lock className="w-3 h-3" /> Read-Only Profile
+                  </span>
+                </div>
+                <div className="text-xs text-sky-300 font-mono">{user.email}</div>
+                <div className="text-[11px] text-slate-400">
+                  +91 {user.phone || 'Not Set'} • Approved Buyer
+                </div>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
+              <label className="block space-y-1">
+                <span className="text-slate-400 font-semibold flex items-center gap-1">
+                  Name <Lock className="w-3 h-3" />
+                </span>
+                <input
+                  readOnly
+                  disabled
+                  value={user.name}
+                  className="w-full h-9 px-3 rounded border border-slate-700 bg-[#060d1b] text-slate-300 cursor-not-allowed"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-slate-400 font-semibold flex items-center gap-1">
+                  Phone No. <Lock className="w-3 h-3" />
+                </span>
+                <input
+                  readOnly
+                  disabled
+                  value={user.phone || 'Locked'}
+                  className="w-full h-9 px-3 rounded border border-slate-700 bg-[#060d1b] text-slate-300 font-mono cursor-not-allowed"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-slate-400 font-semibold flex items-center gap-1">
+                  Email <Lock className="w-3 h-3" />
+                </span>
+                <input
+                  readOnly
+                  disabled
+                  value={user.email}
+                  className="w-full h-9 px-3 rounded border border-slate-700 bg-[#060d1b] text-slate-300 font-mono cursor-not-allowed"
+                />
+              </label>
+            </div>
+
+            {onChangePassword && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setBpPwdErr(null);
+                  if (bpNewPwd.length < 6) {
+                    setBpPwdErr('New password kam se kam 6 characters ka hona chahiye.');
+                    return;
+                  }
+                  if (bpNewPwd !== bpConfPwd) {
+                    setBpPwdErr('Confirm Password match nahi hua.');
+                    return;
+                  }
+                  setBpPwdBusy(true);
+                  const err = await onChangePassword(bpCurPwd, bpNewPwd);
+                  setBpPwdBusy(false);
+                  if (err) {
+                    setBpPwdErr(err);
+                    onToast(err);
+                  } else {
+                    setBpCurPwd('');
+                    setBpNewPwd('');
+                    setBpConfPwd('');
+                  }
+                }}
+                className="pt-3 border-t border-sky-400/15 space-y-2.5 text-xs"
+              >
+                <div className="font-extrabold text-amber-300">Change Buyer Account Password</div>
+                {bpPwdErr && (
+                  <div className="p-2 rounded bg-rose-950/60 border border-rose-400/40 text-rose-200 font-semibold">
+                    {bpPwdErr}
+                  </div>
+                )}
+                <div className="grid sm:grid-cols-3 gap-2">
+                  <input
+                    type="password"
+                    value={bpCurPwd}
+                    onChange={(e) => setBpCurPwd(e.target.value)}
+                    placeholder="Current Password (if asked)"
+                    className="h-9 px-3 rounded border border-sky-400/25 bg-[#060d1b] text-white"
+                  />
+                  <input
+                    required
+                    type="password"
+                    value={bpNewPwd}
+                    onChange={(e) => setBpNewPwd(e.target.value)}
+                    placeholder="New Password (min 6)"
+                    className="h-9 px-3 rounded border border-sky-400/25 bg-[#060d1b] text-white"
+                  />
+                  <input
+                    required
+                    type="password"
+                    value={bpConfPwd}
+                    onChange={(e) => setBpConfPwd(e.target.value)}
+                    placeholder="Confirm New Password"
+                    className="h-9 px-3 rounded border border-sky-400/25 bg-[#060d1b] text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={bpPwdBusy}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold cursor-pointer"
+                >
+                  {bpPwdBusy ? 'Updating...' : 'Change Password'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* B. Buyer Buying System: Choose Qty -> Pay Now -> Live Auto-Verify QR + UTR */}
@@ -1511,148 +1629,75 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="grid sm:grid-cols-12 gap-5 items-center bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
-                  <div className="sm:col-span-5 text-center space-y-2.5">
-                    {checkoutQrUrl ? (
-                      <div className="inline-block p-2.5 rounded-2xl border-2 border-sky-200 bg-white shadow-sm">
-                        <img
-                          src={checkoutQrUrl}
-                          alt="UPI Checkout QR"
-                          className="w-44 h-44 mx-auto"
-                          style={{ imageRendering: 'pixelated' }}
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-44 h-44 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-600 font-semibold">
-                        Loading Live QR...
-                      </div>
-                    )}
-                    <div className="flex items-center justify-center flex-wrap gap-1">
-                      <span className="px-2 py-0.5 rounded-full bg-[#5f259f]/15 text-[#5f259f] text-[10px] font-extrabold">PhonePe</span>
-                      <span className="px-2 py-0.5 rounded-full bg-blue-600/15 text-blue-800 text-[10px] font-extrabold">GPay</span>
-                      <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-800 text-[10px] font-extrabold">Paytm</span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 text-[10px] font-extrabold">FamApp</span>
-                    </div>
+                <div className="p-5 bg-white space-y-3 text-xs text-center">
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-emerald-900 font-bold">
+                    {gwOrder.status === 'PAID'
+                      ? `✅ Payment Auto-Verified (${gwOrder.orderId})`
+                      : `⏳ Secure Checkout Modal Active (${gwOrder.orderId} • ${gwCountdown})`}
                   </div>
-
-                  <div className="sm:col-span-7 space-y-3 text-xs">
-                    <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2.5 rounded-lg border border-slate-200">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase text-slate-500">Merchant UPI ID ({payeeName})</div>
-                        <div className="font-mono font-extrabold text-slate-900">{upiId}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(upiId);
-                          onToast(`UPI ID copied: ${upiId}`);
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-400 hover:bg-slate-100 text-slate-800 font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> Copy
-                      </button>
-                    </div>
-
-                    {gwOrder.status === 'PAID' ? (
-                      <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-3 text-emerald-800 font-bold text-center">
-                        ✅ Payment Auto-Verified ({gwOrder.orderId})! Request Admin ke paas ja chuki hai — Admin verify karke aapko Gmails assign karega.
-                      </div>
-                    ) : (
-                      <>
-                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-bold text-center">
-                          ⏳ Live QR Active ({gwOrder.orderId} • {gwCountdown}) — Auto-Checking every 4s...
-                        </div>
-
-                        <a
-                          href={upiUriLive}
-                          className="w-full py-3 rounded-xl bg-[#2b84ea] hover:bg-[#1d6cf5] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Open UPI App &amp; Pay ₹{gwOrder.amount.toFixed(2)}
-                        </a>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setGwOrder(null);
-                              setOrderClaimError(null);
-                              onToast(`QR closed — ${gwOrder.orderId} background me verify hota rahega!`);
-                            }}
-                            className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold cursor-pointer"
-                          >
-                            Hide (Verify in Bg)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              removePendingGatewaySession(gwOrder.orderId);
-                              void startLiveGatewayCheckout(true);
-                            }}
-                            className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer"
-                            title="Sirf tab click karein agar aapne upar wale QR par payment nahi kiya hai"
-                          >
-                            New QR (Unpaid)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (onRecordPaymentTxn) {
-                                await onRecordPaymentTxn({
-                                  id: `TXN-${gwOrder.orderId}`,
-                                  userId: user.id,
-                                  userName: user.name,
-                                  userEmail: user.email,
-                                  purpose: 'gmail_order',
-                                  purposeLabel: `Buy ${orderQty} Gmails`,
-                                  amount: gwOrder.amount,
-                                  status: 'Failed',
-                                  method: 'FamApp Gateway',
-                                  gatewayOrderId: gwOrder.orderId,
-                                  note: 'User marked payment failed / debited issue',
-                                });
-                              }
-                              setGwOrder(null);
-                              onToast('Failed payment record save ho gaya!');
-                              onOpenPaymentsTab?.();
-                            }}
-                            className="flex-1 py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold cursor-pointer"
-                          >
-                            Failed? Complain
-                          </button>
-                        </div>
-
-                        <div className="mt-1 pt-2.5 border-t border-slate-200 space-y-1.5">
-                          <div className="text-[11px] font-bold text-amber-800">
-                            Paid via QR, auto-verify nahi hua? UTR No. daalkar verify karein (1 UTR = 1 Use Anti-Fraud):
-                          </div>
-                          {orderClaimError && (
-                            <div className="p-2 rounded bg-rose-50 border border-rose-300 text-rose-700 font-bold text-[11px]">
-                              {orderClaimError}
-                            </div>
-                          )}
-                          <div className="flex gap-1.5">
-                            <input
-                              type="text"
-                              value={orderClaimUtr}
-                              onChange={(e) => setOrderClaimUtr(e.target.value)}
-                              placeholder="Enter 12-Digit UTR / TXN ID"
-                              className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs text-slate-900"
-                            />
-                            <button
-                              type="button"
-                              disabled={orderClaimBusy}
-                              onClick={verifyOrderUtrViaServer}
-                              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold cursor-pointer"
-                            >
-                              {orderClaimBusy ? 'Verifying...' : 'Verify UTR'}
-                            </button>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setGwOrder({ ...gwOrder })}
+                    className="w-full py-2.5 rounded-xl bg-[#072654] hover:bg-[#0c3572] text-white font-extrabold cursor-pointer"
+                  >
+                    Re-Open Razorpay Checkout Sheet
+                  </button>
                 </div>
               )}
+              <RazorpayCheckoutModal
+                open={Boolean(gwOrder)}
+                title="Online Earning Store"
+                subtitle={`${orderQty === 1 ? '1 Approved Gmail' : `${orderQty} Approved Gmails`} × ₹${unitPrice}`}
+                customerName={user.name}
+                customerEmail={user.email}
+                customerPhone={user.phone}
+                upiId={upiId}
+                payeeName={payeeName}
+                orderId={gwOrder?.orderId || ''}
+                amount={gwOrder?.amount ?? totalPayable}
+                upiLink={upiUriLive}
+                qrDataUrl={checkoutQrUrl}
+                countdown={gwCountdown}
+                status={gwOrder?.status || 'PENDING'}
+                transactionId={gwOrder?.transactionId}
+                utr={gwOrder?.utr}
+                utrInput={orderClaimUtr}
+                onChangeUtrInput={setOrderClaimUtr}
+                utrBusy={orderClaimBusy}
+                utrError={orderClaimError}
+                onVerifyUtr={() => void verifyOrderUtrViaServer()}
+                onHideBackground={() => {
+                  const oid = gwOrder?.orderId;
+                  setGwOrder(null);
+                  setOrderClaimError(null);
+                  if (oid) onToast(`Checkout hidden — ${oid} background me verify hota rahega!`);
+                }}
+                onNewQr={() => {
+                  if (gwOrder) removePendingGatewaySession(gwOrder.orderId);
+                  void startLiveGatewayCheckout(true);
+                }}
+                onMarkFailedComplaint={async () => {
+                  if (gwOrder && onRecordPaymentTxn) {
+                    await onRecordPaymentTxn({
+                      id: `TXN-${gwOrder.orderId}`,
+                      userId: user.id,
+                      userName: user.name,
+                      userEmail: user.email,
+                      purpose: 'gmail_order',
+                      purposeLabel: `Buy ${orderQty} Gmails`,
+                      amount: gwOrder.amount,
+                      status: 'Failed',
+                      method: 'FamApp Gateway',
+                      gatewayOrderId: gwOrder.orderId,
+                      note: 'User marked payment failed / debited issue',
+                    });
+                  }
+                  setGwOrder(null);
+                  onToast('Failed payment record save ho gaya!');
+                  onOpenPaymentsTab?.();
+                }}
+                onToast={onToast}
+              />
             </div>
 
             <div className="bg-slate-100 border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 font-semibold">

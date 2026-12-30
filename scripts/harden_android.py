@@ -135,7 +135,7 @@ proguard_rules = """# Flutter wrapper & embedding
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
-""" + f"-keep class {PACKAGE_ID}.** {{ *; }}\n-keep class {ACTUAL_NS}.** {{ *; }}\n" + """
+""" + f"-keep class {PACKAGE_ID}.** {{ *; }}\n-keep class {ACTUAL_NS}.** {{ *; }}\n-keep class * extends io.flutter.embedding.android.FlutterActivity {{ *; }}\n-keep class * extends io.flutter.embedding.android.FlutterFragmentActivity {{ *; }}\n" + """
 
 # Firebase & Google Play Services
 -keep class com.google.firebase.** { *; }
@@ -447,14 +447,19 @@ class MainActivity : FlutterActivity() {{
 
                 val otaDir = File(cacheDir, "ota")
                 if (!otaDir.exists()) otaDir.mkdirs()
-                val outFile = File(otaDir, if (fileName.endsWith(".apk")) fileName else "$fileName.apk")
+                // Clean old cached APKs before downloading fresh update
+                otaDir.listFiles()?.forEach {{ f -> try {{ f.delete() }} catch (_: Exception) {{}} }}
+                val finalName = if (fileName.endsWith(".apk")) fileName else "$fileName.apk"
+                val outFile = File(otaDir, finalName)
+                val partFile = File(otaDir, "$finalName.part")
+                if (partFile.exists()) partFile.delete()
                 if (outFile.exists()) outFile.delete()
 
                 val totalBytes = conn.contentLengthLong
                 var downloaded: Long = 0
                 var lastPct = -1
                 conn.inputStream.use {{ input ->
-                    FileOutputStream(outFile).use {{ output ->
+                    FileOutputStream(partFile).use {{ output ->
                         val buf = ByteArray(16384)
                         while (true) {{
                             val read = input.read(buf)
@@ -478,15 +483,21 @@ class MainActivity : FlutterActivity() {{
                 conn.disconnect()
 
                 // Validate downloaded file is genuinely an APK zip (> 1 MB, starts with PK)
-                if (!outFile.exists() || outFile.length() < 1000000L) {{
-                    emitOta("ERROR", 0, "Incomplete APK file downloaded. Tap Retry or Browser Fallback.")
+                if (!partFile.exists() || partFile.length() < 1000000L) {{
+                    partFile.delete()
+                    emitOta("ERROR", 0, "Incomplete APK file downloaded. Tap Retry or Browser Download.")
                     return@Thread
                 }}
                 val header = ByteArray(2)
-                outFile.inputStream().use {{ it.read(header) }}
+                partFile.inputStream().use {{ it.read(header) }}
                 if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {{
-                    emitOta("ERROR", 0, "Invalid APK package received. Use Browser Fallback.")
+                    partFile.delete()
+                    emitOta("ERROR", 0, "Invalid APK package received. Use Browser Download.")
                     return@Thread
+                }}
+                if (!partFile.renameTo(outFile)) {{
+                    partFile.copyTo(outFile, overwrite = true)
+                    partFile.delete()
                 }}
 
                 emitOta("INSTALLING", 100, "Opening Android Installer...")
@@ -495,11 +506,22 @@ class MainActivity : FlutterActivity() {{
                         val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.oe_fileprovider", outFile)
                         val installIntent = Intent(Intent.ACTION_VIEW).apply {{
                             setDataAndType(uri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                         }}
-                        startActivity(installIntent)
+                        if (installIntent.resolveActivity(packageManager) != null) {{
+                            startActivity(installIntent)
+                        }} else {{
+                            @Suppress("DEPRECATION")
+                            val altIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {{
+                                data = uri
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                                putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                            }}
+                            startActivity(altIntent)
+                        }}
                     }} catch (e: Exception) {{
-                        emitOta("ERROR", 0, "Installer error: ${{e.message ?: "unknown"}}. Use Browser Fallback.")
+                        emitOta("ERROR", 0, "Installer error: ${{e.message ?: "unknown"}}. Use Browser Download.")
                     }}
                 }}
             }} catch (e: Exception) {{

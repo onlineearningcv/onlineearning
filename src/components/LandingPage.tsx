@@ -1,6 +1,29 @@
-import React, { useState } from 'react';
-import { ArrowRight, Check, Mail, PlayCircle, Share2, Star, Video } from 'lucide-react';
-import type { AppSettings, AppView, AuthMode, NoticeItem } from '../types';
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Bell,
+  Camera,
+  Check,
+  CreditCard,
+  Download,
+  Mail,
+  Share2,
+  ShieldCheck,
+  ShoppingBag,
+  Smartphone,
+  Sparkles,
+  Video,
+  Wallet,
+} from 'lucide-react';
+import { PORTAL_CONFIG } from '../store/portalStore';
+import type {
+  AppSettings,
+  AppView,
+  AuthMode,
+  DashboardTab,
+  NoticeItem,
+  TaskDefinition,
+} from '../types';
 
 interface LandingPageProps {
   notices: NoticeItem[];
@@ -9,47 +32,205 @@ interface LandingPageProps {
   onOpenAuth: (mode: AuthMode) => void;
   isAuthenticated: boolean;
   onOpenDashboard: () => void;
+  onOpenServiceFeature?: (tab: DashboardTab, taskCode?: TaskDefinition['code']) => void;
 }
 
-const HERO_IMG = '/hero_earning_desk.jpg';
-const CREATOR_IMG = '/src/assets/images/creator_affiliate_studio_1797776168136.jpg';
+type PortalBoxCategory = 'all' | 'earn' | 'buy' | 'wallet' | 'apps';
 
-const CATEGORIES = [
+interface PortalBoxItem {
+  id: string;
+  filterGroup: Exclude<PortalBoxCategory, 'all'>;
+  categoryPill: string;
+  pillColor: string;
+  iconBg: string;
+  iconColor: string;
+  btnGradient: string;
+  topRibbon?: string;
+  title: string;
+  description: string;
+  bullets: [string, string, string];
+  icon: React.ComponentType<{ className?: string }>;
+  tab?: DashboardTab;
+  taskCode?: TaskDefinition['code'];
+  isApkCard?: boolean;
+}
+
+const PORTAL_CARDS: PortalBoxItem[] = [
   {
-    index: '01',
+    id: 'sell_gmail',
+    filterGroup: 'earn',
+    categoryPill: 'SELL GMAIL',
+    pillColor: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+    iconBg: 'bg-emerald-500/15 border-emerald-400/30',
+    iconColor: 'text-emerald-400',
+    btnGradient: 'from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500',
+    topRibbon: '₹14 – ₹35 / MAIL',
+    title: 'Sell Fresh Gmail Accounts',
+    description:
+      'Step-by-step guided identity aur strong password copy karke fresh Gmails submit karein aur verified payout paayein.',
+    bullets: [
+      '₹14 – ₹35 Per Verified Gmail',
+      '60s Security Timer & Duplicate Block',
+      'Live Admin Review & Instant Credit',
+    ],
     icon: Mail,
-    title: 'Gmail Micro-Tasks',
-    description: 'Create fresh accounts using guided details and submit proof for verification.',
-    rate: '₹14 – ₹35 / task',
-    accent: 'text-[#2563EB] dark:text-sky-400',
-    iconBg: 'bg-blue-50 dark:bg-sky-900/40',
+    tab: 'tasks',
+    taskCode: 'smart_gmail',
   },
   {
-    index: '02',
-    icon: Star,
-    title: 'Special Login Task',
-    description: 'Install official partner apps and unlock up to 100 daily number boxes.',
-    rate: 'Daily ₹200',
-    accent: 'text-[#D97706] dark:text-amber-400',
-    iconBg: 'bg-amber-50 dark:bg-amber-900/30',
+    id: 'buy_gmail',
+    filterGroup: 'buy',
+    categoryPill: 'BUYER STORE',
+    pillColor: 'border-sky-400/40 bg-sky-500/15 text-sky-300',
+    iconBg: 'bg-sky-500/15 border-sky-400/30',
+    iconColor: 'text-sky-400',
+    btnGradient: 'from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500',
+    topRibbon: '★ INSTANT UPI AUTO-VERIFY',
+    title: 'Buy Approved Gmails',
+    description:
+      'Approved fresh Gmails sirf ₹25/Gmail par purchase karein. Live Razorpay-style UPI QR checkout & Buyer APK Vault sync.',
+    bullets: [
+      'Minimum 1 Gmail Order (₹25 Only)',
+      'Auto-Verify UPI + Anti-Fraud UTR Lock',
+      'Copy-Only Secured Buyer APK Vault',
+    ],
+    icon: ShoppingBag,
+    tab: 'buyer_desk',
   },
   {
-    index: '03',
+    id: 'special_login',
+    filterGroup: 'earn',
+    categoryPill: 'DAILY TASK',
+    pillColor: 'border-purple-400/40 bg-purple-500/15 text-purple-300',
+    iconBg: 'bg-purple-500/15 border-purple-400/30',
+    iconColor: 'text-purple-400',
+    btnGradient: 'from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500',
+    title: 'Special Login 100-Box Desk',
+    description:
+      'Official partner apps activate karke daily ₹200 100-Box Number Desk (#1–#100) unlock aur track karein.',
+    bullets: [
+      'Up to ₹200 Daily Desk Payout',
+      'Unlocked 1–100 Interactive Grid',
+      'Fast Approval & Password Access',
+    ],
+    icon: Sparkles,
+    tab: 'special_login',
+  },
+  {
+    id: 'image_task',
+    filterGroup: 'earn',
+    categoryPill: 'PROOF TASK',
+    pillColor: 'border-amber-400/40 bg-amber-500/15 text-amber-300',
+    iconBg: 'bg-amber-500/15 border-amber-400/30',
+    iconColor: 'text-amber-400',
+    btnGradient: 'from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500',
+    title: 'Image & Screenshot Task',
+    description:
+      'Gallery ya camera se direct task proof screenshot upload karke ₹15–₹50 per submission earn karein.',
+    bullets: [
+      '₹15 – ₹50 Verified Image Rewards',
+      'Works on Web Portal & User APK',
+      'IP, Device & Location Security Verified',
+    ],
+    icon: Camera,
+    tab: 'tasks',
+    taskCode: 'image_task',
+  },
+  {
+    id: 'whatsapp_share',
+    filterGroup: 'earn',
+    categoryPill: 'CAMPAIGNS',
+    pillColor: 'border-teal-400/40 bg-teal-500/15 text-teal-300',
+    iconBg: 'bg-teal-500/15 border-teal-400/30',
+    iconColor: 'text-teal-400',
+    btnGradient: 'from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500',
+    title: 'WhatsApp & Social Share',
+    description:
+      'Verified portal links doston & groups me +5 batches ke saath share karein aur ₹25–₹300 milestone payouts claim karein.',
+    bullets: [
+      '₹25 – ₹300 Milestone Payouts',
+      '+5 Auto Counter & Screenshot Proof',
+      'Instant Referral Sync Tracking',
+    ],
     icon: Share2,
-    title: 'WhatsApp & Social',
-    description: 'Share verified campaigns and upload screenshot proof for milestone payouts.',
-    rate: '₹25 – ₹300',
-    accent: 'text-[#0D9488] dark:text-teal-400',
-    iconBg: 'bg-teal-50 dark:bg-teal-900/30',
+    tab: 'tasks',
+    taskCode: 'whatsapp_share',
   },
   {
-    index: '04',
+    id: 'affiliate',
+    filterGroup: 'earn',
+    categoryPill: 'CREATOR PAY',
+    pillColor: 'border-rose-400/40 bg-rose-500/15 text-rose-300',
+    iconBg: 'bg-rose-500/15 border-rose-400/30',
+    iconColor: 'text-rose-400',
+    btnGradient: 'from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500',
+    title: 'Creator Affiliate Program',
+    description:
+      'OnlineEarning par YouTube Shorts ya Instagram Reels banakar ₹10 per 1,000 verified views tak earn karein.',
+    bullets: [
+      '₹500+ Potential Affiliate Earnings',
+      '₹10 Per 1,000 Verified Views',
+      'Unlocks at 6 Gmails & 2 Active Refers',
+    ],
     icon: Video,
-    title: 'Creator Affiliate',
-    description: 'Publish Reels or Shorts about the platform and earn per 1,000 verified views.',
-    rate: 'Up to ₹500+',
-    accent: 'text-white dark:text-indigo-300',
-    iconBg: 'bg-[#030a17] dark:bg-indigo-900/30',
+    tab: 'affiliate',
+  },
+  {
+    id: 'wallet_withdraw',
+    filterGroup: 'wallet',
+    categoryPill: 'WALLET & BONUS',
+    pillColor: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+    iconBg: 'bg-emerald-500/15 border-emerald-400/30',
+    iconColor: 'text-emerald-400',
+    btnGradient: 'from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500',
+    title: 'Bank Withdraw, Refer & Bonus',
+    description:
+      '₹25 se direct Indian Bank account me withdraw karein — plus ₹5 Signup, ₹3 Telegram Join & ₹2 3-Level Referral Bonus.',
+    bullets: [
+      'All Indian Banks + IFSC Auto Lookup',
+      '25% Withdrawal Tax Transparency',
+      '3-Level Friend Refer & Bonus Program',
+    ],
+    icon: Wallet,
+    tab: 'wallet',
+  },
+  {
+    id: 'payments_complaints',
+    filterGroup: 'buy',
+    categoryPill: 'PAYMENTS & HELP',
+    pillColor: 'border-sky-400/40 bg-sky-500/15 text-sky-300',
+    iconBg: 'bg-sky-500/15 border-sky-400/30',
+    iconColor: 'text-sky-400',
+    btnGradient: 'from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500',
+    title: 'Payments & Complaints Desk',
+    description:
+      'Har transaction (Paid, Pending, Failed, Expired) live dekhein aur kisi bhi UPI/order issue par direct ticket raise karein.',
+    bullets: [
+      'Full Gateway & UTR Ledger Tracking',
+      '1-Click Payment Dispute & Proof Upload',
+      'HMAC Signed Verified Receipts',
+    ],
+    icon: CreditCard,
+    tab: 'payments',
+  },
+  {
+    id: 'official_apks',
+    filterGroup: 'apps',
+    categoryPill: 'ANDROID APPS',
+    pillColor: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-300',
+    iconBg: 'bg-indigo-500/15 border-indigo-400/30',
+    iconColor: 'text-indigo-400',
+    btnGradient: 'from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500',
+    title: 'Official Android APKs',
+    description:
+      'Dedicated User App ya Buyer Vault App alag-alag download karein — har button sirf wahi single official APK download karta hai.',
+    bullets: [
+      `User App ${PORTAL_CONFIG.userApkVersion} (Tasks + Withdraw)`,
+      `Buyer App ${PORTAL_CONFIG.buyerApkVersion} (Copy-Only Vault)`,
+      'Atomic In-App OTA Updater Enabled',
+    ],
+    icon: Smartphone,
+    isApkCard: true,
   },
 ];
 
@@ -60,499 +241,255 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenAuth,
   isAuthenticated,
   onOpenDashboard,
+  onOpenServiceFeature,
 }) => {
-  const [heroErr, setHeroErr] = useState(false);
-  const [heroLoaded, setHeroLoaded] = useState(false);
-  const [creatorErr, setCreatorErr] = useState(false);
+  const [filter, setFilter] = useState<PortalBoxCategory>('all');
 
-  const whatsNew = notices.filter((n) => n.category === 'whats_new');
-  const notifications = notices.filter((n) => n.category === 'notification');
-  const appUpdates = notices.filter((n) => n.category === 'app_update');
+  const whatsNew = useMemo(() => notices.filter((n) => n.category === 'whats_new'), [notices]);
+  const notifications = useMemo(
+    () => notices.filter((n) => n.category === 'notification'),
+    [notices]
+  );
 
-  const scrollToTasks = () => {
-    const el = document.getElementById('public-services-grid');
-    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  const marqueeText = useMemo(() => {
+    const live = notices
+      .slice(0, 4)
+      .map((n) => `${n.title ? `${n.title}: ` : ''}${n.message}`)
+      .join('  •  ');
+    const base =
+      `Welcome to OnlineEarning Secure Portals (${settings.appVersion}) — One Login accesses Sell Gmail (₹14–₹35), Buy Approved Gmails (₹25), Special Login Task (₹200), Wallet & Payments!`;
+    return live ? `${base}  •  ${live}` : base;
+  }, [notices, settings.appVersion]);
+
+  const visibleCards = useMemo(
+    () => (filter === 'all' ? PORTAL_CARDS : PORTAL_CARDS.filter((c) => c.filterGroup === filter)),
+    [filter]
+  );
+
+  const handleOpenCard = (card: PortalBoxItem) => {
+    if (card.tab && onOpenServiceFeature) {
+      onOpenServiceFeature(card.tab, card.taskCode);
+      return;
+    }
+    if (isAuthenticated) {
+      onOpenDashboard();
+    } else {
+      onOpenAuth('login');
+    }
   };
 
+  const userApkUrl = `https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/${PORTAL_CONFIG.appFileName}`;
+  const buyerApkUrl = `https://github.com/onlineearningcv/onlineearning/releases/download/latest-buyer-apk/${PORTAL_CONFIG.buyerApkFileName}`;
+
   return (
-    <div>
-      {/* Refined Split Hero Section */}
-      <section className="max-w-[1240px] mx-auto px-4 pt-10 pb-8 lg:pt-14 lg:pb-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-center space-y-5">
-            <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400 tracking-wide">
-              Official portal release · {settings.appVersion} · {settings.versionDate}
-            </p>
-
-            <h1
-              className="font-display font-extrabold text-white dark:text-white leading-[1.08] tracking-tight"
-              style={{ fontSize: 'clamp(2.15rem, 3.8vw, 3.4rem)', textWrap: 'balance' }}
-            >
-              Complete Simple Digital Tasks. Track Daily Earnings. Withdraw Securely.
-            </h1>
-
-            <p className="text-[15px] sm:text-base text-slate-300 dark:text-slate-300 leading-relaxed max-w-xl">
-              Join verified micro-task workflows, check real-time official notices, and withdraw approved earnings via UPI, Bank Transfer, Gift Vouchers, or Mobile Recharge.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <button
-                type="button"
-                onClick={scrollToTasks}
-                className="h-11 px-5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-2"
-              >
-                Explore Available Tasks <ArrowRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('login'))}
-                className="h-11 px-5 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#060d1b] dark:bg-[#060d1b] hover:bg-[#030a17] dark:hover:bg-[#092646] text-white dark:text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
-              >
-                {isAuthenticated ? 'Go to Dashboard' : 'Login to Dashboard'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[#059669] dark:text-emerald-400 pt-2">
-              <span className="inline-flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5" /> Transparent Task Rules
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5" /> Real-time Notice Board
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5" /> Fast Support
-              </span>
-            </div>
-          </div>
-
-          {/* Right Editorial Media Anchor */}
-          <div className="lg:col-span-6 relative rounded-xl overflow-hidden border border-sky-400/25 dark:border-sky-400/25 bg-[#0F172A] min-h-[280px] lg:min-h-[380px]">
-            {!heroErr ? (
-              <>
-                {!heroLoaded && (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-br from-[#060d1b] via-[#0c2340] to-[#060d1b] animate-pulse flex flex-col items-center justify-center gap-3 p-6"
-                  >
-                    <div className="w-10 h-10 rounded-full border-3 border-sky-500/25 border-t-teal-400 animate-spin" />
-                    <span className="text-xs font-medium text-slate-300">Loading workspace preview...</span>
-                  </div>
-                )}
-                <img
-                  src={HERO_IMG}
-                  alt="Member completing verified digital micro-tasks from a laptop desk"
-                  loading="eager"
-                  decoding="async"
-                  fetchPriority="high"
-                  referrerPolicy="no-referrer"
-                  onLoad={() => setHeroLoaded(true)}
-                  onError={() => setHeroErr(true)}
-                  className={`w-full h-full object-cover lg:h-full transition-opacity duration-300 ${
-                    heroLoaded ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              </>
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#0F172A] via-[#062138] to-[#0D9488]/40">
-                <Mail className="w-10 h-10 text-teal-300 mb-3" />
-                <p className="font-display text-lg font-bold text-white">OnlineEarning Member Desk</p>
-                <p className="text-xs text-slate-300 mt-1">Verified micro-tasks and live payout tracking</p>
-              </div>
-            )}
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-transparent p-5 sm:p-6">
-              <p className="text-xs font-medium text-teal-300">
-                Min withdrawal ₹{settings.minWithdrawal} · Fixed payout boxes
-              </p>
-              <p className="font-display text-base sm:text-lg font-bold text-white mt-0.5">
-                Live wallet, tasks, and notices synced to your account.
+    <div className="bg-[#030a17] text-white min-h-screen">
+      {/* Amber Scrolling Notice Strip + Green Online Counter Pill (NEXOVIRA Style) */}
+      <div className="border-b border-sky-400/20 bg-gradient-to-r from-[#d97706] via-[#f59e0b] to-[#d97706] text-slate-950">
+        <div className="max-w-[1360px] mx-auto px-3 sm:px-5 h-9 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-1 min-w-0 overflow-hidden">
+            <span className="px-2 py-0.5 rounded bg-slate-950 text-amber-300 text-[10px] font-black tracking-wider shrink-0">
+              NOTICE
+            </span>
+            <div className="overflow-hidden whitespace-nowrap flex-1">
+              <p className="text-xs font-bold inline-block animate-[marquee_28s_linear_infinite] hover:[animation-play-state:paused]">
+                🔔 {marqueeText}
               </p>
             </div>
           </div>
-        </div>
 
-        {/* Full-Width 4-Column Trust Metrics Strip */}
-        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-sky-400/20">
-          <div className="p-5 sm:p-6">
-            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
-              1,400+
-            </p>
-            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
-              Registered Users
-            </p>
-          </div>
-          <div className="p-5 sm:p-6 border-l border-sky-400/20 dark:border-sky-400/20 lg:border-l-0">
-            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#0D9488] dark:text-teal-400 tracking-tight">
-              ₹10 – ₹500
-            </p>
-            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
-              Per Task Tier
-            </p>
-          </div>
-          <div className="p-5 sm:p-6">
-            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#2563EB] dark:text-sky-400 tracking-tight">
-              24 Hours
-            </p>
-            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
-              Avg Payout Time
-            </p>
-          </div>
-          <div className="p-5 sm:p-6 border-l border-sky-400/20 dark:border-sky-400/20 lg:border-l-0">
-            <p className="font-mono-nums text-2xl sm:text-3xl font-bold text-[#059669] dark:text-emerald-400 tracking-tight">
-              100% SSL
-            </p>
-            <p className="text-xs font-medium text-slate-300 dark:text-slate-400 mt-1">
-              Verified Portal
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* 3-Column Official Notice Board (Live Firebase Synced) */}
-      <section className="max-w-[1240px] mx-auto px-4 py-10 lg:py-12">
-        <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
-          <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
-              Official Notice Board &amp; Live Updates
-            </h2>
-            <p className="text-sm text-slate-300 dark:text-slate-400 mt-1">
-              Real-time announcements, payout schedules, and portal release notes.
-            </p>
-          </div>
           <button
             type="button"
             onClick={() => onNavigate('notices')}
-            className="text-sm font-semibold text-[#0D9488] dark:text-teal-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#061224] border border-emerald-400/40 text-emerald-300 text-[10.5px] font-extrabold cursor-pointer"
           >
-            All Notices <ArrowRight className="w-4 h-4" />
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            1,400+ Active Portal
           </button>
         </div>
+      </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {/* Column 1: What's New */}
-          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
-            <div className="bg-[#2563EB] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
-              <span>What&apos;s New</span>
-              <span className="font-mono-nums text-xs opacity-90">{whatsNew.length}</span>
-            </div>
-            <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
-              {whatsNew.length === 0 ? (
-                <li className="text-xs text-slate-400 dark:text-slate-400">
-                  No new announcements yet.
-                </li>
-              ) : (
-                whatsNew.slice(0, 4).map((item) => (
-                  <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
-                      <span className="font-mono-nums">{item.date}</span>
-                      {item.isNew && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-[#DC2626] dark:text-rose-400">New</span>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
-                  </li>
-                ))
-              )}
-            </ul>
-            <button
-              type="button"
-              onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#2563EB] dark:text-sky-400 hover:underline cursor-pointer"
-            >
-              View All Notices →
-            </button>
-          </div>
-
-          {/* Column 2: Notifications */}
-          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
-            <div className="bg-[#0D9488] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
-              <span>Notifications</span>
-              <span className="font-mono-nums text-xs opacity-90">{notifications.length}</span>
-            </div>
-            <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
-              {notifications.length === 0 ? (
-                <li className="text-xs text-slate-400 dark:text-slate-400">
-                  No notifications posted yet.
-                </li>
-              ) : (
-                notifications.slice(0, 4).map((item) => (
-                  <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
-                      <span className="font-mono-nums">{item.date}</span>
-                      {item.isNew && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-[#0D9488] dark:text-teal-400">Active</span>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
-                  </li>
-                ))
-              )}
-            </ul>
-            <button
-              type="button"
-              onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#0D9488] dark:text-teal-400 hover:underline cursor-pointer"
-            >
-              View All →
-            </button>
-          </div>
-
-          {/* Column 3: Latest App Updates */}
-          <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden flex flex-col">
-            <div className="bg-[#D97706] text-white font-display font-bold px-5 py-3 text-sm flex items-center justify-between">
-              <span>Latest App Updates</span>
-              <span className="font-mono-nums text-xs opacity-90">{appUpdates.length}</span>
-            </div>
-            <ul className="p-5 space-y-3 text-sm divide-y divide-slate-100 dark:divide-sky-400/15 flex-1">
-              {appUpdates.length === 0 ? (
-                <li className="text-xs text-slate-400 dark:text-slate-400">
-                  No release updates published yet.
-                </li>
-              ) : (
-                appUpdates.slice(0, 4).map((item) => (
-                  <li key={item.id} className="pt-3 first:pt-0">
-                    <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-400 mb-1">
-                      <span className="font-semibold text-white dark:text-white">
-                        {item.title || 'Update'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-nums">{item.date}</span>
-                    </div>
-                    <p className="text-slate-100 dark:text-slate-200 leading-snug">{item.message}</p>
-                  </li>
-                ))
-              )}
-            </ul>
-            <button
-              type="button"
-              onClick={() => onNavigate('notices')}
-              className="w-full text-left px-5 py-3 bg-[#030a17] dark:bg-[#030a17] border-t border-sky-400/20 dark:border-sky-400/20 text-xs font-semibold text-[#D97706] dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              Version History →
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Available Task Categories */}
-      <section id="public-services-grid" className="max-w-[1240px] mx-auto px-4 py-10">
-        <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
-          <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight">
-              Available Task Categories
-            </h2>
-            <p className="text-sm text-slate-300 dark:text-slate-400 mt-1">
-              Choose tasks that match your schedule and withdraw starting at ₹{settings.minWithdrawal}.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('services')}
-            className="text-sm font-semibold text-[#0D9488] dark:text-teal-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-          >
-            Browse Full Catalog <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            return (
+      {/* Portal Command Hub (Direct Card Grid — Homepage Hero Removed!) */}
+      <section className="max-w-[1360px] mx-auto px-3 sm:px-5 pt-6 pb-12 space-y-6">
+        {/* Compact SSO Status + Category Filter Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: `All Portals (${PORTAL_CARDS.length})` },
+                { id: 'earn', label: 'Sell / Earn Tasks' },
+                { id: 'buy', label: 'Buy Gmails & Pay' },
+                { id: 'wallet', label: 'Withdraw & Bonus' },
+                { id: 'apps', label: 'Android APKs' },
+              ] as const
+            ).map((f) => (
               <button
-                key={cat.title}
+                key={f.id}
                 type="button"
-                onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
-                className="text-left bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-5 flex flex-col justify-between hover:border-[#0D9488] dark:hover:border-teal-400 transition-colors cursor-pointer group"
+                onClick={() => setFilter(f.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                  filter === f.id
+                    ? 'bg-sky-600 text-white shadow'
+                    : 'bg-[#081327] border border-sky-400/20 text-slate-300 hover:border-sky-400/45 hover:text-white'
+                }`}
               >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className={`w-10 h-10 rounded-lg ${cat.iconBg} flex items-center justify-center`}>
-                      <Icon className={`w-5 h-5 ${cat.accent}`} />
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px] bg-[#081327] border border-emerald-400/30 px-3 py-1.5 rounded-lg">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="text-slate-200 font-semibold">
+              {isAuthenticated
+                ? 'Single Sign-On Active ✅ — Tap any box below to open directly'
+                : '1 Login = Unlocks Every Box (Sell Gmail, Buy Gmail, Wallet & Tasks)'}
+            </span>
+          </div>
+        </div>
+
+        {/* 3-Column Dark-Navy NEXOVIRA Portal Card Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-1">
+          {visibleCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.id}
+                className="relative rounded-2xl border border-sky-400/20 bg-gradient-to-b from-[#0b1730] to-[#071022] p-5 flex flex-col justify-between shadow-xl hover:border-sky-400/50 transition-all group"
+              >
+                {card.topRibbon && (
+                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 text-[10px] font-black tracking-wide shadow-md whitespace-nowrap">
+                    {card.topRibbon}
+                  </div>
+                )}
+
+                <div className="space-y-3.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`w-10 h-10 rounded-xl border ${card.iconBg} flex items-center justify-center`}
+                    >
+                      <Icon className={`w-5 h-5 ${card.iconColor}`} />
                     </div>
-                    <span className="font-mono-nums text-xs font-semibold text-[#94A3B8] dark:text-slate-500">
-                      {cat.index}
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold tracking-wider ${card.pillColor}`}
+                    >
+                      {card.categoryPill}
                     </span>
                   </div>
-                  <h3 className="font-display text-base font-bold text-white dark:text-white group-hover:text-[#0D9488] dark:group-hover:text-teal-300 transition-colors">
-                    {cat.title}
-                  </h3>
-                  <p className="text-sm text-slate-300 dark:text-slate-300 leading-relaxed">
-                    {cat.description}
-                  </p>
+
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold text-white tracking-tight">
+                      {card.title}
+                    </h2>
+                    <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                      {card.description}
+                    </p>
+                  </div>
+
+                  <ul className="space-y-1.5 pt-1 text-xs text-slate-200">
+                    {card.bullets.map((b) => (
+                      <li key={b} className="flex items-center gap-2">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <div className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-5 pt-3 border-t border-sky-400/20 dark:border-sky-400/15 flex items-center justify-between">
-                  <span>{cat.rate}</span>
-                  <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-              </button>
+
+                {card.isApkCard ? (
+                  <div className="mt-5 grid grid-cols-2 gap-2">
+                    <a
+                      href={userApkUrl}
+                      download={PORTAL_CONFIG.appFileName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow"
+                    >
+                      <Download className="w-3.5 h-3.5" /> User APK ({PORTAL_CONFIG.userApkVersion})
+                    </a>
+                    <a
+                      href={buyerApkUrl}
+                      download={PORTAL_CONFIG.buyerApkFileName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:brightness-110 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Buyer APK ({PORTAL_CONFIG.buyerApkVersion})
+                    </a>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCard(card)}
+                    className={`mt-5 w-full py-2.5 px-4 rounded-xl bg-gradient-to-r ${card.btnGradient} text-white text-xs font-extrabold flex items-center justify-between shadow-md cursor-pointer transition-all`}
+                  >
+                    <span>
+                      {isAuthenticated ? 'Open Portal Now' : 'Login & Open Portal'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
-      </section>
 
-      {/* Creator Affiliate Showcase Split */}
-      <section className="max-w-[1240px] mx-auto px-4 py-10">
-        <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-5 relative bg-[#0F172A] min-h-[240px]">
-            {!creatorErr ? (
-              <img
-                src={CREATOR_IMG}
-                alt="Minimalist smartphone tripod desk setup for creator reels and shorts"
-                referrerPolicy="no-referrer"
-                onError={() => setCreatorErr(true)}
-                className="w-full h-full object-cover lg:h-full"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-[#0F172A]">
-                <PlayCircle className="w-12 h-12 text-teal-400" />
-              </div>
-            )}
-          </div>
-          <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-center space-y-4">
-            <p className="text-xs font-semibold text-[#2563EB] dark:text-sky-400">
-              Creator Affiliate Program · YouTube Shorts &amp; Instagram Reels
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white dark:text-white tracking-tight" style={{ textWrap: 'balance' }}>
-              Earn ₹10 Per 1,000 Verified Views
-            </h2>
-            <p className="text-sm text-slate-300 dark:text-slate-300 leading-relaxed max-w-xl">
-              Share honest walkthroughs or task guides on Reels and Shorts. Once you complete 6 verified Gmail tasks and 2 active referrals, video submission unlocks automatically inside your dashboard.
-            </p>
-            <div className="grid grid-cols-3 gap-4 pt-3 border-t border-sky-400/20 dark:border-sky-400/20 max-w-lg">
-              <div>
-                <p className="font-mono-nums text-lg font-bold text-white dark:text-white">6</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-400">Verified Gmails</p>
-              </div>
-              <div>
-                <p className="font-mono-nums text-lg font-bold text-white dark:text-white">2</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-400">Active Referrals</p>
-              </div>
-              <div>
-                <p className="font-mono-nums text-lg font-bold text-[#0D9488] dark:text-teal-400">₹10/1k</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-400">Verified Views</p>
-              </div>
-            </div>
-            <div className="pt-2">
+        {/* Live Notice Board Compact Strip */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+          <div className="rounded-xl border border-sky-400/20 bg-[#081327] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+                <Bell className="w-4 h-4 text-amber-400" />
+                Live Notices &amp; Platform News
+              </h3>
               <button
                 type="button"
-                onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
-                className="h-10 px-5 rounded-md bg-[#0F172A] hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => onNavigate('notices')}
+                className="text-xs font-bold text-sky-300 hover:underline cursor-pointer"
               >
-                {isAuthenticated ? 'Check Affiliate Progress' : 'Join Affiliate Program'}
+                All Notices →
               </button>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Clean How Payouts Work Strip */}
-      <section className="max-w-[1240px] mx-auto px-4 pt-4 pb-16">
-        <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-xl p-6 lg:p-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-            <div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-white dark:text-white">
-                How Payouts Work
-              </h2>
-              <p className="text-sm text-slate-300 dark:text-slate-400 mt-0.5">
-                Three clear steps from task submission to wallet withdrawal.
-              </p>
+            <div className="space-y-2 text-xs">
+              {(whatsNew.length > 0 ? whatsNew : notifications).slice(0, 3).map((item) => (
+                <div
+                  key={item.id}
+                  className="p-2.5 rounded-lg bg-[#040c1a] border border-sky-400/15 flex items-start justify-between gap-2"
+                >
+                  <p className="text-slate-200 leading-snug">{item.message}</p>
+                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{item.date}</span>
+                </div>
+              ))}
             </div>
-            <button
-              type="button"
-              onClick={() => (isAuthenticated ? onOpenDashboard() : onOpenAuth('signup'))}
-              className="px-4 py-2.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors whitespace-nowrap self-start md:self-auto cursor-pointer"
-            >
-              {isAuthenticated ? 'Open Earner Desk' : 'Create Free Account'}
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-5 border-t border-sky-400/20 dark:border-sky-400/20">
-            <div>
-              <p className="font-mono-nums text-xs font-bold text-[#0D9488] dark:text-teal-400">01</p>
-              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
-                Pick a Verified Task
-              </h3>
-              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Follow guided credentials for Gmail tasks, check off daily boxes, or share WhatsApp campaigns.
-              </p>
-            </div>
-            <div>
-              <p className="font-mono-nums text-xs font-bold text-[#2563EB] dark:text-sky-400">02</p>
-              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
-                Desk Review &amp; Approval
-              </h3>
-              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Track every submission live inside your history tab as pending rewards move to available balance.
-              </p>
-            </div>
-            <div>
-              <p className="font-mono-nums text-xs font-bold text-[#D97706] dark:text-amber-400">03</p>
-              <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
-                Withdraw via 4 Methods
-              </h3>
-              <p className="text-sm text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
-                Select fixed boxes from ₹100 to ₹1,000 for UPI, Bank Transfer, Gift Vouchers, or Mobile Recharge.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Comprehensive SEO Guide & Q&A Section (OnlineEarning) */}
-      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-14 space-y-6">
-        <div className="bg-[#060d1b] border border-sky-400/25 rounded p-6 sm:p-8 space-y-6">
-          <div className="space-y-2 border-b border-sky-400/20 pb-4">
-            <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">
-              OnlineEarning Knowledge Base · Zero Investment Guide
-            </p>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-              How to Earn Money Online Without Investment on OnlineEarning
-            </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              OnlineEarning is a verified digital micro-task and work-from-home earning portal designed for students, part-time earners, freelancers, and mobile users across India. You can start earning real money online with zero investment, no registration fees, and transparent fixed payout boxes starting at ₹100 via UPI, Bank Transfer, Gift Vouchers, and Mobile Recharge.
-            </p>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-5 text-sm text-slate-300 leading-relaxed">
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">1. What is OnlineEarning and how does it work?</h3>
-              <p>
-                OnlineEarning connects everyday users with simple, verified digital micro-tasks such as fresh Gmail account creation, WhatsApp share campaigns, Instagram engagement tasks, Special Login 100-Box daily tasks, and Creator Affiliate video promotions. Every task clearly displays its reward range, step-by-step instructions, and verification rules before you begin. Once you submit proof, our review team verifies it and credits the approved amount directly to your OnlineEarning wallet.
+          <div className="rounded-xl border border-emerald-400/25 bg-[#081327] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5">
+              <h3 className="font-display text-sm font-extrabold text-white">
+                Unified Single Login Access ({settings.appVersion})
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Ek hi Email / Google Login se aap <strong>Gmail Sell Tasks</strong>,{' '}
+                <strong>Approved Gmail Buyer Store (₹25/Gmail)</strong>,{' '}
+                <strong>Special Login 100-Box Desk</strong>, aur <strong>Bank Withdrawal + Bonus Program</strong> sabhi boxes bina dubara login kiye access kar sakte hain.
               </p>
             </div>
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">2. How to earn money without investment on OnlineEarning?</h3>
-              <p>
-                Creating an account on OnlineEarning is 100% free. You never have to pay any joining fee, security deposit, or upgrade charge. Simply register with Google, Email, or Mobile OTP, complete your profile, and open the Micro-Tasks section in your dashboard. By completing daily tasks consistently, referring friends, and unlocking the Special Login 100-Box Desk (₹200/day), you can build steady zero-investment income from your phone or laptop.
-              </p>
-            </div>
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">3. How much can students and beginners earn daily?</h3>
-              <p>
-                Beginners on OnlineEarning typically earn ₹10 to ₹45 per verified Gmail task, ₹5 to ₹15 per WhatsApp or Instagram task, and up to ₹200 daily on the Special Login 100-Box Desk. Active users who combine micro-tasks with the Refer &amp; Earn program (₹5 per verified referral) and Creator Affiliate Reels/Shorts (₹10 per 1,000 verified views) can comfortably reach ₹100 to ₹500+ per day without any prior technical skills.
-              </p>
-            </div>
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">4. How do withdrawals work on OnlineEarning?</h3>
-              <p>
-                OnlineEarning uses anti-double-withdrawal ledger protection and fixed payout boxes to keep every transaction safe. You can withdraw starting at ₹100 via UPI (Paytm, PhonePe, Google Pay), Gift Vouchers, or Mobile Recharge, and starting at ₹112 via direct Bank Transfer (IMPS/NEFT). Approved withdrawal requests are processed within 24–48 hours, and you can track live status inside Dashboard → History.
-              </p>
-            </div>
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">5. Is OnlineEarning safe, genuine, and mobile-friendly?</h3>
-              <p>
-                Yes. OnlineEarning operates with 100% SSL encryption, Firebase Authentication, Mobile OTP verification, and transparent admin-reviewed task queues. Whether you use an Android smartphone, iPhone, or desktop browser, the OnlineEarning portal works smoothly without requiring any heavy downloads. All official notices, rate updates, and support tickets are visible in real time.
-              </p>
-            </div>
-            <div className="space-y-2 bg-[#030a17] border border-sky-400/20 rounded p-4">
-              <h3 className="font-display font-bold text-white">6. How to avoid task rejection on OnlineEarning?</h3>
-              <p>
-                Always follow the exact task instructions, copy all generated credentials properly, and never submit duplicate Gmail IDs or fake screenshots. If a submission is rejected, OnlineEarning shows the exact admin remark in your History tab so you can fix the mistake on your next submission.
-              </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  isAuthenticated ? onOpenDashboard() : onOpenAuth('signup')
+                }
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                {isAuthenticated ? 'Open Full Workspace →' : 'Create Free Account →'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('faq')}
+                className="px-4 py-2 rounded-lg border border-sky-400/30 bg-[#040c1a] text-sky-200 text-xs font-bold cursor-pointer"
+              >
+                Read Portal FAQ
+              </button>
             </div>
           </div>
         </div>
