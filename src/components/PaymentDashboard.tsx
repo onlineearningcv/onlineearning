@@ -372,7 +372,23 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
             Live Payment Gateway Activate karein (₹{effectiveRate}/Gmail). Payment complete hone ke baad request Admin ke paas aayegi — bina payment verification ke directly Gmails nahi milenge.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://onlineearning-portal.onrender.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-bold"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Render Web
+          </a>
+          <a
+            href="https://onlineearning-portal.onrender.com/admin"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-bold"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Render Admin
+          </a>
           <button
             type="button"
             disabled={healthBusy}

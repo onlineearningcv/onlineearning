@@ -1523,6 +1523,28 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         </button>
 
         <a
+          href="https://onlineearning-portal.onrender.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setMobileMenuOpen(false)}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-teal-200 bg-teal-600/15 hover:bg-teal-600/30 border border-teal-400/35 transition-colors"
+          title="Open Live Render Web Portal"
+        >
+          <ExternalLink className="w-4 h-4 shrink-0 text-teal-300" /> Render Web Portal
+        </a>
+
+        <a
+          href="https://onlineearning-portal.onrender.com/admin"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setMobileMenuOpen(false)}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-cyan-200 bg-cyan-600/15 hover:bg-cyan-600/30 border border-cyan-400/35 transition-colors"
+          title="Open Live Render Admin Portal"
+        >
+          <ExternalLink className="w-4 h-4 shrink-0 text-cyan-300" /> Render Admin Portal
+        </a>
+
+        <a
           href={`https://github.com/onlineearningcv/onlineearning/releases/download/latest-apk/OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
           download={`OnlineEarning_${PORTAL_CONFIG.userApkVersion}.apk`}
           target="_blank"
@@ -1646,6 +1668,26 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
           >
             <ArrowLeft className="w-3.5 h-3.5" /> User Desk
           </button>
+
+          <a
+            href="https://onlineearning-portal.onrender.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-teal-400/40 bg-teal-600/20 hover:bg-teal-600/35 text-teal-200 text-xs font-bold"
+            title="Open Render Web Portal (https://onlineearning-portal.onrender.com)"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Render Web
+          </a>
+
+          <a
+            href="https://onlineearning-portal.onrender.com/admin"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-cyan-400/40 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 text-xs font-bold"
+            title="Open Render Admin Portal (https://onlineearning-portal.onrender.com/admin)"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Render Admin
+          </a>
 
           <button
             type="button"
