@@ -134,6 +134,29 @@ export async function loadAdminSecurityPinState(): Promise<AdminSecurityPinState
   }
 }
 
+export async function createSalted12DigitPinHash(
+  new12DigitCode: string
+): Promise<{ pinSalt: string; pinHash: string }> {
+  const clean = new12DigitCode.trim();
+  if (!/^\d{12}$/.test(clean)) {
+    throw new Error('Security code bilkul 12 digits (numbers only) ka hona chahiye.');
+  }
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const pinSalt = bufToB64(saltBytes);
+  const pinHash = await sha256Hex(`${pinSalt}:${PEPPER}:${clean}`);
+  return { pinSalt, pinHash };
+}
+
+export async function verifySalted12DigitPinHash(
+  enteredCode: string,
+  pinSalt?: string,
+  pinHash?: string
+): Promise<boolean> {
+  if (!pinSalt || !pinHash) return false;
+  const hashed = await sha256Hex(`${pinSalt}:${PEPPER}:${enteredCode.trim()}`);
+  return hashed === pinHash;
+}
+
 export async function verifyAdminDeskCode(enteredCode: string): Promise<{
   ok: boolean;
   needs12DigitSetup: boolean;
@@ -146,21 +169,15 @@ export async function verifyAdminDeskCode(enteredCode: string): Promise<{
       needs12DigitSetup: clean === DEFAULT_BOOT_PIN,
     };
   }
-  const hashed = await sha256Hex(`${state.pinSalt}:${PEPPER}:${clean}`);
+  const ok = await verifySalted12DigitPinHash(clean, state.pinSalt, state.pinHash);
   return {
-    ok: hashed === state.pinHash,
+    ok,
     needs12DigitSetup: false,
   };
 }
 
 export async function saveAdmin12DigitPin(new12DigitCode: string): Promise<void> {
-  const clean = new12DigitCode.trim();
-  if (!/^\d{12}$/.test(clean)) {
-    throw new Error('Security code bilkul 12 digits (numbers only) ka hona chahiye.');
-  }
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const pinSalt = bufToB64(saltBytes);
-  const pinHash = await sha256Hex(`${pinSalt}:${PEPPER}:${clean}`);
+  const { pinSalt, pinHash } = await createSalted12DigitPinHash(new12DigitCode);
   await setDoc(
     doc(db, 'config', 'adminSecurity'),
     {

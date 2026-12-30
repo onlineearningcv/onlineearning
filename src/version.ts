@@ -7,7 +7,7 @@
  *   1.0.2 -> 1.0.3 -> 1.0.4 -> 1.0.5 -> 1.1.0 -> 1.1.1 -> ... -> 1.5.5 -> 2.0.0
  */
 export const VERSION_EPOCH = 3;
-export const APP_VERSION = 'v1.0.3';
+export const APP_VERSION = 'v1.0.4';
 export const APK_VERSION = 'v1.0.3';
 export const ADMIN_APK_VERSION = 'v1.0.3';
 

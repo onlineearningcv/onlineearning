@@ -14,6 +14,7 @@ import {
   Palette,
   Settings,
   Shield,
+  ShoppingBag,
   Smartphone,
   Star,
   Sun,
@@ -27,6 +28,8 @@ import type {
   AffiliateVideo,
   AppSettings,
   BonusClaimRecord,
+  BuyerGmailRecord,
+  BuyerProfile,
   ComplaintTicket,
   DashboardTab,
   ReferralEntry,
@@ -41,6 +44,7 @@ import type {
 } from '../types';
 import { stripIndianPrefix } from './AuthPortal';
 import { BrandMark } from './BrandMark';
+import { BuyerDesk } from './BuyerDesk';
 import { AffiliateSection, ReferSection, SupportSection } from './CommunitySections';
 import { SpecialLoginUserView } from './SpecialLoginUserView';
 import { TaskWorkspace } from './TaskWorkspace';
@@ -56,6 +60,8 @@ interface DashboardProps {
   referrals: ReferralEntry[];
   affiliateVideos: AffiliateVideo[];
   bonusClaims?: BonusClaimRecord[];
+  buyerProfile?: BuyerProfile | null;
+  buyerGmails?: BuyerGmailRecord[];
   specialConfig: SpecialTaskConfig;
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
@@ -109,6 +115,8 @@ interface DashboardProps {
     views: number;
   }) => void;
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
+  onRequestBuyerUpgrade?: (pin12: string, note: string) => Promise<string | null>;
+  onSetupBuyerPinFirstTime?: (pin12: string) => Promise<string | null>;
   onDismissWarning: () => void;
   onSaveProfile: (payload: { name: string; phone: string; newPassword?: string }) => Promise<string | null>;
   onMarkMobileVerified: (phone: string) => void;
@@ -126,6 +134,7 @@ const SIDEBAR_ITEMS: {
   { key: 'wallet', label: 'Withdraw Funds', icon: Wallet },
   { key: 'affiliate', label: 'Creator Affiliate', icon: Video },
   { key: 'refer', label: 'Refer & Earn', icon: Users },
+  { key: 'buyer_desk', label: 'Buy Gmail (Buyer)', icon: ShoppingBag },
   { key: 'verify_mobile', label: 'Verify Mobile (OTP)', icon: Smartphone },
   { key: 'history', label: 'History', icon: History },
   { key: 'support', label: 'Support Desk', icon: MessageSquare },
@@ -523,6 +532,29 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </span>
               </button>
 
+              {/* Buy Gmail / Upgrade to Buyer Quick Launcher */}
+              <button
+                type="button"
+                onClick={() => setTab('buyer_desk')}
+                className="w-full text-left rounded border border-emerald-400/45 bg-gradient-to-r from-[#06121b] via-[#071f1a] to-[#06121b] p-4 text-white flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-[11px] font-bold text-emerald-400 inline-flex items-center gap-1.5">
+                    <ShoppingBag className="w-3.5 h-3.5" /> Web Gmail Buyer System
+                  </p>
+                  <h3 className="font-display text-base font-extrabold">
+                    {props.buyerProfile?.status === 'Approved'
+                      ? `Approved Buyer Vault (${props.buyerGmails?.length ?? 0} Gmails Ready)`
+                      : props.buyerProfile?.status === 'Pending'
+                      ? 'Buyer Upgrade Request Pending Admin Approval'
+                      : 'Upgrade to Gmail Buyer Account (12-Digit Auth)'}
+                  </h3>
+                </div>
+                <span className="px-3.5 py-1.5 rounded bg-emerald-600 text-white text-xs font-bold whitespace-nowrap">
+                  {props.buyerProfile?.status === 'Approved' ? 'Open Buyer Vault →' : 'Upgrade to Buyer →'}
+                </span>
+              </button>
+
               {/* Quick Task Launchers */}
               <div className="space-y-3">
                 <h2 className="font-display text-lg font-bold text-white dark:text-white">
@@ -862,6 +894,21 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
               </div>
             </div>
+          )}
+
+          {tab === 'buyer_desk' && (
+            <BuyerDesk
+              user={user}
+              buyerProfile={props.buyerProfile ?? null}
+              buyerGmails={props.buyerGmails ?? []}
+              onRequestUpgrade={
+                props.onRequestBuyerUpgrade || (async () => 'Upgrade handler not ready')
+              }
+              onSetupPinFirstTime={
+                props.onSetupBuyerPinFirstTime || (async () => 'PIN setup handler not ready')
+              }
+              onToast={onToast}
+            />
           )}
 
           {tab === 'refer' && (

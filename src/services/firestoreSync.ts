@@ -25,12 +25,15 @@ import {
 } from '../firebase';
 import { PORTAL_CONFIG, createInitialState, nowLabel, todayShort } from '../store/portalStore';
 import { normalizeBankAccountKey } from '../data/indianBanks';
-import { decryptAdminVaultJson, encryptAdminVaultJson } from './adminCrypto';
+import { createSalted12DigitPinHash, decryptAdminVaultJson, encryptAdminVaultJson } from './adminCrypto';
 import type {
   AdminBiometricConfig,
   AffiliateVideo,
   AppSettings,
   BonusClaimRecord,
+  BuyerGmailRecord,
+  BuyerProfile,
+  BuyerStatus,
   ComplaintTicket,
   ContactMessage,
   Mfs100FingerSample,
@@ -1070,6 +1073,9 @@ function mapSubmissionRecord(id: string, x: Record<string, unknown>): TaskSubmis
     submittedLocation: x.submittedLocation || x.location ? String(x.submittedLocation || x.location) : undefined,
     submittedVpnDetected: Boolean(x.submittedVpnDetected),
     submittedVpnInfo: x.submittedVpnInfo ? String(x.submittedVpnInfo) : undefined,
+    soldToBuyerUid: x.soldToBuyerUid ? String(x.soldToBuyerUid) : undefined,
+    soldToBuyerName: x.soldToBuyerName ? String(x.soldToBuyerName) : undefined,
+    soldAt: x.soldAt ? formatTimestamp(x.soldAt) : undefined,
   };
 }
 
@@ -3180,4 +3186,215 @@ export async function recordAdminBiometricUnlock(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'admins/biometricLock/unlock');
   }
+}
+
+/* ── Gmail Buyer System (Web Portal) ── */
+function mapBuyerProfileDoc(uid: string, x: Record<string, unknown>): BuyerProfile {
+  const raw = String(x.status || 'Pending');
+  const status: BuyerStatus =
+    raw === 'Approved' || raw === 'Rejected' || raw === 'Revoked' ? raw : 'Pending';
+  return {
+    uid,
+    userName: String(x.userName || 'Member'),
+    userEmail: String(x.userEmail || ''),
+    userPhone: String(x.userPhone || ''),
+    status,
+    pinConfigured: Boolean(x.pinConfigured && x.pinSalt && x.pinHash),
+    pinSalt: x.pinSalt ? String(x.pinSalt) : undefined,
+    pinHash: x.pinHash ? String(x.pinHash) : undefined,
+    requestedAt: String(x.requestedAt || ''),
+    approvedAt: x.approvedAt ? String(x.approvedAt) : undefined,
+    approvedBy: x.approvedBy ? String(x.approvedBy) : undefined,
+    note: x.note ? String(x.note) : undefined,
+    assignedCount: Number(x.assignedCount ?? 0),
+  };
+}
+
+export function subscribeBuyerProfile(
+  uid: string,
+  onData: (profile: BuyerProfile | null) => void
+) {
+  return onSnapshot(
+    doc(db, 'buyerProfiles', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapBuyerProfileDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    () => onData(null)
+  );
+}
+
+export function subscribeAllBuyerProfilesAdmin(onData: (items: BuyerProfile[]) => void) {
+  return onSnapshot(
+    query(collection(db, 'buyerProfiles'), limit(300)),
+    (snap) => {
+      onData(snap.docs.map((d) => mapBuyerProfileDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    () => onData([])
+  );
+}
+
+export function subscribeBuyerGmails(
+  uid: string,
+  isAdmin: boolean,
+  onData: (items: BuyerGmailRecord[]) => void
+) {
+  const q = isAdmin
+    ? query(collection(db, 'buyerGmails'), limit(1000))
+    : query(collection(db, 'buyerGmails'), where('buyerUid', '==', uid), limit(500));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            id: d.id,
+            buyerUid: String(x.buyerUid || ''),
+            submissionId: String(x.submissionId || ''),
+            seqNo: Number(x.seqNo ?? 0),
+            email: String(x.email || ''),
+            password: String(x.password || ''),
+            assignedAt: String(x.assignedAt || ''),
+          };
+        })
+        .sort((a, b) => a.seqNo - b.seqNo);
+      onData(list);
+    },
+    () => onData([])
+  );
+}
+
+export async function requestBuyerUpgradeDoc(
+  user: UserAccount,
+  pin12: string,
+  note: string
+): Promise<void> {
+  const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
+  await setDoc(doc(db, 'buyerProfiles', user.id), {
+    uid: user.id,
+    userName: clampStr(user.name, 80),
+    userEmail: clampStr(user.email, 160),
+    userPhone: clampStr(user.phone, 24),
+    status: 'Pending',
+    pinConfigured: true,
+    pinSalt,
+    pinHash,
+    requestedAt: nowLabel(),
+    note: clampStr(note, 200),
+    assignedCount: 0,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function saveBuyer12DigitPinDoc(uid: string, pin12: string): Promise<void> {
+  const { pinSalt, pinHash } = await createSalted12DigitPinHash(pin12);
+  await updateDoc(doc(db, 'buyerProfiles', uid), {
+    pinConfigured: true,
+    pinSalt,
+    pinHash,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function adminReviewOrPromoteBuyerDoc(payload: {
+  targetUser: { uid: string; name: string; email: string; phone: string };
+  status: BuyerStatus;
+  note?: string;
+}): Promise<void> {
+  const stamp = nowLabel();
+  const ref = doc(db, 'buyerProfiles', payload.targetUser.uid);
+  const existing = await getDoc(ref);
+  if (!existing.exists()) {
+    await setDoc(ref, {
+      uid: payload.targetUser.uid,
+      userName: clampStr(payload.targetUser.name, 80),
+      userEmail: clampStr(payload.targetUser.email, 160),
+      userPhone: clampStr(payload.targetUser.phone, 24),
+      status: payload.status,
+      pinConfigured: false,
+      requestedAt: stamp,
+      ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
+      ...(payload.note ? { note: clampStr(payload.note, 200) } : {}),
+      assignedCount: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(ref, {
+      status: payload.status,
+      ...(payload.status === 'Approved' ? { approvedAt: stamp, approvedBy: ADMIN_EMAIL } : {}),
+      ...(payload.note !== undefined ? { note: clampStr(payload.note, 200) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function adminAssignGmailsToBuyerBatch(
+  buyer: BuyerProfile,
+  approvedGmails: TaskSubmission[],
+  startSeq = 0
+): Promise<number> {
+  const eligible = approvedGmails.filter(
+    (s) => s.status === 'Approved' && Boolean(s.submittedEmail)
+  );
+  if (!eligible.length) return 0;
+
+  const stamp = nowLabel();
+  const batch = writeBatch(db);
+  let seq = startSeq;
+  for (const sub of eligible) {
+    seq += 1;
+    const itemId = `BG-${buyer.uid}-${sub.id}`;
+    batch.set(doc(db, 'buyerGmails', itemId), {
+      buyerUid: buyer.uid,
+      submissionId: sub.id,
+      seqNo: seq,
+      email: clampStr(sub.submittedEmail || '', 160),
+      password: clampStr(sub.submittedPassword || '', 120),
+      assignedAt: stamp,
+      assignedAtServer: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'submissions', sub.id),
+      {
+        soldToBuyerUid: buyer.uid,
+        soldToBuyerName: clampStr(buyer.userName, 80),
+        soldAt: stamp,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+  batch.set(
+    doc(db, 'buyerProfiles', buyer.uid),
+    {
+      assignedCount: seq,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+  return eligible.length;
+}
+
+export async function adminUnassignBuyerGmailBatch(item: BuyerGmailRecord): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'buyerGmails', item.id));
+  if (item.submissionId) {
+    batch.set(
+      doc(db, 'submissions', item.submissionId),
+      {
+        soldToBuyerUid: '',
+        soldToBuyerName: '',
+        soldAt: '',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+  await batch.commit();
 }

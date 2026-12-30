@@ -34,6 +34,7 @@ import {
   RotateCcw,
   Settings,
   ShieldAlert,
+  ShoppingBag,
   Smartphone,
   Star,
   Sun,
@@ -55,6 +56,9 @@ import type {
   AdminBiometricConfig,
   AdminTab,
   BonusClaimRecord,
+  BuyerGmailRecord,
+  BuyerProfile,
+  BuyerStatus,
   NoticeCategory,
   PortalState,
   RecycleItem,
@@ -71,6 +75,7 @@ import type {
   WorkerRecord,
 } from '../types';
 import { AdminBiometricManager } from './AdminBiometricModal';
+import { AdminBuyerPanel } from './AdminBuyerPanel';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import type { ScreenPreviewMode } from './PortalOverlays';
@@ -104,6 +109,13 @@ interface AdminDeskProps {
   onVerifyReferral?: (entry: ReferralEntry, approve: boolean) => Promise<void> | void;
   onReviewBonusClaim?: (claim: BonusClaimRecord, approve: boolean) => Promise<void> | void;
   onGrantManualBonus?: (payload: { targetUser: UserAccount; amount: number; note: string }) => Promise<void> | void;
+  onReviewOrPromoteBuyer?: (payload: {
+    targetUser: { uid: string; name: string; email: string; phone: string };
+    status: BuyerStatus;
+    note?: string;
+  }) => Promise<void>;
+  onAssignGmailsToBuyer?: (buyer: BuyerProfile, selectedGmails: TaskSubmission[]) => Promise<void>;
+  onUnassignBuyerGmail?: (item: BuyerGmailRecord) => Promise<void>;
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
@@ -186,6 +198,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onVerifyReferral,
     onReviewBonusClaim,
     onGrantManualBonus,
+    onReviewOrPromoteBuyer,
+    onAssignGmailsToBuyer,
+    onUnassignBuyerGmail,
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
@@ -217,7 +232,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       const p = new URLSearchParams(window.location.search).get('tab');
       const allowed: AdminTab[] = [
         'overview', 'tasks_create', 'tasks_list', 'submissions', 'withdrawals',
-        'users', 'complaints', 'affiliate', 'referrals', 'bonuses', 'workers_create', 'workers_roster',
+        'users', 'complaints', 'affiliate', 'referrals', 'bonuses', 'buyers', 'workers_create', 'workers_roster',
         'telegram', 'finger_setup', 'settings', 'recycle', 'reports', 'special_login', 'flags', 'warnings', 'apk_testing',
       ];
       if (p && allowed.includes(p as AdminTab)) return p as AdminTab;
@@ -315,6 +330,12 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const pendingBonusClaimsCount = useMemo(
     () => bonusClaimsList.filter((b) => b.status === 'Pending').length,
     [bonusClaimsList]
+  );
+  const buyerProfilesList = useMemo(() => state.buyerProfiles || [], [state.buyerProfiles]);
+  const buyerGmailsList = useMemo(() => state.buyerGmails || [], [state.buyerGmails]);
+  const pendingBuyersCount = useMemo(
+    () => buyerProfilesList.filter((b) => b.status === 'Pending').length,
+    [buyerProfilesList]
   );
 
   const maskMoney = (amt: number) => (showSensitiveData ? formatINR(amt) : '₹ XXXXXX');
@@ -1175,6 +1196,25 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         {pendingBonusClaimsCount > 0 && (
           <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
             {pendingBonusClaimsCount}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => navigate('buyers')}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded font-semibold cursor-pointer ${
+          tab === 'buyers'
+            ? 'bg-emerald-600 text-white'
+            : 'text-emerald-300 hover:bg-emerald-500/15'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <ShoppingBag className="w-4 h-4 shrink-0" /> Gmail Buyers
+        </span>
+        {pendingBuyersCount > 0 && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
+            {pendingBuyersCount}
           </span>
         )}
       </button>
@@ -2617,6 +2657,40 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                               >
                                 <AlertTriangle className="w-3 h-3" /> Warn
                               </button>
+                              {u.role !== 'admin' && onReviewOrPromoteBuyer && (() => {
+                                const bp = buyerProfilesList.find((b) => b.uid === u.id);
+                                if (bp?.status === 'Approved') {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate('buyers')}
+                                      className="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold cursor-pointer"
+                                    >
+                                      Buyer ✓
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onReviewOrPromoteBuyer({
+                                        targetUser: {
+                                          uid: u.id,
+                                          name: u.name,
+                                          email: u.email,
+                                          phone: u.phone,
+                                        },
+                                        status: 'Approved',
+                                        note: 'Promoted to Buyer from Users directory',
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold cursor-pointer"
+                                  >
+                                    Make Buyer
+                                  </button>
+                                );
+                              })()}
                             </div>
                           </td>
                         </tr>
@@ -3190,6 +3264,27 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
               </div>
             </div>
           )}
+
+          {/* 8D. GMAIL BUYER SYSTEM (WEB ONLY) */}
+          {tab === 'buyers' && (
+            <AdminBuyerPanel
+              users={state.users}
+              submissions={state.submissions}
+              buyerProfiles={buyerProfilesList}
+              buyerGmails={buyerGmailsList}
+              onReviewOrPromoteBuyer={
+                onReviewOrPromoteBuyer || (async () => {})
+              }
+              onAssignGmailsToBuyer={
+                onAssignGmailsToBuyer || (async () => {})
+              }
+              onUnassignBuyerGmail={
+                onUnassignBuyerGmail || (async () => {})
+              }
+              onToast={onToast}
+            />
+          )}
+
           {tab === 'workers_create' && (
             <div className="max-w-lg oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
               <h1 className="text-lg font-bold">Create Staff / Worker Account</h1>

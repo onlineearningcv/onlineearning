@@ -231,6 +231,35 @@ service cloud.firestore {
       allow read, write: if isOwner(uid) || isAdmin();
     }
 
+    // Gmail Buyer Profiles — user can request upgrade (Pending + 12-digit PIN hash) or rotate own PIN; Admin approves/promotes
+    match /buyerProfiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isAdmin() || (
+        isOwner(uid) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.pinConfigured == true
+      );
+      allow update: if isAdmin() || (
+        isOwner(uid) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.requestedAt == resource.data.requestedAt
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Delivered Approved Gmails for Approved Buyers only (Email + Password numbered vault)
+    match /buyerGmails/{itemId} {
+      allow read: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.buyerUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/buyerProfiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/buyerProfiles/$(request.auth.uid)).data.status == 'Approved'
+      );
+      allow write: if isAdmin();
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

@@ -60,6 +60,7 @@ import {
   adminAddNoticeDoc,
   adminApproveAffiliateBatch,
   adminApproveSubmissionBatch,
+  adminAssignGmailsToBuyerBatch,
   adminBulkMoveItemsToRecycleBin,
   adminDeleteNoticeDoc,
   adminDeleteRecycleItemDoc,
@@ -74,6 +75,7 @@ import {
   adminResolveComplaint,
   adminRestoreRecycleItemDoc,
   adminReviewBonusClaimBatch,
+  adminReviewOrPromoteBuyerDoc,
   adminSaveSettingsDoc,
   adminSaveSpecialConfig,
   adminSaveTaskDoc,
@@ -81,6 +83,7 @@ import {
   adminSaveWorkerDoc,
   adminSeedDefaultsToFirestore,
   adminSyncOldRtdbPendingToFirestore,
+  adminUnassignBuyerGmailBatch,
   adminUpdateSpecialRequest,
   adminUpdateUserStatusDoc,
   adminVerifyReferralBonusBatch,
@@ -96,16 +99,21 @@ import {
   flagOrBlockSuspiciousUserDoc,
   markMobileVerifiedDoc,
   recordAdminBiometricUnlock,
+  requestBuyerUpgradeDoc,
   saveAdminBiometricConfig,
+  saveBuyer12DigitPinDoc,
   savePrivatePaymentDoc,
   saveUserProfileDoc,
   submitSpecialRequestDoc,
   submitTelegramJoinBonusClaim,
   subscribeAdminBiometricConfig,
   subscribeAffiliateVideos,
+  subscribeAllBuyerProfilesAdmin,
   subscribeAllSpecialRequestsAdmin,
   subscribeAllUsersAdmin,
   subscribeBonusClaims,
+  subscribeBuyerGmails,
+  subscribeBuyerProfile,
   subscribeComplaints,
   subscribeContactMessagesAdmin,
   subscribeCurrentUser,
@@ -133,6 +141,9 @@ import type {
   AppView,
   AuthMode,
   BonusClaimRecord,
+  BuyerGmailRecord,
+  BuyerProfile,
+  BuyerStatus,
   ComplaintTicket,
   ContactMessage,
   NoticeCategory,
@@ -241,6 +252,9 @@ export default function App() {
   const [referrals, setReferrals] = useState<ReferralEntry[]>([]);
   const [affiliateVideos, setAffiliateVideos] = useState<AffiliateVideo[]>([]);
   const [bonusClaims, setBonusClaims] = useState<BonusClaimRecord[]>([]);
+  const [buyerProfile, setBuyerProfile] = useState<BuyerProfile | null>(null);
+  const [allBuyerProfiles, setAllBuyerProfiles] = useState<BuyerProfile[]>([]);
+  const [buyerGmails, setBuyerGmails] = useState<BuyerGmailRecord[]>([]);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
   const [specialRequest, setSpecialRequest] = useState<SpecialTaskRequest | null>(null);
@@ -434,6 +448,9 @@ export default function App() {
         setReferrals([]);
         setAffiliateVideos([]);
         setBonusClaims([]);
+        setBuyerProfile(null);
+        setAllBuyerProfiles([]);
+        setBuyerGmails([]);
         setContactMessages([]);
         setWorkers([]);
         setSpecialRequest(null);
@@ -490,11 +507,13 @@ export default function App() {
       subscribeReferrals(uid, isAdmin, setReferrals),
       subscribeAffiliateVideos(uid, isAdmin, setAffiliateVideos),
       subscribeBonusClaims(uid, isAdmin, setBonusClaims),
+      subscribeBuyerProfile(uid, setBuyerProfile),
       subscribeSpecialRequestForUser(uid, setSpecialRequest),
     ];
 
     if (isAdmin) {
       unsubs.push(subscribeAllUsersAdmin(setAllUsers));
+      unsubs.push(subscribeAllBuyerProfilesAdmin(setAllBuyerProfiles));
       unsubs.push(subscribeContactMessagesAdmin(setContactMessages));
       unsubs.push(subscribeWorkersAdmin(setWorkers));
       unsubs.push(subscribeAllSpecialRequestsAdmin(setAllSpecialRequests));
@@ -512,6 +531,16 @@ export default function App() {
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, uid, isAdmin]);
+
+  // Subscribe assigned Approved Buyer Gmails only when Approved Buyer or Admin
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    if (!isAdmin && buyerProfile?.status !== 'Approved') {
+      setBuyerGmails([]);
+      return;
+    }
+    return subscribeBuyerGmails(uid, isAdmin, setBuyerGmails);
+  }, [authReady, uid, isAdmin, buyerProfile?.status]);
 
   useEffect(() => {
     if (bioConfigLoaded && isAdmin && !bioConfig.enforceOnLogin) {
@@ -540,6 +569,8 @@ export default function App() {
       referrals,
       affiliateVideos,
       bonusClaims,
+      buyerProfiles: isAdmin ? allBuyerProfiles : buyerProfile ? [buyerProfile] : [],
+      buyerGmails,
       contactMessages,
       settings,
     }),
@@ -555,6 +586,9 @@ export default function App() {
       referrals,
       affiliateVideos,
       bonusClaims,
+      buyerProfile,
+      allBuyerProfiles,
+      buyerGmails,
       contactMessages,
       settings,
     ]
@@ -1199,6 +1233,53 @@ export default function App() {
     showToast(`₹${payload.amount} bonus credited to ${payload.targetUser.name}!`);
   };
 
+  const handleRequestBuyerUpgrade = async (pin12: string, note: string): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    try {
+      await requestBuyerUpgradeDoc(hydratedUser, pin12, note);
+      showToast('Buyer Upgrade request & 12-Digit Auth submitted! Waiting for Admin approval.');
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not submit buyer upgrade request.';
+    }
+  };
+
+  const handleSetupBuyerPinFirstTime = async (pin12: string): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    try {
+      await saveBuyer12DigitPinDoc(hydratedUser.id, pin12);
+      showToast('🔐 12-Digit Buyer Security Code saved!');
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not save 12-digit buyer PIN.';
+    }
+  };
+
+  const handleAdminReviewOrPromoteBuyer = async (payload: {
+    targetUser: { uid: string; name: string; email: string; phone: string };
+    status: BuyerStatus;
+    note?: string;
+  }) => {
+    await adminReviewOrPromoteBuyerDoc(payload);
+    showToast(`Buyer status for ${payload.targetUser.name} set to ${payload.status}`);
+  };
+
+  const handleAdminAssignGmailsToBuyer = async (
+    buyer: BuyerProfile,
+    selectedGmails: TaskSubmission[]
+  ) => {
+    const startSeq = buyerGmails
+      .filter((g) => g.buyerUid === buyer.uid)
+      .reduce((m, g) => Math.max(m, g.seqNo), 0);
+    const count = await adminAssignGmailsToBuyerBatch(buyer, selectedGmails, startSeq);
+    showToast(`${count} Approved Gmail(s) assigned to Buyer ${buyer.userName}!`);
+  };
+
+  const handleAdminUnassignBuyerGmail = async (item: BuyerGmailRecord) => {
+    await adminUnassignBuyerGmailBatch(item);
+    showToast(`Removed ${item.email} from buyer vault`);
+  };
+
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -1333,6 +1414,8 @@ export default function App() {
           referrals={referrals}
           affiliateVideos={affiliateVideos}
           bonusClaims={bonusClaims}
+          buyerProfile={buyerProfile}
+          buyerGmails={buyerGmails}
           specialConfig={specialConfig}
           specialRequest={specialRequest}
           isDark={isDark}
@@ -1359,6 +1442,8 @@ export default function App() {
           onSubmitComplaint={handleSubmitComplaint}
           onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
           onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
+          onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
+          onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
           onDismissWarning={handleDismissWarning}
           onSaveProfile={handleSaveProfile}
           onMarkMobileVerified={handleMarkMobileVerified}
@@ -1463,6 +1548,9 @@ export default function App() {
           onVerifyReferral={handleVerifyReferralBonus}
           onReviewBonusClaim={handleReviewBonusClaim}
           onGrantManualBonus={handleGrantManualBonus}
+          onReviewOrPromoteBuyer={handleAdminReviewOrPromoteBuyer}
+          onAssignGmailsToBuyer={handleAdminAssignGmailsToBuyer}
+          onUnassignBuyerGmail={handleAdminUnassignBuyerGmail}
           onUpdateSettings={handleUpdateSettings}
           onSaveTask={handleSaveTask}
           onDeleteTask={handleDeleteTask}

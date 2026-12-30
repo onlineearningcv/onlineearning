@@ -21,6 +21,7 @@ export type DashboardTab =
   | 'history'
   | 'refer'
   | 'affiliate'
+  | 'buyer_desk'
   | 'verify_mobile'
   | 'support'
   | 'settings';
@@ -36,6 +37,7 @@ export type AdminTab =
   | 'affiliate'
   | 'referrals'
   | 'bonuses'
+  | 'buyers'
   | 'workers_create'
   | 'workers_roster'
   | 'telegram'
@@ -110,6 +112,9 @@ export interface TaskSubmission {
   submittedLocation?: string;
   submittedVpnDetected?: boolean;
   submittedVpnInfo?: string;
+  soldToBuyerUid?: string;
+  soldToBuyerName?: string;
+  soldAt?: string;
 }
 
 export type WithdrawalMethod = 'UPI' | 'Bank' | 'Voucher' | 'Recharge';
@@ -362,6 +367,34 @@ export interface AdminBiometricConfig {
   lastVerifiedQuality?: string;
 }
 
+export type BuyerStatus = 'Pending' | 'Approved' | 'Rejected' | 'Revoked';
+
+export interface BuyerProfile {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  status: BuyerStatus;
+  pinConfigured: boolean;
+  pinSalt?: string;
+  pinHash?: string;
+  requestedAt: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  note?: string;
+  assignedCount?: number;
+}
+
+export interface BuyerGmailRecord {
+  id: string;
+  buyerUid: string;
+  submissionId: string;
+  seqNo: number;
+  email: string;
+  password: string;
+  assignedAt: string;
+}
+
 export interface PortalState {
   users: UserAccount[];
   currentUserId: string | null;
@@ -373,6 +406,8 @@ export interface PortalState {
   referrals: ReferralEntry[];
   affiliateVideos: AffiliateVideo[];
   bonusClaims?: BonusClaimRecord[];
+  buyerProfiles?: BuyerProfile[];
+  buyerGmails?: BuyerGmailRecord[];
   contactMessages: ContactMessage[];
   settings: AppSettings;
 }
