@@ -81,6 +81,7 @@ import type {
 } from '../types';
 import { AdminBiometricManager } from './AdminBiometricModal';
 import { AdminBuyerPanel } from './AdminBuyerPanel';
+import { AdminTelegramBotTester } from './AdminTelegramBotTester';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import { FamAppGatewayTester } from './FamAppGatewayTester';
@@ -3893,71 +3894,80 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
 
           {/* 11. TELEGRAM HUB */}
           {tab === 'telegram' && (
-            <div className="max-w-xl oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
-              <h1 className="text-lg font-bold flex items-center gap-2">
-                <Bot className="w-5 h-5" /> Telegram Hub Settings
-              </h1>
-              <p className="text-slate-500">
-                Bot token is strictly admin-only and never exposed to users or public endpoints.
-              </p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onSaveTelegramSettings(tgDraft);
-                }}
-                className="space-y-3"
-              >
-                <label className="block space-y-1">
-                  <span className="font-semibold">Telegram Bot API Token</span>
-                  <div className="flex gap-2">
+            <div className="grid lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-5 oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-5 space-y-4 text-xs">
+                <h1 className="text-lg font-bold flex items-center gap-2">
+                  <Bot className="w-5 h-5" /> Telegram Hub Settings
+                </h1>
+                <p className="text-slate-400">
+                  Bot token is strictly admin-only and never exposed to users or public endpoints.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onSaveTelegramSettings(tgDraft);
+                  }}
+                  className="space-y-3"
+                >
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Telegram Bot API Token</span>
+                    <div className="flex gap-2">
+                      <input
+                        type={showBotToken ? 'text' : 'password'}
+                        value={tgDraft.botToken}
+                        onChange={(e) => setTgDraft((p) => ({ ...p, botToken: e.target.value }))}
+                        placeholder="123456:ABC-DEF..."
+                        autoComplete="off"
+                        className="flex-1 px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowBotToken((v) => !v)}
+                        className="px-3 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer"
+                        aria-label="Toggle token visibility"
+                      >
+                        {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Channel URL / @username</span>
                     <input
-                      type={showBotToken ? 'text' : 'password'}
-                      value={tgDraft.botToken}
-                      onChange={(e) => setTgDraft((p) => ({ ...p, botToken: e.target.value }))}
-                      placeholder="123456:ABC-DEF..."
-                      autoComplete="off"
-                      className="flex-1 px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent font-mono"
+                      value={tgDraft.channelUrl}
+                      onChange={(e) => setTgDraft((p) => ({ ...p, channelUrl: e.target.value }))}
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowBotToken((v) => !v)}
-                      className="px-3 rounded border border-sky-400/25 dark:border-slate-700 cursor-pointer"
-                      aria-label="Toggle token visibility"
-                    >
-                      {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Support Group URL / @username</span>
+                    <input
+                      value={tgDraft.groupUrl}
+                      onChange={(e) => setTgDraft((p) => ({ ...p, groupUrl: e.target.value }))}
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={tgDraft.forceJoin}
+                      onChange={(e) => setTgDraft((p) => ({ ...p, forceJoin: e.target.checked }))}
+                    />
+                    Require channel join verification
+                  </label>
+                  <div>
+                    <button type="submit" className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer">
+                      Save Telegram Settings
                     </button>
                   </div>
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold">Channel URL</span>
-                  <input
-                    value={tgDraft.channelUrl}
-                    onChange={(e) => setTgDraft((p) => ({ ...p, channelUrl: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold">Support Group URL</span>
-                  <input
-                    value={tgDraft.groupUrl}
-                    onChange={(e) => setTgDraft((p) => ({ ...p, groupUrl: e.target.value }))}
-                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
-                  />
-                </label>
-                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={tgDraft.forceJoin}
-                    onChange={(e) => setTgDraft((p) => ({ ...p, forceJoin: e.target.checked }))}
-                  />
-                  Require channel join verification
-                </label>
-                <div>
-                  <button type="submit" className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer">
-                    Save Telegram Settings
-                  </button>
-                </div>
-              </form>
+                </form>
+              </div>
+              <div className="lg:col-span-7">
+                <AdminTelegramBotTester
+                  tgDraft={tgDraft}
+                  gatewayUrl={state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com'}
+                  onToast={onToast}
+                />
+              </div>
             </div>
           )}
 

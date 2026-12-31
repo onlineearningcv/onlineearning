@@ -118,7 +118,7 @@ service cloud.firestore {
     }
 
     match /config/{docId} {
-      allow read: if isAdmin() || (isSignedIn() && !(docId in ['adminBiometric', 'adminSecurity', 'adminVault']));
+      allow read: if isAdmin() || (isSignedIn() && !(docId in ['adminBiometric', 'adminSecurity', 'adminVault', 'telegramSettings']));
       allow write: if isAdmin();
     }
 

@@ -38,6 +38,14 @@ import {
   startEmailPoller,
   testGmailImapLogin,
 } from './emailPoller.mjs';
+import {
+  getExpectedWebhookSecret,
+  getTelegramStatusSnapshot,
+  handleTelegramUpdate,
+  pollTelegramOnce,
+  syncTelegramBotTransport,
+  verifyUserJoinedBoth,
+} from './telegramBot.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3100;
@@ -915,6 +923,102 @@ app.post('/api/streak/checkin', (req, res) => {
   return res.json(result);
 });
 
+/* ── Telegram Channel + Group Join Verification Bot (Admin Testing) ── */
+app.get('/api/telegram/status', requireApiKey, async (req, res) => {
+  const refreshChats = req.query?.refresh !== '0';
+  const snapshot = await getTelegramStatusSnapshot({ refreshChats });
+  return res.json(snapshot);
+});
+
+app.post('/api/telegram/config', requireApiKey, async (req, res) => {
+  const db = readDb();
+  if (!db.telegramConfig || typeof db.telegramConfig !== 'object') db.telegramConfig = {};
+
+  const incomingToken = String(req.body?.botToken || '').trim();
+  if (incomingToken && !incomingToken.includes('...')) {
+    db.telegramConfig.botToken = incomingToken;
+    process.env.TELEGRAM_BOT_TOKEN = incomingToken;
+    tryPersistEnv({ TELEGRAM_BOT_TOKEN: incomingToken });
+  }
+  if (req.body?.channelUrl !== undefined) {
+    const ch = String(req.body.channelUrl || '').trim();
+    if (ch) db.telegramConfig.channelUrl = ch;
+  }
+  if (req.body?.groupUrl !== undefined) {
+    const gp = String(req.body.groupUrl || '').trim();
+    if (gp) db.telegramConfig.groupUrl = gp;
+  }
+  if (req.body?.mode !== undefined) {
+    const mode = String(req.body.mode || 'auto').trim().toLowerCase();
+    if (mode === 'auto' || mode === 'webhook' || mode === 'polling') {
+      db.telegramConfig.mode = mode;
+    }
+  }
+  if (req.body?.publicUrl !== undefined) {
+    db.telegramConfig.publicUrl = String(req.body.publicUrl || '').trim().replace(/\/+$/, '');
+  } else if (!db.telegramConfig.publicUrl) {
+    const inferredHost = req.get('host');
+    const inferredProto = req.get('x-forwarded-proto') || req.protocol;
+    if (inferredHost && inferredProto === 'https' && !inferredHost.includes('localhost')) {
+      db.telegramConfig.publicUrl = `https://${inferredHost}`;
+    }
+  }
+
+  writeDb(db);
+  const syncRes = await syncTelegramBotTransport();
+  const snapshot = await getTelegramStatusSnapshot({ refreshChats: false });
+  return res.status(syncRes.ok ? 200 : 400).json({
+    ...snapshot,
+    syncOk: syncRes.ok,
+    error: syncRes.error || null,
+    diagnostics: syncRes.diagnostics || snapshot.diagnostics,
+  });
+});
+
+app.post('/api/telegram/verify-join', requireApiKey, async (req, res) => {
+  const telegramUserId = String(req.body?.telegramUserId || '').trim();
+  const db = readDb();
+  const token = String(
+    req.body?.botToken || process.env.TELEGRAM_BOT_TOKEN || db.telegramConfig?.botToken || ''
+  ).trim();
+  const result = await verifyUserJoinedBoth({
+    db,
+    token,
+    telegramUserId,
+    channelInput: req.body?.channelUrl,
+    groupInput: req.body?.groupUrl,
+  });
+  writeDb(db);
+  if (!result.ok) {
+    return res.status(result.code || 400).json(result);
+  }
+  return res.json(result);
+});
+
+app.post('/api/telegram/poll-now', requireApiKey, async (_req, res) => {
+  const pollRes = await pollTelegramOnce();
+  const snapshot = await getTelegramStatusSnapshot({ refreshChats: false });
+  return res.status(pollRes.ok ? 200 : 400).json({ ...pollRes, status: snapshot });
+});
+
+app.post('/api/telegram/webhook', async (req, res) => {
+  const expectedSecret = getExpectedWebhookSecret();
+  if (expectedSecret) {
+    const providedSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    const a = Buffer.from(expectedSecret);
+    const b = Buffer.from(providedSecret);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(403).json({ ok: false, error: 'Forbidden webhook signature' });
+    }
+  }
+  try {
+    await handleTelegramUpdate(req.body);
+  } catch (err) {
+    console.error('Telegram webhook handler error:', err?.message || err);
+  }
+  return res.json({ ok: true });
+});
+
 // Serve built Vite React frontend (`dist/`) on Render
 const distDir = path.resolve('dist');
 if (fs.existsSync(distDir)) {
@@ -935,5 +1039,8 @@ if (process.env.OE_NO_LISTEN !== '1') {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Online Earning + FamApp Gateway running on http://0.0.0.0:${PORT}`);
     startEmailPoller({ expiryMinutes: ORDER_EXPIRY_MINUTES });
+    void syncTelegramBotTransport().catch((err) => {
+      console.warn('Telegram bot init warning:', err?.message || err);
+    });
   });
 }

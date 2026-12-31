@@ -42,6 +42,9 @@ const DEFAULT_DB = {
   spinProfiles: [],
   spinAppeals: [],
   streakProfiles: [],
+  telegramConfig: {},
+  telegramTesters: [],
+  telegramVerifyLogs: [],
 };
 
 export function normalizeUtr(raw) {
@@ -71,6 +74,9 @@ export function readDb() {
     if (!Array.isArray(parsed.spinProfiles)) parsed.spinProfiles = [];
     if (!Array.isArray(parsed.spinAppeals)) parsed.spinAppeals = [];
     if (!Array.isArray(parsed.streakProfiles)) parsed.streakProfiles = [];
+    if (!parsed.telegramConfig || typeof parsed.telegramConfig !== 'object') parsed.telegramConfig = {};
+    if (!Array.isArray(parsed.telegramTesters)) parsed.telegramTesters = [];
+    if (!Array.isArray(parsed.telegramVerifyLogs)) parsed.telegramVerifyLogs = [];
     return parsed;
   } catch {
     return {
@@ -81,6 +87,9 @@ export function readDb() {
       spinProfiles: [],
       spinAppeals: [],
       streakProfiles: [],
+      telegramConfig: {},
+      telegramTesters: [],
+      telegramVerifyLogs: [],
     };
   }
 }

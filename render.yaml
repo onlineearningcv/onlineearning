@@ -23,3 +23,11 @@ services:
         sync: false
       - key: EMAIL_POLL_SECONDS
         value: "6"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHANNEL_ID
+        value: "@onlineearningdesk"
+      - key: TELEGRAM_GROUP_ID
+        value: "@onlineearningcv"
+      - key: PUBLIC_GATEWAY_URL
+        value: "https://onlineearning-portal.onrender.com"

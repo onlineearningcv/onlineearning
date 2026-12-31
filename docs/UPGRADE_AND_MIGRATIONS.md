@@ -1,7 +1,7 @@
 # OnlineEarning Platform Upgrade — Architecture, Configuration & Migrations
 
 ## Summary of Documented Changes (Preserving Existing Brand & Data)
-1. **Brand & App Labeling:** Preserved `OnlineEarning` as the primary brand across Web (`v1.4.3`), Gateway Server, and Android, and explicitly labeled the Android User App (`v1.1.4`) as **Official App** across Login and AppBar headers.
+1. **Brand & App Labeling:** Preserved `OnlineEarning` as the primary brand across Web (`v1.4.4`), Gateway Server, and Android, and explicitly labeled the Android User App (`v1.1.4`) as **Official App** across Login and AppBar headers.
 2. **Strict Daily Task Transition (30-Day Streak Primary + Preserved 100-Box Data):**
    - Replaced the strict daily 100-box schedule with a flexible **30-Day Activity & Streak Tracker** (`DailyStreakSection.tsx` on Web, `DailyStreakScreen` on Android Official App).
    - Preserved all existing users' `specialLoginBoxes` and `specialTaskRequests` data intact; Admins and existing members can switch into **Special 100-Box (Archived Data)** via a clean toggle without losing history.
@@ -21,6 +21,7 @@ See [`.env.example`](../.env.example):
 - `GATEWAY_DATA_DIR`: Durable storage directory for `db.json`. Defaults automatically to `/var/data/oe-famapp-data` if a Render Persistent Disk is mounted, `.oe-gateway-data` on local hosts, or `os.tmpdir()` if filesystem is read-only.
 - `ORDER_EXPIRY_MINUTES`: Checkout QR active window (clamped `1..2`, default `2`).
 - `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `EMAIL_POLL_SECONDS`: Required for automated FamApp/UPI email verification (`INBOX` & `[Gmail]/Spam`).
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`, `TELEGRAM_GROUP_ID`, `PUBLIC_GATEWAY_URL`: Powers the Admin-testing Telegram Join Bot (`server/telegramBot.mjs`) verifying both Channel & Group membership via `getChatMember` (Webhook on Render / Polling locally).
 
 ---
 
