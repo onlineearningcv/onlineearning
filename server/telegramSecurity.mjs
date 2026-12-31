@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  canonicalizeGmailAddress,
+  generateUniqueDotlessGmailIdentity,
+  isValidGmailFormat,
+} from '../shared/gmailIdentity.mjs';
+import { verifyEmailExistsViaApi } from './emailVerifier.mjs';
 import { recordStreakCheckIn } from './spinEngine.mjs';
 
 const BIND_CODE_TTL_MS = 10 * 60 * 1000;
@@ -11,6 +17,8 @@ export const BOT_GMAIL_COOLDOWN_SEC = 60;
 export const BOT_GMAIL_BURST_LIMIT = 8;
 export const BOT_GMAIL_DEFAULT_REWARD = 14;
 export const BOT_BIND_BONUS_INR = 5;
+export const BOT_EMAIL_VERIFY_MAX_TRIES = 4;
+export const BOT_EMAIL_VERIFY_PAUSE_MS = 15 * 60 * 1000;
 
 const FIRST_NAMES = [
   'Aarav', 'Aakash', 'Aditya', 'Aman', 'Ankit', 'Arjun', 'Ayush', 'Deepak',
@@ -57,7 +65,87 @@ export function ensureSecurityCollections(db) {
   if (!Array.isArray(db.telegramBindFailures)) db.telegramBindFailures = [];
   if (!Array.isArray(db.telegramEmailSessions)) db.telegramEmailSessions = [];
   if (!Array.isArray(db.telegramEmailSubmissions)) db.telegramEmailSubmissions = [];
+  if (!Array.isArray(db.telegramEmailVerifyGuards)) db.telegramEmailVerifyGuards = [];
   if (!Array.isArray(db.telegramBotDailyLogs)) db.telegramBotDailyLogs = [];
+}
+
+function deriveEncryptionKey() {
+  return crypto.createHash('sha256').update(`oe-cred-aes-v1:${getHmacSecret()}`).digest();
+}
+
+export function encryptCredentialSecret(plainText) {
+  const raw = String(plainText || '');
+  if (!raw) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveEncryptionKey(), iv);
+  const enc = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}.${tag.toString('hex')}.${enc.toString('hex')}`;
+}
+
+export function decryptCredentialSecret(cipherBlob) {
+  const parts = String(cipherBlob || '').split('.');
+  if (parts.length !== 3) return '';
+  try {
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const enc = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveEncryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeBotSubmissionForClient(sub, { includeDecryptedPassword = false } = {}) {
+  if (!sub || typeof sub !== 'object') return sub;
+  const out = {
+    id: sub.id,
+    uid: sub.uid,
+    userName: sub.userName,
+    userEmail: sub.userEmail,
+    telegramUserId: sub.telegramUserId,
+    telegramUsername: sub.telegramUsername,
+    taskCode: sub.taskCode,
+    taskTitle: sub.taskTitle,
+    proofSummary: sub.proofSummary,
+    submittedEmail: sub.submittedEmail,
+    canonicalEmail: sub.canonicalEmail || canonicalizeGmailAddress(sub.submittedEmail),
+    canonicalEmailHash: sub.canonicalEmailHash || '',
+    amount: sub.amount,
+    status: sub.status,
+    syncedToFirestore: Boolean(sub.syncedToFirestore),
+    syncedAt: sub.syncedAt || null,
+    credentialsPurged: Boolean(sub.credentialsPurged),
+    createdAtMs: sub.createdAtMs,
+    createdAt: sub.createdAt,
+    signature: sub.signature,
+  };
+  if (includeDecryptedPassword && sub.encryptedPassword) {
+    out.submittedPassword = decryptCredentialSecret(sub.encryptedPassword);
+  }
+  return out;
+}
+
+export function purgeCompletedEmailDetails(db, submissionIds = []) {
+  ensureSecurityCollections(db);
+  const idSet = new Set((submissionIds || []).map(String));
+  let purgedCount = 0;
+  for (const sub of db.telegramEmailSubmissions) {
+    if (idSet.size > 0 && !idSet.has(String(sub.id))) continue;
+    const hadSensitive = Boolean(sub.encryptedPassword || sub.submittedPassword || sub.fullName || sub.dob);
+    delete sub.encryptedPassword;
+    delete sub.submittedPassword;
+    delete sub.fullName;
+    delete sub.dob;
+    if (hadSensitive) {
+      sub.credentialsPurged = true;
+      sub.credentialsPurgedAt = new Date().toISOString();
+      purgedCount += 1;
+    }
+  }
+  return { ok: true, purgedCount };
 }
 
 function hashValue(val) {
@@ -381,37 +469,18 @@ export function markTelegramBindBonusCredited(db, uid) {
 }
 
 export function generateTelegramGmailIdentity(excludeEmails = new Set()) {
-  for (let i = 0; i < 25; i++) {
-    const first = FIRST_NAMES[crypto.randomInt(FIRST_NAMES.length)];
-    const last = LAST_NAMES[crypto.randomInt(LAST_NAMES.length)];
-    const day = String(crypto.randomInt(1, 29)).padStart(2, '0');
-    const month = String(crypto.randomInt(1, 13)).padStart(2, '0');
-    const sixDigit = crypto.randomInt(100000, 1000000);
-    const useDot = crypto.randomInt(0, 2) === 0;
-    const email = useDot
-      ? `${first.toLowerCase()}.${last.toLowerCase()}${sixDigit}@gmail.com`
-      : `${first.toLowerCase()}${last.toLowerCase()}${sixDigit}@gmail.com`;
-
-    if (excludeEmails.has(email.toLowerCase()) && i < 20) continue;
-
-    const passWord = STRONG_WORDS[crypto.randomInt(STRONG_WORDS.length)];
-    const rand4 = crypto.randomInt(1000, 10000);
-    const symbols = ['@', '#', '!', '$'];
-    const sym = symbols[crypto.randomInt(symbols.length)];
-
-    return {
-      fullName: `${first} ${last}`,
-      dob: `${day}/${month}/2000`,
-      suggestedEmail: email,
-      password: `${passWord}${sym}${rand4}`,
-    };
-  }
-  const n = crypto.randomInt(100000, 1000000);
+  const generated = generateUniqueDotlessGmailIdentity({
+    excludeEmails,
+    firstNames: FIRST_NAMES,
+    lastNames: LAST_NAMES,
+    year: 2000,
+  });
   return {
-    fullName: 'Rohan Sharma',
-    dob: '15/06/2000',
-    suggestedEmail: `rohansharma${n}@gmail.com`,
-    password: `Bharat@${crypto.randomInt(1000, 10000)}`,
+    fullName: generated.fullName,
+    dob: generated.dob,
+    suggestedEmail: generated.suggestedEmail,
+    canonicalEmail: generated.canonicalEmail,
+    password: generated.password,
   };
 }
 
@@ -431,26 +500,38 @@ export function startTelegramEmailTaskSession(
         String(s.telegramUserId) === String(telegramUserId) &&
         String(s.uid) === String(binding.uid) &&
         !s.submitted &&
-        Number(s.expiresAtMs || 0) > nowMs
+        Number(s.expiresAtMs || 0) > nowMs &&
+        s.suggestedEmail &&
+        s.password &&
+        isValidGmailFormat(s.suggestedEmail, { forbidDots: true })
     );
     if (active) {
       return { ok: true, session: active, reused: true };
     }
   }
 
-  // Close older unsubmitted sessions for this TG user
+  // Close & scrub older unsubmitted sessions for this TG user
   for (const s of db.telegramEmailSessions) {
     if (String(s.telegramUserId) === String(telegramUserId) && !s.submitted) {
       s.submitted = true;
       s.replaced = true;
+      delete s.password;
+      delete s.fullName;
+      delete s.dob;
     }
   }
 
-  const usedEmails = new Set(
-    db.telegramEmailSubmissions
-      .filter((s) => s.status !== 'Rejected')
-      .map((s) => String(s.submittedEmail || '').toLowerCase())
-  );
+  const usedEmails = new Set();
+  for (const s of db.telegramEmailSubmissions) {
+    if (s.status !== 'Rejected') {
+      if (s.submittedEmail) usedEmails.add(canonicalizeGmailAddress(s.submittedEmail));
+      if (s.canonicalEmail) usedEmails.add(canonicalizeGmailAddress(s.canonicalEmail));
+    }
+  }
+  for (const ses of db.telegramEmailSessions) {
+    if (ses.canonicalEmail) usedEmails.add(canonicalizeGmailAddress(ses.canonicalEmail));
+    if (ses.suggestedEmail) usedEmails.add(canonicalizeGmailAddress(ses.suggestedEmail));
+  }
 
   const id = generateTelegramGmailIdentity(usedEmails);
   const session = {
@@ -460,6 +541,7 @@ export function startTelegramEmailTaskSession(
     fullName: id.fullName,
     dob: id.dob,
     suggestedEmail: id.suggestedEmail,
+    canonicalEmail: id.canonicalEmail,
     password: id.password,
     rewardAmount,
     startedAtMs: nowMs,
@@ -475,11 +557,58 @@ export function startTelegramEmailTaskSession(
   return { ok: true, session, reused: false };
 }
 
-export function submitTelegramEmailTask(
-  db,
-  { telegramUserId, binding, customEmail = '' },
-  nowMs = Date.now()
-) {
+function getOrResetEmailVerifyGuard(db, key, nowMs = Date.now()) {
+  ensureSecurityCollections(db);
+  const cleanKey = String(key || '').trim();
+  let guard = db.telegramEmailVerifyGuards.find((g) => String(g.key) === cleanKey);
+  if (!guard) {
+    guard = { key: cleanKey, attemptsUsed: 0, pauseUntilMs: 0, updatedAtMs: nowMs };
+    db.telegramEmailVerifyGuards.unshift(guard);
+    if (db.telegramEmailVerifyGuards.length > 300) {
+      db.telegramEmailVerifyGuards = db.telegramEmailVerifyGuards.slice(0, 300);
+    }
+  }
+  if (guard.pauseUntilMs > 0 && nowMs >= guard.pauseUntilMs) {
+    guard.attemptsUsed = 0;
+    guard.pauseUntilMs = 0;
+    guard.updatedAtMs = nowMs;
+  }
+  return guard;
+}
+
+export function getEmailVerifyGuardStatus(db, uidOrTgKey, nowMs = Date.now()) {
+  const guard = getOrResetEmailVerifyGuard(db, uidOrTgKey, nowMs);
+  const attemptsLeft = Math.max(0, BOT_EMAIL_VERIFY_MAX_TRIES - Number(guard.attemptsUsed || 0));
+  const pauseRemainingSec =
+    guard.pauseUntilMs > nowMs ? Math.ceil((guard.pauseUntilMs - nowMs) / 1000) : 0;
+  return {
+    attemptsUsed: Number(guard.attemptsUsed || 0),
+    attemptsLeft,
+    maxTries: BOT_EMAIL_VERIFY_MAX_TRIES,
+    paused: pauseRemainingSec > 0,
+    pauseRemainingSec,
+    pauseUntilMs: guard.pauseUntilMs || 0,
+  };
+}
+
+function recordFailedEmailVerifyAttempt(db, key, nowMs = Date.now()) {
+  const guard = getOrResetEmailVerifyGuard(db, key, nowMs);
+  guard.attemptsUsed = Math.min(BOT_EMAIL_VERIFY_MAX_TRIES, Number(guard.attemptsUsed || 0) + 1);
+  guard.updatedAtMs = nowMs;
+  if (guard.attemptsUsed >= BOT_EMAIL_VERIFY_MAX_TRIES) {
+    guard.pauseUntilMs = nowMs + BOT_EMAIL_VERIFY_PAUSE_MS;
+  }
+  return getEmailVerifyGuardStatus(db, key, nowMs);
+}
+
+function resetEmailVerifyGuard(db, key, nowMs = Date.now()) {
+  const guard = getOrResetEmailVerifyGuard(db, key, nowMs);
+  guard.attemptsUsed = 0;
+  guard.pauseUntilMs = 0;
+  guard.updatedAtMs = nowMs;
+}
+
+function precheckTelegramEmailSubmission(db, { telegramUserId, binding, customEmail = '' }, nowMs = Date.now()) {
   ensureSecurityCollections(db);
   if (!binding?.uid) {
     return { ok: false, code: 403, error: 'Pehle /bind se website account link karein.' };
@@ -497,7 +626,7 @@ export function submitTelegramEmailTask(
     return {
       ok: false,
       code: 400,
-      error: 'Koi active Email Task session nahi mila. Niche "📧 Email (Gmail) Task" button dabakar naya identity generate karein.',
+      error: 'Koi active Email Task session nahi mila. Niche "📧 Register an Account" button dabakar naya identity generate karein.',
     };
   }
 
@@ -508,11 +637,10 @@ export function submitTelegramEmailTask(
       ok: false,
       code: 429,
       waitSec: rem,
-      error: `⏳ Security Creation Timer: ${rem}s wait karein. Pehle Gmail account create karein phir submit karein.`,
+      error: `⏳ Security Creation Timer: ${rem}s wait karein. Pehle Gmail account create karein phir Done dabayein.`,
     };
   }
 
-  // Cooldown & burst checks across previous bot submissions for this UID
   const userSubs = db.telegramEmailSubmissions.filter((s) => String(s.uid) === String(binding.uid));
   const latest = userSubs[0];
   if (latest?.createdAtMs) {
@@ -527,6 +655,7 @@ export function submitTelegramEmailTask(
       };
     }
   }
+
   const tenMinCount = userSubs.filter((s) => nowMs - Number(s.createdAtMs || 0) < 10 * 60 * 1000).length;
   if (tenMinCount >= BOT_GMAIL_BURST_LIMIT) {
     return {
@@ -537,27 +666,53 @@ export function submitTelegramEmailTask(
   }
 
   const finalEmail = String(customEmail || session.suggestedEmail || '').trim().toLowerCase();
-  if (!/^[a-z0-9._%+-]{3,64}@gmail\.com$/i.test(finalEmail)) {
+  if (!isValidGmailFormat(finalEmail, { forbidDots: true })) {
     return {
       ok: false,
       code: 400,
-      error: 'Valid @gmail.com address daalein (e.g. /submit_gmail rohan123@gmail.com).',
+      error: 'Valid dotless @gmail.com address daalein (dots allowed nahi hain, e.g. kovenari482917@gmail.com).',
     };
   }
 
-  const dup = db.telegramEmailSubmissions.find(
-    (s) => String(s.submittedEmail || '').toLowerCase() === finalEmail && s.status !== 'Rejected'
-  );
+  const canonical = canonicalizeGmailAddress(finalEmail);
+  const canonicalHash = hashValue(canonical);
+  const dup = db.telegramEmailSubmissions.find((s) => {
+    if (s.status === 'Rejected') return false;
+    const sCanon = canonicalizeGmailAddress(s.canonicalEmail || s.submittedEmail);
+    return sCanon === canonical || (s.canonicalEmailHash && s.canonicalEmailHash === canonicalHash);
+  });
   if (dup) {
     return {
       ok: false,
       code: 409,
-      error: `🚫 Duplicate Gmail blocked: ${finalEmail} pehle hi submit ho chuka hai.`,
+      error: `🚫 Duplicate Gmail blocked: ${finalEmail} (ya dot-alias) pehle hi submit ho chuka hai.`,
     };
   }
 
+  return { ok: true, session, finalEmail, canonical, canonicalHash };
+}
+
+export function submitTelegramEmailTask(
+  db,
+  { telegramUserId, binding, customEmail = '' },
+  nowMs = Date.now()
+) {
+  const chk = precheckTelegramEmailSubmission(db, { telegramUserId, binding, customEmail }, nowMs);
+  if (!chk.ok) return chk;
+
+  const { session, finalEmail, canonical, canonicalHash } = chk;
+  const plainPass = String(session.password || '');
+  const promptMessageId = session.promptMessageId || null;
+
+  // Mark session complete and immediately scrub unneeded temporary secrets/PII
   session.submitted = true;
   session.submittedAt = new Date(nowMs).toISOString();
+  session.canonicalEmail = canonical;
+  session.canonicalEmailHash = canonicalHash;
+  delete session.password;
+  delete session.fullName;
+  delete session.dob;
+  delete session.suggestedEmail;
 
   const subId = `BOTSUB-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
   const submission = {
@@ -571,15 +726,15 @@ export function submitTelegramEmailTask(
     taskTitle: 'Fresh Gmail Account Creation (Telegram Bot)',
     proofSummary: `${finalEmail} (via Telegram Bot)`,
     submittedEmail: finalEmail,
-    submittedPassword: session.password,
-    fullName: session.fullName,
-    dob: session.dob,
+    canonicalEmail: canonical,
+    canonicalEmailHash: canonicalHash,
+    encryptedPassword: encryptCredentialSecret(plainPass),
     amount: Number(session.rewardAmount || BOT_GMAIL_DEFAULT_REWARD),
     status: 'Pending',
     syncedToFirestore: false,
     createdAtMs: nowMs,
     createdAt: new Date(nowMs).toISOString(),
-    signature: signTelegramRecord([subId, binding.uid, finalEmail, String(nowMs)]),
+    signature: signTelegramRecord([subId, binding.uid, canonical, String(nowMs)]),
   };
 
   db.telegramEmailSubmissions.unshift(submission);
@@ -587,7 +742,80 @@ export function submitTelegramEmailTask(
     db.telegramEmailSubmissions = db.telegramEmailSubmissions.slice(0, 500);
   }
 
-  return { ok: true, submission };
+  return {
+    ok: true,
+    promptMessageId,
+    submission: sanitizeBotSubmissionForClient(submission, { includeDecryptedPassword: false }),
+  };
+}
+
+/**
+ * Full Telegram & Mini App pre-submit pipeline:
+ * 1. Cheap local/rate/canonical-duplicate validation (preserves API quota)
+ * 2. Strict 4-attempt limit + 15-minute cooldown lock
+ * 3. External Email Existence API check
+ * 4. Post-creation temporary secret cleanup & encrypted retention
+ */
+export async function validateAndSubmitTelegramEmailTask(
+  db,
+  { telegramUserId, binding, customEmail = '', fetchImpl = globalThis.fetch },
+  nowMs = Date.now()
+) {
+  const pre = precheckTelegramEmailSubmission(db, { telegramUserId, binding, customEmail }, nowMs);
+  if (!pre.ok) return pre;
+
+  const guardKey = String(binding?.uid || telegramUserId);
+  const guardBefore = getEmailVerifyGuardStatus(db, guardKey, nowMs);
+  if (guardBefore.paused) {
+    const mins = Math.floor(guardBefore.pauseRemainingSec / 60);
+    const secs = guardBefore.pauseRemainingSec % 60;
+    return {
+      ok: false,
+      code: 429,
+      paused: true,
+      attemptsLeft: 0,
+      pauseRemainingSec: guardBefore.pauseRemainingSec,
+      error: `⏸️ Account verification paused after 4 failed attempts. Wait ${mins}m ${secs}s before trying again.`,
+    };
+  }
+
+  const apiCheck = await verifyEmailExistsViaApi(pre.finalEmail, { db, fetchImpl });
+  if (!apiCheck.configured && apiCheck.notConfigured) {
+    return {
+      ok: false,
+      code: 503,
+      notConfigured: true,
+      error: apiCheck.error || 'Email verification API is not configured yet by Admin.',
+    };
+  }
+
+  if (!apiCheck.ok) {
+    return {
+      ok: false,
+      code: apiCheck.status || 502,
+      retryable: true,
+      error: `⚠️ Verification service busy: ${apiCheck.error || 'Please try again in a few seconds.'}`,
+    };
+  }
+
+  if (apiCheck.configured && !apiCheck.exists) {
+    const after = recordFailedEmailVerifyAttempt(db, guardKey, nowMs);
+    const tryText =
+      after.attemptsLeft > 0
+        ? `${after.attemptsLeft} ${after.attemptsLeft === 1 ? 'try' : 'tries'} left before a 15-min pause.`
+        : '0 tries left — 15-min pause activated to protect API quota.';
+    return {
+      ok: false,
+      code: 422,
+      accountNotCreated: true,
+      attemptsLeft: after.attemptsLeft,
+      paused: after.paused,
+      error: `🚫 This account isn't created yet. Finish registering it, then tap Done.\n\n${tryText}`,
+    };
+  }
+
+  resetEmailVerifyGuard(db, guardKey, nowMs);
+  return submitTelegramEmailTask(db, { telegramUserId, binding, customEmail }, nowMs);
 }
 
 export function performTelegramDailyCheckIn(
@@ -628,14 +856,20 @@ export function performTelegramDailyCheckIn(
 export function cancelTelegramEmailTaskSession(db, { telegramUserId, uid }) {
   ensureSecurityCollections(db);
   let cancelledCount = 0;
+  const deletedPromptIds = [];
   for (const s of db.telegramEmailSessions) {
     if (String(s.telegramUserId) === String(telegramUserId) && String(s.uid) === String(uid) && !s.submitted) {
       s.submitted = true;
       s.cancelled = true;
+      if (s.promptMessageId) deletedPromptIds.push(s.promptMessageId);
+      delete s.password;
+      delete s.fullName;
+      delete s.dob;
+      delete s.suggestedEmail;
       cancelledCount += 1;
     }
   }
-  return { ok: true, cancelledCount };
+  return { ok: true, cancelledCount, deletedPromptIds };
 }
 
 /**

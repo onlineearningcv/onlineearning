@@ -51,7 +51,9 @@ const DEFAULT_DB = {
   telegramBindFailures: [],
   telegramEmailSessions: [],
   telegramEmailSubmissions: [],
+  telegramEmailVerifyGuards: [],
   telegramBotDailyLogs: [],
+  emailVerifyConfig: {},
 };
 
 export function normalizeUtr(raw) {
@@ -89,7 +91,9 @@ export function readDb() {
     if (!Array.isArray(parsed.telegramBindFailures)) parsed.telegramBindFailures = [];
     if (!Array.isArray(parsed.telegramEmailSessions)) parsed.telegramEmailSessions = [];
     if (!Array.isArray(parsed.telegramEmailSubmissions)) parsed.telegramEmailSubmissions = [];
+    if (!Array.isArray(parsed.telegramEmailVerifyGuards)) parsed.telegramEmailVerifyGuards = [];
     if (!Array.isArray(parsed.telegramBotDailyLogs)) parsed.telegramBotDailyLogs = [];
+    if (!parsed.emailVerifyConfig || typeof parsed.emailVerifyConfig !== 'object') parsed.emailVerifyConfig = {};
     return parsed;
   } catch {
     return {
@@ -108,7 +112,9 @@ export function readDb() {
       telegramBindFailures: [],
       telegramEmailSessions: [],
       telegramEmailSubmissions: [],
+      telegramEmailVerifyGuards: [],
       telegramBotDailyLogs: [],
+      emailVerifyConfig: {},
     };
   }
 }

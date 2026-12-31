@@ -24,12 +24,19 @@ const {
   cancelTelegramEmailTaskSession,
   createBindCodeForUser,
   performTelegramDailyCheckIn,
+  purgeCompletedEmailDetails,
   redeemBindCodeInBot,
   startTelegramEmailTaskSession,
   submitTelegramEmailTask,
   unbindTelegramAccount,
+  validateAndSubmitTelegramEmailTask,
   verifyTelegramWebAppInitData,
 } = await import('../server/telegramSecurity.mjs');
+const {
+  canonicalizeGmailAddress,
+  generateUniqueDotlessGmailIdentity,
+  isValidGmailFormat,
+} = await import('../shared/gmailIdentity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
 
 interface SentCall {
@@ -479,12 +486,12 @@ test('Bound Telegram Bot permits ONLY Daily Check-In and Email Task with 60s cre
   assert.equal(ses.ok, true);
 
   // Immediate submit (< 60s) is rejected
-  const tooFast = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 15_000);
+  const tooFast = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 15_000) as Record<string, any>;
   assert.equal(tooFast.ok, false);
   assert.equal(tooFast.code, 429);
 
   // Submit after 65s succeeds cleanly
-  const validSub = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 65_000);
+  const validSub = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 65_000) as Record<string, any>;
   assert.equal(validSub.ok, true);
   assert.match(validSub.submission!.id, /^BOTSUB-/);
 
@@ -495,7 +502,7 @@ test('Bound Telegram Bot permits ONLY Daily Check-In and Email Task with 60s cre
     db,
     { telegramUserId: tgUser.id, binding: b.binding, customEmail: validSub.submission!.submittedEmail },
     sesNow + 200_000
-  );
+  ) as Record<string, any>;
   assert.equal(dupSub.ok, false);
   assert.equal(dupSub.code, 409);
 });
@@ -738,4 +745,142 @@ test('Telegram Bot keeps main menu, FAQ, referrals, rewards, buyer, and payment 
   assert.equal(chkRes.handled, 'callback_payment_check');
   assert.equal(chkRes.paid, true);
   assert.equal(db.orders[0].status, 'PAID');
+});
+
+test('Dotless 6-digit Gmail generator produces unique stems, CSPRNG strong passwords, and canonical dot-alias deduplication', () => {
+  const seenEmails = new Set<string>();
+  const seenPasswords = new Set<string>();
+
+  for (let i = 0; i < 20; i++) {
+    const id = generateUniqueDotlessGmailIdentity({ excludeEmails: seenEmails });
+    assert.equal(isValidGmailFormat(id.suggestedEmail, { forbidDots: true }), true, 'must be dotless @gmail.com');
+    assert.match(id.suggestedEmail, /^[a-z]{8,14}[0-9]{6}@gmail\.com$/, 'must append 6-digit random suffix');
+    assert.equal(id.password.length >= 16, true, 'strong password >= 16 chars');
+    assert.match(id.password, /[A-Z]/);
+    assert.match(id.password, /[a-z]/);
+    assert.match(id.password, /[0-9]/);
+    assert.match(id.password, /[!@#$%*\-_]/);
+    assert.equal(seenEmails.has(id.canonicalEmail), false);
+    assert.equal(seenPasswords.has(id.password), false);
+    seenEmails.add(id.canonicalEmail);
+    seenPasswords.add(id.password);
+  }
+
+  assert.equal(canonicalizeGmailAddress('R.o.h.a.n+tag123@gmail.com'), 'rohan@gmail.com');
+  assert.equal(isValidGmailFormat('with.dot123456@gmail.com', { forbidDots: true }), false);
+});
+
+test('Pre-submit API check enforces 4 attempts max, 15-min pause, Checking toast, encrypted storage & post-submit cleanup', async () => {
+  let apiShouldExist = false;
+  let apiHitCount = 0;
+  const sentCalls: SentCall[] = [];
+  const baseFetch = makeMockTelegramFetch({
+    channelUserStatus: 'member',
+    groupUserStatus: 'member',
+    sentCalls,
+  });
+
+  const combinedFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
+    const sUrl = String(url);
+    if (sUrl.startsWith('https://verify.test/check')) {
+      apiHitCount += 1;
+      return new Response(JSON.stringify({ exists: apiShouldExist }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return baseFetch(url, init);
+  }) as typeof fetch;
+
+  const db: Record<string, any> = {
+    telegramTesters: [],
+    telegramVerifyLogs: [],
+    telegramConfig: {},
+    emailVerifyConfig: {
+      apiUrl: 'https://verify.test/check',
+      apiKey: 'demo-api-key-123',
+      strictRequired: true,
+    },
+  };
+  const tgUser = { id: 665544332, username: 'verify_tester', first_name: 'Verifier' };
+  const c = createBindCodeForUser(db, { uid: 'uid_ver_4', email: 'v4@onlineearning.cv', name: 'V4', appId: 'OE-444' });
+  const b = redeemBindCodeInBot(db, { rawCode: c.bindCode, fromUser: tgUser, bothJoined: true });
+  assert.equal(b.ok, true);
+
+  const now0 = 1_700_000_000_000;
+  const ses = startTelegramEmailTaskSession(db, { telegramUserId: tgUser.id, binding: b.binding }, now0);
+  assert.equal(ses.ok, true);
+  ses.session.promptMessageId = 9001;
+  // Backdate startedAtMs by 75s so 60s creation timer is satisfied cleanly
+  ses.session.startedAtMs = now0 - 75_000;
+
+  // Attempt 1..3 fail -> 3, 2, 1 tries left; Attempt 4 triggers 15-min pause
+  for (let i = 1; i <= 4; i++) {
+    const failRes = (await validateAndSubmitTelegramEmailTask(
+      db,
+      { telegramUserId: tgUser.id, binding: b.binding, fetchImpl: combinedFetch },
+      now0 + i * 1000
+    )) as Record<string, any>;
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.accountNotCreated, true);
+    assert.equal(failRes.attemptsLeft, 4 - i);
+    assert.match(failRes.error || '', /This account isn't created yet/);
+    assert.equal(failRes.paused, i === 4);
+  }
+  assert.equal(apiHitCount, 4);
+
+  // Attempt 5 (during 15-min pause) is rejected locally WITHOUT hitting external API quota
+  const blockedRes = (await validateAndSubmitTelegramEmailTask(
+    db,
+    { telegramUserId: tgUser.id, binding: b.binding, fetchImpl: combinedFetch },
+    now0 + 60_000
+  )) as Record<string, any>;
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.paused, true);
+  assert.equal(apiHitCount, 4, 'API must NOT be called during 15-minute pause');
+
+  // After 15-minute pause elapses + account is created on Google -> API returns exists: true via Bot callback!
+  apiShouldExist = true;
+  // Re-start active session cleanly for live callback test after pause window passes
+  const futureNow = Date.now();
+  db.telegramEmailVerifyGuards[0].pauseUntilMs = futureNow - 1000;
+  ses.session!.startedAtMs = futureNow - 90_000;
+  ses.session!.expiresAtMs = futureNow + 20 * 60 * 1000;
+  ses.session!.promptMessageId = 9099;
+
+  const botDoneRes = (await handleTelegramUpdate(
+    {
+      update_id: 99,
+      callback_query: {
+        id: 'cb_done_verify',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 9100 },
+        data: 'tg_email_submit',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: combinedFetch }
+  )) as Record<string, any>;
+  assert.equal(botDoneRes.handled, 'callback_email_submit');
+  assert.equal(botDoneRes.subRes.ok, true);
+  assert.equal(apiHitCount, 5);
+
+  // Floating toast must say "🔄 Checking..." first, and deleteMessage must delete temporary credential prompt
+  const ackCall = sentCalls.find((c) => c.method === 'answerCallbackQuery' && c.body.callback_query_id === 'cb_done_verify');
+  assert.equal(ackCall?.body?.text, '🔄 Checking...');
+  const delCall = sentCalls.find((c) => c.method === 'deleteMessage' && c.body.message_id === 9099);
+  assert.ok(delCall, 'temporary credentials prompt must be deleted from chat after creation');
+
+  // Session temporary PII & password wiped; DB stores AES-encrypted password (not plaintext), purge removes it cleanly
+  assert.equal('password' in ses.session, false);
+  assert.equal('fullName' in ses.session, false);
+  assert.equal('dob' in ses.session, false);
+  const storedRaw = db.telegramEmailSubmissions[0];
+  assert.equal('submittedPassword' in storedRaw, false);
+  assert.ok(storedRaw.encryptedPassword);
+  assert.ok(storedRaw.canonicalEmailHash);
+
+  const purgeRes = purgeCompletedEmailDetails(db, [storedRaw.id]);
+  assert.equal(purgeRes.purgedCount, 1);
+  assert.equal('encryptedPassword' in storedRaw, false);
+  assert.ok(storedRaw.canonicalEmailHash, 'compliance & duplicate hash retained after purge');
 });

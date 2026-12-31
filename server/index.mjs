@@ -39,6 +39,11 @@ import {
   testGmailImapLogin,
 } from './emailPoller.mjs';
 import {
+  maskSecretValue,
+  resolveEmailVerifyConfig,
+  verifyEmailExistsViaApi,
+} from './emailVerifier.mjs';
+import {
   getExpectedWebhookSecret,
   getTelegramStatusSnapshot,
   handleTelegramUpdate,
@@ -54,9 +59,11 @@ import {
   getBindingByUid,
   markTelegramBindBonusCredited,
   performTelegramDailyCheckIn,
+  purgeCompletedEmailDetails,
+  sanitizeBotSubmissionForClient,
   startTelegramEmailTaskSession,
-  submitTelegramEmailTask,
   unbindTelegramAccount,
+  validateAndSubmitTelegramEmailTask,
   verifyFirebaseIdToken,
   verifyTelegramWebAppInitData,
 } from './telegramSecurity.mjs';
@@ -956,7 +963,8 @@ app.post('/api/telegram/bind/status', async (req, res) => {
   const streak = (db.streakProfiles || []).find((s) => s.uid === authRes.uid) || null;
   const botSubmissions = (db.telegramEmailSubmissions || [])
     .filter((s) => String(s.uid) === authRes.uid)
-    .slice(0, 30);
+    .slice(0, 30)
+    .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: !s.syncedToFirestore }));
   const snap = await getTelegramStatusSnapshot({ refreshChats: false });
 
   return res.json({
@@ -1017,8 +1025,87 @@ app.post('/api/telegram/bind/ack-sync', async (req, res) => {
       updated += 1;
     }
   }
-  if (updated > 0) writeDb(db);
-  return res.json({ ok: true, updated });
+  // Automatically purge sensitive encrypted passwords from Gateway storage after sync completes
+  const purged = purgeCompletedEmailDetails(db, ids);
+  if (updated > 0 || purged.purgedCount > 0) writeDb(db);
+  return res.json({ ok: true, updated, purgedCount: purged.purgedCount });
+});
+
+app.post('/api/telegram/admin/purge-email-details', requireApiKey, (req, res) => {
+  const ids = Array.isArray(req.body?.submissionIds) ? req.body.submissionIds.map(String) : [];
+  const db = readDb();
+  const purged = purgeCompletedEmailDetails(db, ids);
+  if (purged.purgedCount > 0) writeDb(db);
+  return res.json(purged);
+});
+
+/* ── External Email-Existence Verification API Config & Admin Test Endpoints ── */
+app.get('/api/email-verify/config', requireApiKey, (_req, res) => {
+  const db = readDb();
+  const cfg = resolveEmailVerifyConfig(db);
+  return res.json({
+    ok: true,
+    configured: cfg.configured,
+    strictRequired: cfg.strictRequired,
+    apiUrl: cfg.apiUrl || null,
+    method: cfg.method,
+    emailParam: cfg.emailParam,
+    keyHeader: cfg.keyHeader,
+    keyQueryParam: cfg.keyQueryParam || null,
+    rapidApiHost: cfg.rapidApiHost || null,
+    existsField: cfg.existsField || null,
+    apiKeyHint: maskSecretValue(cfg.apiKey),
+  });
+});
+
+app.post('/api/email-verify/config', requireApiKey, (req, res) => {
+  const db = readDb();
+  if (!db.emailVerifyConfig || typeof db.emailVerifyConfig !== 'object') {
+    db.emailVerifyConfig = {};
+  }
+  const fields = [
+    'apiUrl',
+    'apiKey',
+    'method',
+    'emailParam',
+    'keyHeader',
+    'keyQueryParam',
+    'rapidApiHost',
+    'existsField',
+  ];
+  for (const f of fields) {
+    if (req.body?.[f] !== undefined) {
+      const val = String(req.body[f] || '').trim();
+      if (f === 'apiKey' && val.includes('...')) continue;
+      db.emailVerifyConfig[f] = val;
+    }
+  }
+  if (req.body?.strictRequired !== undefined) {
+    db.emailVerifyConfig.strictRequired = Boolean(req.body.strictRequired);
+  }
+  writeDb(db);
+  const cfg = resolveEmailVerifyConfig(db);
+  return res.json({
+    ok: true,
+    configured: cfg.configured,
+    strictRequired: cfg.strictRequired,
+    apiUrl: cfg.apiUrl || null,
+    method: cfg.method,
+    emailParam: cfg.emailParam,
+    keyHeader: cfg.keyHeader,
+    existsField: cfg.existsField || null,
+    apiKeyHint: maskSecretValue(cfg.apiKey),
+  });
+});
+
+app.post('/api/email-verify/test', requireApiKey, async (req, res) => {
+  const testEmail = String(req.body?.email || '').trim().toLowerCase();
+  if (!testEmail || !testEmail.includes('@')) {
+    return res.status(400).json({ ok: false, error: 'Valid email address required for API test.' });
+  }
+  const db = readDb();
+  const result = await verifyEmailExistsViaApi(testEmail, { db });
+  return res.status(result.ok ? 200 : result.status || 400).json(result);
 });
 
 app.post('/api/telegram/admin/mark-synced', requireApiKey, (req, res) => {
@@ -1104,7 +1191,10 @@ app.post('/api/tg-app/bootstrap', async (req, res) => {
   const { db, uid, binding, tgUser } = caller;
   const streak = uid ? (db.streakProfiles || []).find((s) => s.uid === uid) || null : null;
   const botSubmissions = uid
-    ? (db.telegramEmailSubmissions || []).filter((s) => String(s.uid) === String(uid)).slice(0, 30)
+    ? (db.telegramEmailSubmissions || [])
+        .filter((s) => String(s.uid) === String(uid))
+        .slice(0, 30)
+        .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: !s.syncedToFirestore }))
     : [];
   const activeEmailSession = uid
     ? (db.telegramEmailSessions || []).find(
@@ -1183,7 +1273,7 @@ app.post('/api/tg-app/gmail/submit', async (req, res) => {
   if (!caller.binding?.uid) {
     return res.status(403).json({ ok: false, error: 'Bind Telegram Bot first to submit Gmail task.' });
   }
-  const subRes = submitTelegramEmailTask(caller.db, {
+  const subRes = await validateAndSubmitTelegramEmailTask(caller.db, {
     telegramUserId: caller.binding.telegramUserId,
     binding: caller.binding,
     customEmail: req.body?.customEmail,

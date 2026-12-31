@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
+import { canonicalizeGmailAddress, isValidGmailFormat } from '../../shared/gmailIdentity.mjs';
 import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
 import { selectWorkspaceTask } from '../utils/taskSync';
 
@@ -47,7 +48,15 @@ function loadSavedIdentity(): GeneratedIdentity {
     const raw = localStorage.getItem(SMART_GMAIL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as GeneratedIdentity;
-      if (parsed.fullName && parsed.suggestedEmail && parsed.password) return parsed;
+      if (
+        parsed.fullName &&
+        parsed.suggestedEmail &&
+        parsed.password &&
+        isValidGmailFormat(parsed.suggestedEmail, { forbidDots: true }) &&
+        /[A-Za-z].*[0-9]{6}@gmail\.com$/.test(parsed.suggestedEmail)
+      ) {
+        return parsed;
+      }
     }
   } catch {
     // ignore
@@ -130,7 +139,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     const s = new Set<string>();
     submissions.forEach((sub) => {
       if (sub.taskCode === 'smart_gmail' && sub.status !== 'Rejected') {
-        s.add(sub.proofSummary.trim().toLowerCase());
+        s.add(canonicalizeGmailAddress(sub.submittedEmail || sub.proofSummary));
       }
     });
     return s;
@@ -167,13 +176,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     const exclude = new Set<string>(existingEmails);
     try {
       const savedUsed = JSON.parse(localStorage.getItem(USED_GMAILS_STORAGE_KEY) || '[]') as string[];
-      savedUsed.forEach((e) => exclude.add(String(e).toLowerCase()));
+      savedUsed.forEach((e) => exclude.add(canonicalizeGmailAddress(e)));
       if (markCurrentUsed && identity.suggestedEmail) {
-        exclude.add(identity.suggestedEmail.toLowerCase());
+        exclude.add(canonicalizeGmailAddress(identity.suggestedEmail));
       }
       localStorage.setItem(
         USED_GMAILS_STORAGE_KEY,
-        JSON.stringify(Array.from(exclude).slice(-120))
+        JSON.stringify(Array.from(exclude).slice(-150))
       );
       localStorage.removeItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`);
     } catch {
@@ -221,13 +230,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       return;
     }
     const proof = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
-    const gmailRegex = /^[a-z0-9.]{6,30}@gmail\.com$/;
-    if (!gmailRegex.test(proof)) {
-      onToast('Enter a valid @gmail.com address (6–30 chars before @gmail.com).');
+    const canonicalProof = canonicalizeGmailAddress(proof);
+    if (!isValidGmailFormat(proof, { forbidDots: true })) {
+      onToast('Enter a valid dotless @gmail.com address (dots are disabled to prevent Gmail alias duplicates).');
       return;
     }
-    if (existingEmails.has(proof)) {
-      onToast('Duplicate Gmail detected: this address is already submitted.');
+    if (existingEmails.has(canonicalProof)) {
+      onToast('Duplicate Gmail detected (canonical match): this address or a dot-alias is already submitted.');
       return;
     }
     setIsSecureSubmitting(true);
@@ -248,11 +257,16 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       ]);
       try {
         localStorage.removeItem(`${FIRST_COPY_TS_PREFIX}${identity.suggestedEmail}`);
+        const prevUsed = JSON.parse(localStorage.getItem(USED_GMAILS_STORAGE_KEY) || '[]') as string[];
+        localStorage.setItem(
+          USED_GMAILS_STORAGE_KEY,
+          JSON.stringify(Array.from(new Set([...prevUsed.map(canonicalizeGmailAddress), canonicalProof])).slice(-150))
+        );
       } catch {
         // ignore
       }
       const nextExclude = new Set<string>(existingEmails);
-      nextExclude.add(proof);
+      nextExclude.add(canonicalProof);
       const fresh = generateIndianIdentity(nextExclude);
       setIdentity(fresh);
       try {

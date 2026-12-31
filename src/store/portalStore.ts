@@ -1,5 +1,8 @@
 import type { GeneratedIdentity, PortalState } from '../types';
 import {
+  generateUniqueDotlessGmailIdentity,
+} from '../../shared/gmailIdentity.mjs';
+import {
   ADMIN_APK_VERSION,
   APK_VERSION,
   APP_VERSION,
@@ -136,58 +139,20 @@ const LAST_NAMES = [
   'Sah', 'Mandal', 'Chauhan', 'Malhotra', 'Bansal', 'Kapoor', 'Rathore', 'Maurya',
 ];
 
-const STRONG_PASS_WORDS = [
-  'Bharat', 'India', 'Smart', 'Secure', 'Lucky', 'Super', 'Master', 'Royal',
-  'Delta', 'Tiger', 'Target', 'Active', 'Bright', 'Shield', 'Falcon', 'Prime',
-];
-
-function secureRandInt(maxExclusive: number): number {
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const arr = new Uint32Array(1);
-    crypto.getRandomValues(arr);
-    return arr[0] % maxExclusive;
-  }
-  return Math.floor(Math.random() * maxExclusive);
-}
+const ALL_INDIAN_FIRST_NAMES = [...FIRST_NAMES_MALE, ...FIRST_NAMES_FEMALE];
 
 export function generateIndianIdentity(excludeEmails?: Set<string>): GeneratedIdentity {
-  for (let attempt = 0; attempt < 25; attempt++) {
-    const isFemale = secureRandInt(10) < 3;
-    const first = isFemale
-      ? FIRST_NAMES_FEMALE[secureRandInt(FIRST_NAMES_FEMALE.length)]
-      : FIRST_NAMES_MALE[secureRandInt(FIRST_NAMES_MALE.length)];
-    const last = LAST_NAMES[secureRandInt(LAST_NAMES.length)];
-    const day = String(secureRandInt(28) + 1).padStart(2, '0');
-    const month = String(secureRandInt(12) + 1).padStart(2, '0');
-    // 6-digit random unique number (100000 - 999999) so suggested Gmails never collide
-    const sixDigit = 100000 + secureRandInt(900000);
-    const useDot = secureRandInt(2) === 0;
-    const email = useDot
-      ? `${first.toLowerCase()}.${last.toLowerCase()}${sixDigit}@gmail.com`
-      : `${first.toLowerCase()}${last.toLowerCase()}${sixDigit}@gmail.com`;
-
-    if (excludeEmails && excludeEmails.has(email.toLowerCase()) && attempt < 20) {
-      continue;
-    }
-
-    const passWord = STRONG_PASS_WORDS[secureRandInt(STRONG_PASS_WORDS.length)];
-    const rand4 = 1000 + secureRandInt(9000);
-    const symbols = ['@', '#', '!', '$'];
-    const sym = symbols[secureRandInt(symbols.length)];
-
-    return {
-      fullName: `${first} ${last}`,
-      dob: `${day}/${month}/2000`,
-      suggestedEmail: email,
-      password: `${passWord}${sym}${rand4}`,
-    };
-  }
-  const fallbackNum = 100000 + secureRandInt(900000);
+  const generated = generateUniqueDotlessGmailIdentity({
+    excludeEmails: excludeEmails || new Set<string>(),
+    firstNames: ALL_INDIAN_FIRST_NAMES,
+    lastNames: LAST_NAMES,
+    year: 2000,
+  });
   return {
-    fullName: 'Rohan Sharma',
-    dob: '15/06/2000',
-    suggestedEmail: `rohansharma${fallbackNum}@gmail.com`,
-    password: `Bharat@${1000 + secureRandInt(9000)}`,
+    fullName: generated.fullName,
+    dob: generated.dob,
+    suggestedEmail: generated.suggestedEmail,
+    password: generated.password,
   };
 }
 

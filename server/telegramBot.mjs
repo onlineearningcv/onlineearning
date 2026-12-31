@@ -7,8 +7,9 @@ import {
   getBindingByTelegramId,
   performTelegramDailyCheckIn,
   redeemBindCodeInBot,
+  sanitizeBotSubmissionForClient,
   startTelegramEmailTaskSession,
-  submitTelegramEmailTask,
+  validateAndSubmitTelegramEmailTask,
 } from './telegramSecurity.mjs';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
@@ -640,7 +641,7 @@ function formatEmailTaskHtml(session, justCreated = true) {
   return [
     `<b>📧 Register Account (Fresh Gmail Task)</b>`,
     `💰 <b>Get from ₹14 to ₹35</b> (Pending Admin Review)`,
-    justCreated ? '<blockquote>Tap any field below to copy cleanly:</blockquote>' : '<blockquote>Active Gmail profile:</blockquote>',
+    justCreated ? '<blockquote>Tap any field below to copy cleanly (Dotless Gmail + Strong Password):</blockquote>' : '<blockquote>Active Gmail profile:</blockquote>',
     '',
     `👤 First Name : <code>${escapeHtml(firstName)}</code>`,
     `👥 Last Name  : <code>${escapeHtml(lastName)}</code>`,
@@ -650,7 +651,7 @@ function formatEmailTaskHtml(session, justCreated = true) {
     '',
     `⚠️ <b>Be sure to use the specified data, otherwise the account will not be paid.</b>`,
     waitNote,
-    '<i>Custom Gmail? Send /submit_gmail your@gmail.com</i>',
+    '<i>🛡️ Verified on Done (max 4 tries before 15-min pause). Temp credentials delete after submit.</i>',
   ].join('\n');
 }
 
@@ -872,7 +873,7 @@ export async function handleTelegramUpdate(
         );
         return { ok: true, handled: 'gmail_needs_bind' };
       }
-      await callTelegramApi(
+      const sentPrompt = await callTelegramApi(
         activeToken,
         'sendMessage',
         {
@@ -882,12 +883,12 @@ export async function handleTelegramUpdate(
           reply_markup: {
             inline_keyboard: [
               [
-                { text: '✅ Done (Submit After 60s)', callback_data: 'tg_email_submit' },
-                { text: '🚫 Cancel Task', callback_data: 'tg_email_cancel' },
+                { text: '✅ Done', callback_data: 'tg_email_submit' },
+                { text: '🚫 Cancel', callback_data: 'tg_email_cancel' },
               ],
               [
                 { text: '🔄 New Identity', callback_data: 'tg_email_new' },
-                { text: '❓ How to Create?', callback_data: 'tg_faq_gmail' },
+                { text: '❓ How to create account?', callback_data: 'tg_faq_gmail' },
               ],
               [{ text: '⬅️ Back to Menu', callback_data: 'tg_menu' }],
             ],
@@ -895,6 +896,10 @@ export async function handleTelegramUpdate(
         },
         fetchImpl
       );
+      if (sentPrompt?.result?.message_id) {
+        ses.session.promptMessageId = sentPrompt.result.message_id;
+        if (!db) writeDb(activeDb);
+      }
       return { ok: true, handled: 'gmail_command' };
     }
 
@@ -909,19 +914,28 @@ export async function handleTelegramUpdate(
         );
         return { ok: true, handled: 'submit_gmail_needs_verify' };
       }
-      const subRes = submitTelegramEmailTask(activeDb, {
+      const subRes = await validateAndSubmitTelegramEmailTask(activeDb, {
         telegramUserId: fromUser.id,
         binding,
         customEmail: argStr,
+        fetchImpl,
       });
       if (!db) writeDb(activeDb);
+      if (subRes.ok && subRes.promptMessageId) {
+        void callTelegramApi(
+          activeToken,
+          'deleteMessage',
+          { chat_id: chatId, message_id: subRes.promptMessageId },
+          fetchImpl
+        ).catch(() => {});
+      }
       const replyTxt = subRes.ok
-        ? `✅ <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)`
+        ? `✅ <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)\n<i>🔒 Temporary credentials deleted from session &amp; chat for security.</i>`
         : escapeHtml(subRes.error);
       await callTelegramApi(
         activeToken,
         'sendMessage',
-        { chat_id: chatId, parse_mode: 'HTML', text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding) },
+        { chat_id: chatId, parse_mode: 'HTML', text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding, cfg) },
         fetchImpl
       );
       return { ok: true, handled: 'submit_gmail_command', subRes };
@@ -1376,7 +1390,7 @@ export async function handleTelegramUpdate(
           return { ok: true, handled: 'callback_email_needs_bind' };
         }
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
-        await callTelegramApi(
+        const sentPrompt = await callTelegramApi(
           activeToken,
           'sendMessage',
           {
@@ -1386,12 +1400,12 @@ export async function handleTelegramUpdate(
             reply_markup: {
               inline_keyboard: [
                 [
-                  { text: '✅ Done (Submit After 60s)', callback_data: 'tg_email_submit' },
-                  { text: '🚫 Cancel Task', callback_data: 'tg_email_cancel' },
+                  { text: '✅ Done', callback_data: 'tg_email_submit' },
+                  { text: '🚫 Cancel', callback_data: 'tg_email_cancel' },
                 ],
                 [
                   { text: '🔄 New Identity', callback_data: 'tg_email_new' },
-                  { text: '❓ How to Create?', callback_data: 'tg_faq_gmail' },
+                  { text: '❓ How to create account?', callback_data: 'tg_faq_gmail' },
                 ],
                 [{ text: '⬅️ Back to Menu', callback_data: 'tg_menu' }],
               ],
@@ -1399,13 +1413,25 @@ export async function handleTelegramUpdate(
           },
           fetchImpl
         );
+        if (sentPrompt?.result?.message_id) {
+          ses.session.promptMessageId = sentPrompt.result.message_id;
+          if (!db) writeDb(activeDb);
+        }
         return { ok: true, handled: data };
       }
 
       if (data === 'tg_email_cancel') {
         if (binding?.uid) {
-          cancelTelegramEmailTaskSession(activeDb, { telegramUserId: fromUser.id, uid: binding.uid });
+          const cancelRes = cancelTelegramEmailTaskSession(activeDb, { telegramUserId: fromUser.id, uid: binding.uid });
           if (!db) writeDb(activeDb);
+          for (const msgId of cancelRes.deletedPromptIds || []) {
+            void callTelegramApi(
+              activeToken,
+              'deleteMessage',
+              { chat_id: fromUser.id, message_id: msgId },
+              fetchImpl
+            ).catch(() => {});
+          }
         }
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id, text: 'Task cancelled.' }, fetchImpl);
         await callTelegramApi(
@@ -1813,27 +1839,53 @@ export async function handleTelegramUpdate(
       }
 
       if (data === 'tg_email_submit') {
-        const subRes = submitTelegramEmailTask(activeDb, { telegramUserId: fromUser.id, binding });
-        if (!db) writeDb(activeDb);
+        // Immediate "🔄 Checking..." floating toast matching Image 1 while verifying email existence via API
         await callTelegramApi(
           activeToken,
           'answerCallbackQuery',
           {
             callback_query_id: cq.id,
-            text: subRes.ok ? '✅ Gmail Submitted!' : subRes.error,
-            show_alert: !subRes.ok,
+            text: '🔄 Checking...',
           },
           fetchImpl
         );
+
+        const subRes = await validateAndSubmitTelegramEmailTask(activeDb, {
+          telegramUserId: fromUser.id,
+          binding,
+          fetchImpl,
+        });
+        if (!db) writeDb(activeDb);
+
         if (subRes.ok) {
+          if (subRes.promptMessageId) {
+            void callTelegramApi(
+              activeToken,
+              'deleteMessage',
+              { chat_id: fromUser.id, message_id: subRes.promptMessageId },
+              fetchImpl
+            ).catch(() => {});
+          }
           await callTelegramApi(
             activeToken,
             'sendMessage',
             {
               chat_id: fromUser.id,
               parse_mode: 'HTML',
-              text: `🎉 <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)`,
-              reply_markup: buildPostVerifyKeyboard(binding),
+              text: `🎉 <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)\n\n<i>🔒 Temporary password &amp; personal fields deleted automatically for security.</i>`,
+              reply_markup: buildPostVerifyKeyboard(binding, cfg),
+            },
+            fetchImpl
+          );
+        } else {
+          await callTelegramApi(
+            activeToken,
+            'sendMessage',
+            {
+              chat_id: fromUser.id,
+              parse_mode: 'HTML',
+              text: escapeHtml(subRes.error),
+              ...(subRes.paused ? { reply_markup: buildPostVerifyKeyboard(binding, cfg) } : {}),
             },
             fetchImpl
           );
@@ -2089,7 +2141,9 @@ export async function getTelegramStatusSnapshot({ refreshChats = true, fetchImpl
     testers: (db.telegramTesters || []).slice(0, 30),
     verifyLogs: (db.telegramVerifyLogs || []).slice(0, 30),
     bindings: (db.telegramBindings || []).slice(0, 50),
-    botEmailSubmissions: (db.telegramEmailSubmissions || []).slice(0, 50),
+    botEmailSubmissions: (db.telegramEmailSubmissions || [])
+      .slice(0, 50)
+      .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: false })),
     botDailyLogs: (db.telegramBotDailyLogs || []).slice(0, 50),
   };
 }
