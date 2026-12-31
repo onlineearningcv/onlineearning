@@ -34,6 +34,7 @@ const pollerState = {
   lastError: null,
   lastMatchedCount: 0,
   lastEmailsScanned: 0,
+  lastTimings: null,
 };
 
 let activeTimer = null;
@@ -114,99 +115,141 @@ function extractReadableEmailText(rawSource) {
   return chunks.join(' ').replace(/\s+/g, ' ').trim().slice(0, 12000);
 }
 
+let inFlightPollPromise = null;
+
 export async function testGmailImapLogin({ user, pass }) {
   const client = new ImapFlow({
     host: 'imap.gmail.com',
     port: 993,
     secure: true,
+    connectionTimeout: 15000,
+    greetingTimeout: 12000,
+    socketTimeout: 25000,
     auth: { user, pass },
     logger: false,
   });
   await client.connect();
-  await client.logout().catch(() => {});
+  await Promise.race([client.logout(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
+  try {
+    client.close();
+  } catch {
+    // ignore
+  }
   return true;
 }
 
 export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan = false }) {
-  const client = new ImapFlow({
-    host: 'imap.gmail.com',
-    port: 993,
-    secure: true,
-    auth: { user, pass },
-    logger: false,
-  });
-
-  await client.connect();
-  let matchedCount = 0;
-  let scannedCount = 0;
-
-  const paidForBotNotify = [];
-  const expiredForBotCleanup = [];
-
-  try {
-    const lookbackHours = forceRescan ? 48 : 30;
-    const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
-    const db = readDb();
-    const prevStatuses = new Map((db.orders || []).map((o) => [o.orderId, o.status]));
-    let dbChanged = expireOldOrders(db, expiryMinutes);
-    for (const o of db.orders || []) {
-      const isTg = o.metadata?.channel === 'telegram_bot' || String(o.deviceId || '').startsWith('TG_');
-      if (isTg && o.status === 'EXPIRED' && o.telegramQrMessageId && !o.telegramQrDeleted) {
-        expiredForBotCleanup.push({ order: o, justExpired: prevStatuses.get(o.orderId) === 'PENDING' });
-      }
+  // Serialize concurrent IMAP connections against the same Gmail mailbox cleanly
+  if (inFlightPollPromise) {
+    if (!forceRescan) {
+      return await inFlightPollPromise;
     }
+    await inFlightPollPromise.catch(() => {});
+  }
 
-    const existingEmailTxIds = new Set(
-      (db.transactions || []).map((t) => t.emailMsgId).filter(Boolean)
-    );
+  const runTask = (async () => {
+    const tStart = Date.now();
+    const timings = { connectMs: 0, logoutMs: 0, totalMs: 0, folders: [] };
+    const client = new ImapFlow({
+      host: 'imap.gmail.com',
+      port: 993,
+      secure: true,
+      connectionTimeout: 15000,
+      greetingTimeout: 12000,
+      socketTimeout: 25000,
+      auth: { user, pass },
+      logger: false,
+    });
 
-    const scanBoxes = forceRescan ? [...FOLDERS_TO_CHECK, '[Gmail]/All Mail'] : FOLDERS_TO_CHECK;
+    await client.connect();
+    timings.connectMs = Date.now() - tStart;
+    let matchedCount = 0;
+    let scannedCount = 0;
 
-    for (const folder of scanBoxes) {
-      if (folder === '[Gmail]/All Mail' && matchedCount > 0) continue;
-      let lock;
-      try {
-        lock = await client.getMailboxLock(folder);
-      } catch {
-        continue;
+    const paidForBotNotify = [];
+    const expiredForBotCleanup = [];
+
+    try {
+      const lookbackHours = forceRescan ? 48 : 30;
+      const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
+      const db = readDb();
+      const prevStatuses = new Map((db.orders || []).map((o) => [o.orderId, o.status]));
+      let dbChanged = expireOldOrders(db, expiryMinutes);
+      for (const o of db.orders || []) {
+        const isTg = o.metadata?.channel === 'telegram_bot' || String(o.deviceId || '').startsWith('TG_');
+        if (isTg && o.status === 'EXPIRED' && o.telegramQrMessageId && !o.telegramQrDeleted) {
+          expiredForBotCleanup.push({ order: o, justExpired: prevStatuses.get(o.orderId) === 'PENDING' });
+        }
       }
 
-      try {
-        const uids = await client.search({ since }, { uid: true });
-        const recentUids = uids.slice(forceRescan ? -45 : -25);
-        if (recentUids.length === 0) continue;
+      const existingEmailTxIds = new Set(
+        (db.transactions || []).map((t) => t.emailMsgId).filter(Boolean)
+      );
 
-        // Pass 1 (fast header-only): inspect envelopes first so we never download bulky MIME bodies for non-payment emails
-        const candidateUids = [];
-        for await (const hdr of client.fetch(recentUids, { envelope: true, uid: true }, { uid: true })) {
-          const msgId = hdr.envelope?.messageId || `${folder}:${hdr.uid}`;
-          if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
-          if (existingEmailTxIds.has(msgId)) continue;
+      const scanBoxes = forceRescan ? [...FOLDERS_TO_CHECK, '[Gmail]/All Mail'] : FOLDERS_TO_CHECK;
 
-          const subject = String(hdr.envelope?.subject || '');
-          const fromText = (hdr.envelope?.from || []).map((f) => `${f.name || ''} ${f.address || ''}`).join(' ');
-          const looksLikePaymentAlert =
-            /fam|upi|pay|receiv|credit|money|rs\.?|₹|inr|refund|revers|declin|fail|bank|txn|alert/i.test(
-              `${subject} ${fromText}`
-            );
-
-          if (!looksLikePaymentAlert) {
-            if (!db.processedEmailIds.includes(msgId)) {
-              db.processedEmailIds.push(msgId);
-              if (db.processedEmailIds.length > 500) {
-                db.processedEmailIds = db.processedEmailIds.slice(-300);
-              }
-              dbChanged = true;
-            }
-            continue;
-          }
-          candidateUids.push(hdr.uid);
+      for (const folder of scanBoxes) {
+        if (folder === '[Gmail]/All Mail' && matchedCount > 0) continue;
+        const fStart = Date.now();
+        const fStat = { folder, uidsFound: 0, recentCount: 0, candidateCount: 0, ms: 0, error: null };
+        let lock;
+        try {
+          lock = await client.getMailboxLock(folder);
+        } catch (lockErr) {
+          fStat.error = lockErr?.message || 'Mailbox lock unavailable';
+          fStat.ms = Date.now() - fStart;
+          timings.folders.push(fStat);
+          continue;
         }
 
-        if (candidateUids.length === 0) continue;
+        try {
+          const uidsRaw = await client.search({ since }, { uid: true });
+          const uids = Array.isArray(uidsRaw) ? uidsRaw : [];
+          fStat.uidsFound = uids.length;
+          const recentUids = uids.slice(forceRescan ? -80 : -35);
+          fStat.recentCount = recentUids.length;
+          if (recentUids.length === 0) {
+            fStat.ms = Date.now() - fStart;
+            timings.folders.push(fStat);
+            continue;
+          }
 
-        // Pass 2: fetch full MIME source ONLY for matched payment/bank alert candidates
-        for await (const msg of client.fetch(candidateUids, { envelope: true, source: true }, { uid: true })) {
+          // Pass 1 (fast header-only): inspect envelopes first so we never download bulky MIME bodies for non-payment emails
+          const candidateUids = [];
+          for await (const hdr of client.fetch(recentUids, { envelope: true, uid: true }, { uid: true })) {
+            const msgId = hdr.envelope?.messageId || `${folder}:${hdr.uid}`;
+            if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
+            if (existingEmailTxIds.has(msgId)) continue;
+
+            const subject = String(hdr.envelope?.subject || '');
+            const fromText = (hdr.envelope?.from || []).map((f) => `${f.name || ''} ${f.address || ''}`).join(' ');
+            const looksLikePaymentAlert =
+              /fam|upi|pay|receiv|credit|money|rs\.?|₹|inr|refund|revers|declin|fail|bank|txn|alert/i.test(
+                `${subject} ${fromText}`
+              );
+
+            if (!looksLikePaymentAlert) {
+              if (!db.processedEmailIds.includes(msgId)) {
+                db.processedEmailIds.push(msgId);
+                if (db.processedEmailIds.length > 500) {
+                  db.processedEmailIds = db.processedEmailIds.slice(-300);
+                }
+                dbChanged = true;
+              }
+              continue;
+            }
+            candidateUids.push(hdr.uid);
+          }
+
+          fStat.candidateCount = candidateUids.length;
+          if (candidateUids.length === 0) {
+            fStat.ms = Date.now() - fStart;
+            timings.folders.push(fStat);
+            continue;
+          }
+
+          // Pass 2: fetch full MIME source ONLY for matched payment/bank alert candidates
+          for await (const msg of client.fetch(candidateUids, { envelope: true, source: true }, { uid: true })) {
           const msgId = msg.envelope?.messageId || `${folder}:${msg.uid}`;
           if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
           if (existingEmailTxIds.has(msgId)) continue;
@@ -291,49 +334,72 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
           db.transactions.unshift(transaction);
           dbChanged = true;
         }
-      } finally {
-        lock.release();
-      }
-    }
-
-    // Always try re-matching any previously scanned but still un-matched transactions against PENDING/EXPIRED orders
-    for (const tx of db.transactions || []) {
-      if (tx.matchedOrderId || tx.eventType === 'REVERSAL' || tx.eventType === 'FAILED') continue;
-      const m = matchOrderForTransaction(db, tx, { allowExtendedLate: forceRescan });
-      if (m) {
-        matchedCount++;
-        dbChanged = true;
-        creditPaidTelegramOrder(db, m);
-        if (m.metadata?.channel === 'telegram_bot' || String(m.deviceId || '').startsWith('TG_')) {
-          paidForBotNotify.push({ order: m, transaction: tx });
+        } catch (folderErr) {
+          fStat.error = folderErr?.message || 'Folder fetch failed';
+        } finally {
+          fStat.ms = Date.now() - fStart;
+          timings.folders.push(fStat);
+          lock.release();
         }
       }
+
+      // Always try re-matching any previously scanned but still un-matched transactions against PENDING/EXPIRED orders
+      for (const tx of db.transactions || []) {
+        if (tx.matchedOrderId || tx.eventType === 'REVERSAL' || tx.eventType === 'FAILED') continue;
+        const m = matchOrderForTransaction(db, tx, { allowExtendedLate: forceRescan });
+        if (m) {
+          matchedCount++;
+          dbChanged = true;
+          creditPaidTelegramOrder(db, m);
+          if (m.metadata?.channel === 'telegram_bot' || String(m.deviceId || '').startsWith('TG_')) {
+            paidForBotNotify.push({ order: m, transaction: tx });
+          }
+        }
+      }
+
+      if (dbChanged) {
+        writeDb(db);
+      }
+
+      if (pollerHooks.onOrderPaid) {
+        for (const item of paidForBotNotify) {
+          await Promise.resolve(pollerHooks.onOrderPaid(item.order, item.transaction)).catch(() => {});
+        }
+      }
+      if (pollerHooks.onOrderExpired) {
+        for (const item of expiredForBotCleanup) {
+          await Promise.resolve(pollerHooks.onOrderExpired(item.order, { justExpired: item.justExpired })).catch(() => {});
+        }
+      }
+    } finally {
+      const lStart = Date.now();
+      await Promise.race([client.logout(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
+      try {
+        client.close();
+      } catch {
+        // ignore
+      }
+      timings.logoutMs = Date.now() - lStart;
+      timings.totalMs = Date.now() - tStart;
     }
 
-    if (dbChanged) {
-      writeDb(db);
-    }
+    pollerState.lastPollAt = new Date().toISOString();
+    pollerState.lastError = null;
+    pollerState.lastMatchedCount = matchedCount;
+    pollerState.lastEmailsScanned = scannedCount;
+    pollerState.lastTimings = timings;
 
-    if (pollerHooks.onOrderPaid) {
-      for (const item of paidForBotNotify) {
-        await Promise.resolve(pollerHooks.onOrderPaid(item.order, item.transaction)).catch(() => {});
-      }
-    }
-    if (pollerHooks.onOrderExpired) {
-      for (const item of expiredForBotCleanup) {
-        await Promise.resolve(pollerHooks.onOrderExpired(item.order, { justExpired: item.justExpired })).catch(() => {});
-      }
-    }
+    return { matchedCount, scannedCount, timings };
+  })();
+
+  inFlightPollPromise = runTask;
+  try {
+    return await runTask;
   } finally {
-    await client.logout().catch(() => {});
+    if (inFlightPollPromise === runTask) {
+      inFlightPollPromise = null;
+    }
   }
-
-  pollerState.lastPollAt = new Date().toISOString();
-  pollerState.lastError = null;
-  pollerState.lastMatchedCount = matchedCount;
-  pollerState.lastEmailsScanned = scannedCount;
-
-  return { matchedCount, scannedCount };
 }
 
 export function getEmailPollerStatus() {
