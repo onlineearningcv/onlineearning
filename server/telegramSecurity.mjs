@@ -41,21 +41,96 @@ function getHmacSecret() {
   return process.env.PAYMENT_HMAC_SECRET || `${apiKey}:oe-tg-bind-v1`;
 }
 
-let cachedFirebaseApiKey = null;
-function getFirebaseWebApiKey() {
-  if (process.env.FIREBASE_WEB_API_KEY) return process.env.FIREBASE_WEB_API_KEY.trim();
-  if (cachedFirebaseApiKey) return cachedFirebaseApiKey;
+let cachedFirebaseConfig = null;
+function getFirebaseProjectConfig() {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
   try {
     const raw = fs.readFileSync(path.resolve('firebase-applet-config.json'), 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed?.apiKey) {
-      cachedFirebaseApiKey = String(parsed.apiKey).trim();
-      return cachedFirebaseApiKey;
-    }
+    cachedFirebaseConfig = {
+      apiKey: String(process.env.FIREBASE_WEB_API_KEY || parsed?.apiKey || '').trim(),
+      projectId: String(parsed?.projectId || 'onlineearning-cv').trim(),
+      databaseId: String(parsed?.firestoreDatabaseId || '(default)').trim(),
+    };
+    return cachedFirebaseConfig;
   } catch {
-    // ignore missing file in custom environments
+    return {
+      apiKey: String(process.env.FIREBASE_WEB_API_KEY || '').trim(),
+      projectId: 'onlineearning-cv',
+      databaseId: '(default)',
+    };
   }
-  return '';
+}
+
+function getFirebaseWebApiKey() {
+  if (process.env.FIREBASE_WEB_API_KEY) return process.env.FIREBASE_WEB_API_KEY.trim();
+  return getFirebaseProjectConfig().apiKey;
+}
+
+async function persistTelegramBindingWithUserToken({ idToken, uid, binding, fetchImpl = globalThis.fetch }) {
+  if (!idToken || !uid || !binding?.telegramUserId) return false;
+  const cfg = getFirebaseProjectConfig();
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+  const headers = {
+    Authorization: `Bearer ${idToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    // 1. Always persist owner-private telegram binding snapshot (allowed cleanly by users/{uid}/private/{docId})
+    await fetchImpl(`${baseUrl}/users/${encodeURIComponent(uid)}/private/telegramBinding`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        fields: {
+          uid: { stringValue: String(uid) },
+          telegramUserId: { stringValue: String(binding.telegramUserId) },
+          telegramUsername: { stringValue: String(binding.telegramUsername || '') },
+          boundAt: { stringValue: String(binding.boundAt || '') },
+          lockSignature: { stringValue: String(binding.lockSignature || '') },
+          permanentAccess: { booleanValue: true },
+        },
+      }),
+    }).catch(() => {});
+
+    // 2. Check users/{uid} before setting telegramBound so we honor tgBindLockedOk immutable rule cleanly
+    const getRes = await fetchImpl(`${baseUrl}/users/${encodeURIComponent(uid)}`, { headers }).catch(() => null);
+    if (!getRes || !getRes.ok) return false;
+    const uDoc = await getRes.json().catch(() => null);
+    const alreadyBoundInFs = Boolean(uDoc?.fields?.telegramBound?.booleanValue);
+    if (alreadyBoundInFs) {
+      return true;
+    }
+
+    const mask = [
+      'isTelegramVerified',
+      'telegramBound',
+      'telegramUserId',
+      'telegramUsername',
+      'telegramBoundAt',
+      'telegramBindSignature',
+    ]
+      .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+      .join('&');
+
+    const patchRes = await fetchImpl(`${baseUrl}/users/${encodeURIComponent(uid)}?${mask}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        fields: {
+          isTelegramVerified: { booleanValue: true },
+          telegramBound: { booleanValue: true },
+          telegramUserId: { stringValue: String(binding.telegramUserId) },
+          telegramUsername: { stringValue: String(binding.telegramUsername || '') },
+          telegramBoundAt: { stringValue: String(binding.boundAt || '') },
+          telegramBindSignature: { stringValue: String(binding.lockSignature || '') },
+        },
+      }),
+    }).catch(() => null);
+    return Boolean(patchRes && patchRes.ok);
+  } catch {
+    return false;
+  }
 }
 
 export function ensureSecurityCollections(db) {
@@ -564,6 +639,15 @@ export async function loginAndBindTelegramUser(
 
     db.telegramBindings.unshift(binding);
     db.telegramBindFailures = db.telegramBindFailures.filter((f) => String(f.telegramUserId) !== tgId);
+    if (data.idToken) {
+      const persisted = await persistTelegramBindingWithUserToken({
+        idToken: String(data.idToken),
+        uid,
+        binding,
+        fetchImpl,
+      });
+      if (persisted) binding.persistedToFirestore = true;
+    }
     return { ok: true, binding };
   } catch (err) {
     return { ok: false, code: 503, error: err?.message || 'Unable to verify Website login right now.' };
@@ -593,7 +677,10 @@ export function restoreTelegramBindingForUser(
   if (!cleanUid || !cleanTg || cleanTg.length < 4) {
     return { ok: false, code: 400, error: 'Valid UID and Telegram User ID required.' };
   }
-  if (!boundAt || String(boundAt) < TG_BIND_RESET_CUTOFF_ISO) {
+  const cutoffMs = Date.parse(TG_BIND_RESET_CUTOFF_ISO);
+  const boundMs = Date.parse(String(boundAt || ''));
+  const hasSig = String(lockSignature || '').trim().length >= 32;
+  if (!boundAt || (Number.isFinite(boundMs) ? boundMs < cutoffMs : !hasSig)) {
     return { ok: false, ignoredStale: true, error: 'Stale pre-reset binding not restored.' };
   }
 
@@ -627,6 +714,16 @@ export function restoreTelegramBindingForUser(
   };
   db.telegramBindings.unshift(binding);
   return { ok: true, restored: true, binding };
+}
+
+export function restoreAllBindingsFromFirestore(db, bindingsList = []) {
+  ensureSecurityCollections(db);
+  let restoredCount = 0;
+  for (const item of bindingsList || []) {
+    const r = restoreTelegramBindingForUser(db, item || {});
+    if (r.restored) restoredCount += 1;
+  }
+  return { ok: true, restoredCount, totalBindings: db.telegramBindings.length };
 }
 
 /**

@@ -1252,3 +1252,66 @@ test('Telegram QR deletes automatically when Expired/Cancelled, Check credits Pa
   assert.match(balText, /Added \(UPI\):.*25/);
   assert.equal(balText.includes('<blockquote>'), false, 'Balance message must be concise');
 });
+
+test('Permanent Telegram login persists via Firestore idToken, /api/telegram/admin/restore-bindings bulk-hydrates Render, and mark-bonus-credited succeeds cleanly', async () => {
+  const { restoreAllBindingsFromFirestore } = await import('../server/telegramSecurity.mjs');
+  const db: Record<string, any> = {};
+
+  // Bulk restore skips pre-reset binds and restores valid post-reset binds safely
+  const bulkRes = restoreAllBindingsFromFirestore(db, [
+    {
+      uid: 'uid_pre',
+      telegramUserId: '111000111',
+      boundAt: '2026-12-31T15:00:00.000Z',
+    },
+    {
+      uid: 'uid_post_1',
+      email: 'post1@onlineearning.cv',
+      telegramUserId: '7368123191',
+      boundAt: '2027-01-01T01:30:00.000Z',
+      bonusCredited: true,
+      lockSignature: 'a'.repeat(64),
+    },
+  ]);
+  assert.equal(bulkRes.restoredCount, 1);
+  assert.equal(db.telegramBindings.length, 1);
+  assert.equal(db.telegramBindings[0].telegramUserId, '7368123191');
+
+  // HTTP /api/telegram/admin/restore-bindings and /mark-bonus-credited both succeed with 200 OK
+  const server = http.createServer(gatewayApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/telegram/admin/restore-bindings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'tg-test-key' },
+      body: JSON.stringify({
+        bindings: [
+          {
+            uid: 'uid_http_restored',
+            email: 'http@onlineearning.cv',
+            telegramUserId: '888999000',
+            boundAt: '2027-01-01T02:00:00.000Z',
+            lockSignature: 'b'.repeat(64),
+          },
+        ],
+      }),
+    });
+    assert.equal(r.status, 200);
+    const rJson = (await r.json()) as Record<string, any>;
+    assert.equal(rJson.ok, true);
+    assert.equal(rJson.restoredCount >= 1, true);
+
+    const markRes = await fetch(`http://127.0.0.1:${port}/api/telegram/admin/mark-bonus-credited`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'tg-test-key' },
+      body: JSON.stringify({ uid: 'uid_http_restored' }),
+    });
+    assert.equal(markRes.status, 200);
+    const markJson = (await markRes.json()) as Record<string, any>;
+    assert.equal(markJson.ok, true);
+    assert.equal(markJson.binding?.bonusStatus, 'Credited');
+  } finally {
+    server.close();
+  }
+});

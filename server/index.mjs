@@ -62,6 +62,7 @@ import {
   markTelegramBindBonusCredited,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
+  restoreAllBindingsFromFirestore,
   restoreTelegramBindingForUser,
   sanitizeBotSubmissionForClient,
   startTelegramEmailTaskSession,
@@ -456,9 +457,6 @@ app.post('/api/orders/:orderId/reverse', requireApiKey, (req, res) => {
     matchedOrderId: rev.order.orderId,
   };
   db.transactions.unshift(revTx);
-  if (result.order?.status === 'PAID') {
-    creditPaidTelegramOrder(db, result.order);
-  }
   writeDb(db);
   return res.json({
     ok: true,
@@ -805,9 +803,6 @@ app.post('/api/spin/status', (req, res) => {
   const signals = extractSpinSignals(req, req.body);
   const db = readDb();
   const { summary } = getOrCreateSpinProfile(db, { uid, validReferrals, ...signals });
-  if (result.order?.status === 'PAID') {
-    creditPaidTelegramOrder(db, result.order);
-  }
   writeDb(db);
   return res.json({ ok: true, summary });
 });
@@ -1256,11 +1251,20 @@ app.post('/api/telegram/admin/mark-bonus-credited', requireApiKey, (req, res) =>
   const db = readDb();
   const binding = markTelegramBindBonusCredited(db, req.body?.uid);
   if (!binding) return res.status(404).json({ ok: false, error: 'Binding not found' });
-  if (result.order?.status === 'PAID') {
-    creditPaidTelegramOrder(db, result.order);
-  }
   writeDb(db);
   return res.json({ ok: true, binding });
+});
+
+app.post('/api/telegram/admin/restore-bindings', requireApiKey, (req, res) => {
+  const list = Array.isArray(req.body?.bindings) ? req.body.bindings : [];
+  const db = readDb();
+  const resBulk = restoreAllBindingsFromFirestore(db, list);
+  if (resBulk.restoredCount > 0) writeDb(db);
+  return res.json({
+    ok: true,
+    restoredCount: resBulk.restoredCount,
+    totalBindings: (db.telegramBindings || []).length,
+  });
 });
 
 /* ── Telegram Mini App (`/tg-app`) Verified Bootstrap & Task Endpoints ── */

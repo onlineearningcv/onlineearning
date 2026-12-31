@@ -847,6 +847,61 @@ export default function App() {
       }
     };
 
+    const restoreFirestoreBindingsToGateway = async () => {
+      try {
+        const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const apiKey = (() => {
+          try {
+            return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+          } catch {
+            return 'oe-famapp-test-2026';
+          }
+        })();
+        const boundFromFs = allUsers
+          .filter((u) => Boolean(u.telegramBound && u.telegramUserId))
+          .map((u) => ({
+            uid: u.id,
+            email: u.email,
+            name: u.name,
+            appId: u.appId || '',
+            telegramUserId: String(u.telegramUserId || ''),
+            telegramUsername: u.telegramUsername || '',
+            boundAt: u.telegramBoundAt || '',
+            bonusCredited: Boolean(u.telegramBonusCredited),
+            lockSignature: u.telegramBindSignature || '',
+          }));
+        if (boundFromFs.length > 0 && !cancelled) {
+          await fetch(`${gwUrl}/api/telegram/admin/restore-bindings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+            body: JSON.stringify({ bindings: boundFromFs }),
+          }).catch(() => {});
+        }
+        // Re-sync botToken / chats if gateway restarted fresh without env var set
+        if (telegramSettings?.botToken && !telegramSettings.botToken.includes('...') && !cancelled) {
+          const stRes = await fetch(`${gwUrl}/api/telegram/status?refresh=0`, {
+            headers: { 'x-api-key': apiKey },
+          }).catch(() => null);
+          const stJson = stRes && stRes.ok ? await stRes.json().catch(() => null) : null;
+          if (stJson && !stJson.configured) {
+            await fetch(`${gwUrl}/api/telegram/config`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+              body: JSON.stringify({
+                botToken: telegramSettings.botToken,
+                channelUrl: telegramSettings.channelUrl || 'https://t.me/onlineearningdesk',
+                groupUrl: telegramSettings.groupUrl || 'https://t.me/onlineearningcv',
+                publicUrl: gwUrl,
+                mode: 'auto',
+              }),
+            }).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore transient network error
+      }
+    };
+
     const reconcileTelegramWalletCredits = async () => {
       try {
         const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
@@ -895,10 +950,12 @@ export default function App() {
       }
     };
 
+    void restoreFirestoreBindingsToGateway();
     void pullGatewayPaidUpgrades();
     void reconcileTelegramBindings();
     void reconcileTelegramWalletCredits();
     const timer = window.setInterval(() => {
+      void restoreFirestoreBindingsToGateway();
       void pullGatewayPaidUpgrades();
       void reconcileTelegramBindings();
       void reconcileTelegramWalletCredits();
@@ -907,7 +964,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [authReady, isAdmin, paymentTransactions, allBuyerProfiles, allUsers, buyerStoreConfig.gatewayUrl]);
+  }, [authReady, isAdmin, paymentTransactions, allBuyerProfiles, allUsers, buyerStoreConfig.gatewayUrl, telegramSettings]);
 
   useEffect(() => {
     if (bioConfigLoaded && isAdmin && !bioConfig.enforceOnLogin) {
@@ -923,6 +980,56 @@ export default function App() {
       .reduce((acc, s) => acc + s.amount, 0);
     return { ...currentUser, pendingHold: pendingSum };
   }, [currentUser, submissions]);
+
+  // Auto-restore permanently bound Telegram ID on Render whenever a bound user opens Website or APK
+  useEffect(() => {
+    if (
+      !authReady ||
+      !hydratedUser?.id ||
+      !hydratedUser.telegramBound ||
+      !hydratedUser.telegramUserId ||
+      !auth.currentUser
+    ) {
+      return;
+    }
+    const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+    let cancelled = false;
+    void (async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken || cancelled) return;
+        await fetch(`${gwUrl}/api/telegram/bind/restore`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idToken,
+            email: hydratedUser.email,
+            name: hydratedUser.name,
+            appId: hydratedUser.appId,
+            telegramUserId: hydratedUser.telegramUserId,
+            telegramUsername: hydratedUser.telegramUsername || '',
+            boundAt: hydratedUser.telegramBoundAt || '',
+            bonusCredited: Boolean(hydratedUser.telegramBonusCredited),
+            lockSignature: hydratedUser.telegramBindSignature || '',
+          }),
+        });
+      } catch {
+        // non-fatal background auto-restore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    hydratedUser?.id,
+    hydratedUser?.telegramBound,
+    hydratedUser?.telegramUserId,
+    hydratedUser?.telegramBoundAt,
+    hydratedUser?.telegramBonusCredited,
+    hydratedUser?.telegramBindSignature,
+    buyerStoreConfig.gatewayUrl,
+  ]);
 
   // Global Background Payment Watcher: keeps checking pending/recently-cut QR payments
   // even when user closes the QR modal, switches tabs, or reloads the page!
