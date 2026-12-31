@@ -803,7 +803,7 @@ function mapPortalSettingsDoc(s: Record<string, unknown>): AppSettings {
     appVersion: epochOk
       ? pickHighestVersion(PORTAL_CONFIG.appVersion, s.appVersion)
       : PORTAL_CONFIG.appVersion,
-    versionDate: epochOk ? String(s.versionDate || '30 Dec 2026') : '30 Dec 2026',
+    versionDate: epochOk ? String(s.versionDate || '01 Jan 2027') : '01 Jan 2027',
     withdrawalsEnabled: Boolean(s.withdrawalsEnabled ?? true),
     maintenanceMode: Boolean(s.maintenanceMode ?? false),
     minWithdrawal: Number(s.minWithdrawal || 25),

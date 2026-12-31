@@ -14,12 +14,12 @@ class AdminFirebaseOptions {
       'https://onlineearning-cv-default-rtdb.asia-southeast1.firebasedatabase.app';
 
   static const String adminApkDownloadUrl =
-      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_v1.2.1.apk';
+      'https://github.com/onlineearningcv/onlineearning/releases/download/latest-admin-apk/OnlineEarningAdmin_v2.0.0.apk';
 
   static const String trustedReleasePrefix =
       'https://github.com/onlineearningcv/onlineearning/releases/';
 
   static const String adminEmail = 'sunnyroy121521@gmail.com';
   static const String expectedPackage = 'cv.onlineearning.admin';
-  static const String appVersion = 'v1.2.1';
+  static const String appVersion = 'v2.0.0';
 }

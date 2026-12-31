@@ -355,7 +355,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       if (!alreadySynced) {
         onUpdateSettings({
           appVersion: PORTAL_CONFIG.appVersion,
-          versionDate: '30 Dec 2026',
+          versionDate: '01 Jan 2027',
           versionEpoch: PORTAL_CONFIG.versionEpoch,
         });
       }

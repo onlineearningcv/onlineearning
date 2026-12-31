@@ -116,30 +116,65 @@ function extractReadableEmailText(rawSource) {
 }
 
 let inFlightPollPromise = null;
+let sharedImapClient = null;
+let sharedImapCredKey = '';
 
-export async function testGmailImapLogin({ user, pass }) {
-  const client = new ImapFlow({
+function createImapClient({ user, pass }) {
+  return new ImapFlow({
     host: 'imap.gmail.com',
     port: 993,
     secure: true,
+    family: 4,
+    disableAutoIdle: true,
     connectionTimeout: 15000,
     greetingTimeout: 12000,
     socketTimeout: 25000,
     auth: { user, pass },
     logger: false,
   });
-  await client.connect();
-  await Promise.race([client.logout(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
+}
+
+async function closeClientSafe(client) {
+  if (!client) return;
+  await Promise.race([client.logout(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
   try {
     client.close();
   } catch {
     // ignore
   }
+}
+
+async function getPersistentImapClient({ user, pass }) {
+  const credKey = `${user}:${pass.length}`;
+  if (sharedImapClient && sharedImapCredKey === credKey && sharedImapClient.usable) {
+    return { client: sharedImapClient, reused: true };
+  }
+  if (sharedImapClient) {
+    await closeClientSafe(sharedImapClient);
+    sharedImapClient = null;
+  }
+  const client = createImapClient({ user, pass });
+  client.on('error', () => {
+    if (sharedImapClient === client) sharedImapClient = null;
+  });
+  client.on('close', () => {
+    if (sharedImapClient === client) sharedImapClient = null;
+  });
+  await client.connect();
+  sharedImapClient = client;
+  sharedImapCredKey = credKey;
+  return { client, reused: false };
+}
+
+export async function testGmailImapLogin({ user, pass }) {
+  const client = createImapClient({ user, pass });
+  await client.connect();
+  await closeClientSafe(client);
   return true;
 }
 
 export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan = false }) {
-  // Serialize concurrent IMAP connections against the same Gmail mailbox cleanly
+  // Serialize concurrent IMAP calls cleanly so two sockets never fight over Gmail rate limits
   if (inFlightPollPromise) {
     if (!forceRescan) {
       return await inFlightPollPromise;
@@ -149,19 +184,30 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
 
   const runTask = (async () => {
     const tStart = Date.now();
-    const timings = { connectMs: 0, logoutMs: 0, totalMs: 0, folders: [] };
-    const client = new ImapFlow({
-      host: 'imap.gmail.com',
-      port: 993,
-      secure: true,
-      connectionTimeout: 15000,
-      greetingTimeout: 12000,
-      socketTimeout: 25000,
-      auth: { user, pass },
-      logger: false,
-    });
-
-    await client.connect();
+    const timings = { connectMs: 0, reusedSession: false, logoutMs: 0, totalMs: 0, folders: [] };
+    let client;
+    let reused = false;
+    try {
+      const conn = await getPersistentImapClient({ user, pass });
+      client = conn.client;
+      reused = conn.reused;
+      timings.reusedSession = reused;
+    } catch {
+      if (sharedImapClient) {
+        await closeClientSafe(sharedImapClient);
+        sharedImapClient = null;
+      }
+      client = createImapClient({ user, pass });
+      client.on('error', () => {
+        if (sharedImapClient === client) sharedImapClient = null;
+      });
+      client.on('close', () => {
+        if (sharedImapClient === client) sharedImapClient = null;
+      });
+      await client.connect();
+      sharedImapClient = client;
+      sharedImapCredKey = `${user}:${pass.length}`;
+    }
     timings.connectMs = Date.now() - tStart;
     let matchedCount = 0;
     let scannedCount = 0;
@@ -170,7 +216,7 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
     const expiredForBotCleanup = [];
 
     try {
-      const lookbackHours = forceRescan ? 48 : 30;
+      const lookbackHours = forceRescan ? 48 : 36;
       const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
       const db = readDb();
       const prevStatuses = new Map((db.orders || []).map((o) => [o.orderId, o.status]));
@@ -203,53 +249,43 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
         }
 
         try {
-          const uidsRaw = await client.search({ since }, { uid: true });
-          const uids = Array.isArray(uidsRaw) ? uidsRaw : [];
-          fStat.uidsFound = uids.length;
-          const recentUids = uids.slice(forceRescan ? -80 : -35);
-          fStat.recentCount = recentUids.length;
-          if (recentUids.length === 0) {
-            fStat.ms = Date.now() - fStart;
-            timings.folders.push(fStat);
-            continue;
-          }
+          const seqsRaw = await client.search({ since });
+          const seqs = Array.isArray(seqsRaw) ? seqsRaw : [];
+          fStat.uidsFound = seqs.length;
+          const recentSeqs = seqs.slice(forceRescan ? -80 : -35);
+          fStat.recentCount = recentSeqs.length;
+          if (recentSeqs.length > 0) {
+            // Pass 1 (fast header-only): inspect envelopes first before fetching raw MIME attachments
+            const candidateSeqs = [];
+            for await (const hdr of client.fetch(recentSeqs, { envelope: true, uid: true })) {
+              const msgId = hdr.envelope?.messageId || `${folder}:${hdr.uid || hdr.seq}`;
+              if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
+              if (existingEmailTxIds.has(msgId)) continue;
 
-          // Pass 1 (fast header-only): inspect envelopes first so we never download bulky MIME bodies for non-payment emails
-          const candidateUids = [];
-          for await (const hdr of client.fetch(recentUids, { envelope: true, uid: true }, { uid: true })) {
-            const msgId = hdr.envelope?.messageId || `${folder}:${hdr.uid}`;
-            if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
-            if (existingEmailTxIds.has(msgId)) continue;
+              const subject = String(hdr.envelope?.subject || '');
+              const fromText = (hdr.envelope?.from || []).map((f) => `${f.name || ''} ${f.address || ''}`).join(' ');
+              const looksLikePaymentAlert =
+                /fam|upi|pay|receiv|credit|money|rs\.?|₹|inr|refund|revers|declin|fail|bank|txn|alert/i.test(
+                  `${subject} ${fromText}`
+                );
 
-            const subject = String(hdr.envelope?.subject || '');
-            const fromText = (hdr.envelope?.from || []).map((f) => `${f.name || ''} ${f.address || ''}`).join(' ');
-            const looksLikePaymentAlert =
-              /fam|upi|pay|receiv|credit|money|rs\.?|₹|inr|refund|revers|declin|fail|bank|txn|alert/i.test(
-                `${subject} ${fromText}`
-              );
-
-            if (!looksLikePaymentAlert) {
-              if (!db.processedEmailIds.includes(msgId)) {
-                db.processedEmailIds.push(msgId);
-                if (db.processedEmailIds.length > 500) {
-                  db.processedEmailIds = db.processedEmailIds.slice(-300);
+              if (!looksLikePaymentAlert) {
+                if (!db.processedEmailIds.includes(msgId)) {
+                  db.processedEmailIds.push(msgId);
+                  if (db.processedEmailIds.length > 500) {
+                    db.processedEmailIds = db.processedEmailIds.slice(-300);
+                  }
+                  dbChanged = true;
                 }
-                dbChanged = true;
+                continue;
               }
-              continue;
+              candidateSeqs.push(hdr.seq);
             }
-            candidateUids.push(hdr.uid);
-          }
 
-          fStat.candidateCount = candidateUids.length;
-          if (candidateUids.length === 0) {
-            fStat.ms = Date.now() - fStart;
-            timings.folders.push(fStat);
-            continue;
-          }
-
-          // Pass 2: fetch full MIME source ONLY for matched payment/bank alert candidates
-          for await (const msg of client.fetch(candidateUids, { envelope: true, source: true }, { uid: true })) {
+            fStat.candidateCount = candidateSeqs.length;
+            if (candidateSeqs.length > 0) {
+              // Pass 2: fetch full MIME source ONLY for matched payment/bank alert candidates
+              for await (const msg of client.fetch(candidateSeqs, { envelope: true, source: true })) {
           const msgId = msg.envelope?.messageId || `${folder}:${msg.uid}`;
           if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
           if (existingEmailTxIds.has(msgId)) continue;
@@ -330,12 +366,17 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
             }
           }
 
-          existingEmailTxIds.add(msgId);
-          db.transactions.unshift(transaction);
-          dbChanged = true;
+              existingEmailTxIds.add(msgId);
+              db.transactions.unshift(transaction);
+              dbChanged = true;
+            }
+          }
         }
         } catch (folderErr) {
           fStat.error = folderErr?.message || 'Folder fetch failed';
+          if (sharedImapClient === client) {
+            sharedImapClient = null;
+          }
         } finally {
           fStat.ms = Date.now() - fStart;
           timings.folders.push(fStat);
@@ -371,15 +412,13 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
           await Promise.resolve(pollerHooks.onOrderExpired(item.order, { justExpired: item.justExpired })).catch(() => {});
         }
       }
-    } finally {
-      const lStart = Date.now();
-      await Promise.race([client.logout(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
-      try {
-        client.close();
-      } catch {
-        // ignore
+    } catch (pollErr) {
+      if (sharedImapClient === client) {
+        await closeClientSafe(client);
+        sharedImapClient = null;
       }
-      timings.logoutMs = Date.now() - lStart;
+      throw pollErr;
+    } finally {
       timings.totalMs = Date.now() - tStart;
     }
 
@@ -414,7 +453,7 @@ export function startEmailPoller({ expiryMinutes = 2 } = {}) {
 
   const user = (process.env.GMAIL_USER || '').trim();
   const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
-  const intervalSec = Math.max(4, Number(process.env.EMAIL_POLL_SECONDS) || 6);
+  const intervalSec = Math.max(15, Number(process.env.EMAIL_POLL_SECONDS) || 20);
 
   pollerState.user = user;
   pollerState.hasPassword = Boolean(pass);
