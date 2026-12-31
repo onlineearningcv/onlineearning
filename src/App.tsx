@@ -791,16 +791,14 @@ export default function App() {
 
     const reconcileTelegramBindings = async () => {
       try {
-        // 1. Auto-clean specific removed test binding (requested removal on 31 Dec 2026)
-        const staleTestUser = allUsers.find(
+        // 1. Auto-clean stale pre-reset test bindings (< 2026-12-31T19:55:00Z) so users start clean without "already bound" errors
+        const staleBoundUsers = allUsers.filter(
           (u) =>
-            u.id === 'uKJWjNBWeQX5Xs9cSQYYH77yh7g1' &&
             u.telegramBound &&
-            u.telegramUserId === '7368123191' &&
-            String(u.telegramBoundAt || '').startsWith('2026-12-31T15:43:38')
+            (!u.telegramBoundAt || String(u.telegramBoundAt) < '2026-12-31T19:55:00Z')
         );
-        if (staleTestUser) {
-          await adminResetTelegramBindDoc(staleTestUser.id);
+        for (const staleUser of staleBoundUsers) {
+          await adminResetTelegramBindDoc(staleUser.id);
         }
 
         // 2. Auto-credit any bound user whose ₹5 Telegram Bind Bonus hasn't settled yet

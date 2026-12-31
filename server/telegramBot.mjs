@@ -5,6 +5,8 @@ import {
   BOT_BIND_BONUS_INR,
   cancelTelegramEmailTaskSession,
   getBindingByTelegramId,
+  loginAndBindTelegramUser,
+  normalizeBindCodeInput,
   performTelegramDailyCheckIn,
   redeemBindCodeInBot,
   sanitizeBotSubmissionForClient,
@@ -432,6 +434,9 @@ export function recordTelegramTester(db, fromUser, verifyState = null) {
           pendingBindSetAtMs: verifyState.pendingBindCode ? Date.now() : null,
         }
       : {}),
+    ...(verifyState && 'awaitingLogin' in verifyState
+      ? { awaitingLogin: Boolean(verifyState.awaitingLogin) }
+      : {}),
   };
   if (idx >= 0) {
     db.telegramTesters[idx] = entry;
@@ -478,7 +483,8 @@ function buildPostVerifyKeyboard(binding, _cfg = null) {
   if (!binding) {
     return {
       inline_keyboard: [
-        [{ text: '🚀 Join Bot from Website to Claim ₹5', url: 'https://onlineearning.cv/dashboard' }],
+        [{ text: '🔐 Login Website Account (Auto-Bind +₹5)', callback_data: 'tg_login_prompt' }],
+        [{ text: '🚀 Join Bot from Website (Get /bind Code)', url: 'https://onlineearning.cv/dashboard' }],
         [{ text: '✅ My Verification Status', callback_data: 'tg_my_status' }],
       ],
     };
@@ -721,14 +727,14 @@ export async function handleTelegramUpdate(
       return { ok: true, handled: 'id_command' };
     }
 
-    if (/^\/(spin|withdraw|special|whatsapp|image|buyer)/i.test(cmdToken)) {
+    if (/^\/(spin|withdraw|special|whatsapp|image)/i.test(cmdToken)) {
       if (!db) writeDb(activeDb);
       await callTelegramApi(
         activeToken,
         'sendMessage',
         {
           chat_id: chatId,
-          text: '⚠️ Security Policy: Telegram Bot par sirf (1) 📅 Daily Check-In aur (2) 📧 Email (Gmail) Task allowed hain. Spin & Win, Bank Withdrawal, Special Task, aur Buyer Store ke liye OnlineEarning Website ya Official App use karein.',
+          text: '⚠️ Security Policy: Telegram Bot par Daily Check-In, Register Gmail, My Accounts, Balance/Withdraw, Referrals, Buyer Upgrade, aur Payment Receive tools available hain. Web extras ke liye OnlineEarning Website open karein.',
           reply_markup: wasAlreadyVerified
             ? buildPostVerifyKeyboard(getBindingByTelegramId(activeDb, fromUser.id))
             : joinKeyboard,
@@ -750,8 +756,126 @@ export async function handleTelegramUpdate(
     recordTelegramTester(activeDb, fromUser, { bothJoined: Boolean(verifyRes.ok && verifyRes.bothJoined) });
     const binding = getBindingByTelegramId(activeDb, fromUser.id);
 
-    // Handle /bind OEBIND-... or deep-link /start OEBIND-...
-    const possibleCode = cmdToken === '/bind' ? argStr : cmdToken === '/start' && /^OEBIND-/i.test(argStr) ? argStr : '';
+    // Direct First-Time Login (/login email password OR reply after clicking Login button) -> Permanent Auto-Bind!
+    const isInteractiveLoginReply =
+      !text.startsWith('/') && Boolean(prevTester?.awaitingLogin) && text.includes('@');
+    if (cmdToken === '/login' || isInteractiveLoginReply) {
+      const loginPayload = cmdToken === '/login' ? argStr : text;
+      const loginTokens = loginPayload.trim().split(/[\s\r\n]+/).filter(Boolean);
+      const hasCreds = loginTokens.length >= 2 && loginTokens[0].includes('@');
+
+      if (hasCreds && msg.message_id) {
+        void callTelegramApi(
+          activeToken,
+          'deleteMessage',
+          { chat_id: chatId, message_id: msg.message_id },
+          fetchImpl
+        ).catch(() => {});
+      }
+
+      if (!verifyRes.bothJoined) {
+        if (!db) writeDb(activeDb);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          { chat_id: chatId, parse_mode: 'HTML', text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          fetchImpl
+        );
+        return { ok: true, handled: 'login_needs_verify' };
+      }
+
+      if (binding && !hasCreds) {
+        recordTelegramTester(activeDb, fromUser, { awaitingLogin: false });
+        if (!db) writeDb(activeDb);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: `🔒 <b>Already Permanently Linked!</b>\n👤 <b>Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>\n🛡️ Ek baar bind hone par Telegram Bot kabhi logout nahi hota — is TG ID par permanent access hai.`,
+            reply_markup: buildPostVerifyKeyboard(binding, cfg),
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'login_already_bound', binding };
+      }
+
+      if (!hasCreds) {
+        recordTelegramTester(activeDb, fromUser, { awaitingLogin: true });
+        if (!db) writeDb(activeDb);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: [
+              `🔐 <b>First-Time Login = Permanent Auto-Bind (+₹${BOT_BIND_BONUS_INR} Bonus)</b>`,
+              '',
+              'Apna OnlineEarning Website <b>Email</b> aur <b>Password</b> ek message me bhejein:',
+              `<code>/login your@gmail.com YourPassword</code>`,
+              '<i>(Ya sirf email aur password space dekar bhejein)</i>',
+              '',
+              `<blockquote>🛡️ <b>Security:</b> Bhejte hi aapka password message chat se delete ho jayega aur ek baar bind hone ke baad kabhi logout nahi hoga!</blockquote>`,
+            ].join('\n'),
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'login_prompt' };
+      }
+
+      const [loginEmail, ...restPass] = loginTokens;
+      const loginPass = restPass.join(' ');
+      const loginRes = await loginAndBindTelegramUser(activeDb, {
+        email: loginEmail,
+        password: loginPass,
+        fromUser,
+        bothJoined: Boolean(verifyRes.ok && verifyRes.bothJoined),
+        fetchImpl,
+      });
+      recordTelegramTester(activeDb, fromUser, { awaitingLogin: false, pendingBindCode: null });
+      if (!db) writeDb(activeDb);
+
+      if (loginRes.ok && loginRes.binding) {
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: loginRes.alreadyBound
+              ? `🔒 <b>Welcome Back! Permanent Access Active</b>\n👤 <b>Account:</b> <code>${escapeHtml(loginRes.binding.email || loginRes.binding.uid)}</code>`
+              : formatBindSuccessHtml(loginRes.binding),
+            reply_markup: buildPostVerifyKeyboard(loginRes.binding, cfg),
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'login_bind_success', binding: loginRes.binding };
+      }
+
+      await callTelegramApi(
+        activeToken,
+        'sendMessage',
+        {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text: loginRes.error || '❌ Login failed.',
+          reply_markup: buildPostVerifyKeyboard(loginRes.binding || binding, cfg),
+        },
+        fetchImpl
+      );
+      return { ok: true, handled: 'login_bind_failed', error: loginRes.error };
+    }
+
+    // Handle /bind OEBIND-... or shorthand /bind 67A9-EA72 or deep-link /start OEBIND-...
+    const startArgNorm = cmdToken === '/start' && argStr ? normalizeBindCodeInput(argStr) : '';
+    const possibleCode =
+      cmdToken === '/bind'
+        ? normalizeBindCodeInput(argStr)
+        : /^OEBIND-/i.test(startArgNorm)
+          ? startArgNorm
+          : '';
     if (cmdToken === '/bind' || possibleCode) {
       if (!verifyRes.bothJoined) {
         if (possibleCode && /^OEBIND-/i.test(possibleCode)) {
@@ -1294,6 +1418,46 @@ export async function handleTelegramUpdate(
           fetchImpl
         );
         return { ok: true, handled: 'callback_needs_verify' };
+      }
+
+      if (data === 'tg_login_prompt') {
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        if (binding) {
+          recordTelegramTester(activeDb, fromUser, { awaitingLogin: false });
+          if (!db) writeDb(activeDb);
+          await callTelegramApi(
+            activeToken,
+            'sendMessage',
+            {
+              chat_id: fromUser.id,
+              parse_mode: 'HTML',
+              text: `🔒 <b>Already Permanently Connected!</b>\n👤 <code>${escapeHtml(binding.email || binding.uid)}</code>\nIs Telegram ID par permanent access hai — kabhi logout nahi hota.`,
+              reply_markup: buildPostVerifyKeyboard(binding, cfg),
+            },
+            fetchImpl
+          );
+          return { ok: true, handled: 'callback_login_already_bound' };
+        }
+        recordTelegramTester(activeDb, fromUser, { awaitingLogin: true });
+        if (!db) writeDb(activeDb);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: [
+              `🔐 <b>Login with Website Email &amp; Password</b>`,
+              '',
+              'Apna Website <b>Email</b> aur <b>Password</b> niche reply me bhejein:',
+              `<code>your@gmail.com YourPassword</code>`,
+              '',
+              `<blockquote>✨ Pehli baar login karte hi aapka Telegram +₹${BOT_BIND_BONUS_INR} Bonus ke saath permanent link ho jayega aur password message chat se automatic delete ho jayega!</blockquote>`,
+            ].join('\n'),
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_login_prompt' };
       }
 
       if (data === 'tg_bind_help') {
@@ -1985,6 +2149,8 @@ export async function syncTelegramBotTransport({ fetchImpl = globalThis.fetch } 
     {
       commands: [
         { command: 'start', description: '🚀 Start & Verification (+₹5 Bonus)' },
+        { command: 'login', description: '🔐 Login Website Account (Auto-Bind)' },
+        { command: 'bind', description: '🔗 Link Account with Website Bind Code' },
         { command: 'menu', description: '📋 Main Bot Menu' },
         { command: 'gmail', description: '📧 Register Gmail Task (₹14-₹35)' },
         { command: 'checkin', description: '📅 Daily Check-In (30-Day Streak)' },

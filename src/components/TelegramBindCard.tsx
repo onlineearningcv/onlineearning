@@ -80,13 +80,19 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
   const [loading, setLoading] = useState(false);
   const [joiningBot, setJoiningBot] = useState(false);
   const [awaitingBotReturn, setAwaitingBotReturn] = useState(false);
-  const [showManualFallback, setShowManualFallback] = useState(false);
+  const [showManualFallback, setShowManualFallback] = useState(true);
   const [botUsername, setBotUsername] = useState('onlineearning_cv_bot');
+  const isPostResetUserBind = Boolean(
+    user.telegramBound &&
+      user.telegramUserId &&
+      user.telegramBoundAt &&
+      String(user.telegramBoundAt) >= '2026-12-31T19:55:00Z'
+  );
   const [binding, setBinding] = useState<TelegramBindingInfo | null>(() =>
-    user.telegramBound && user.telegramUserId
+    isPostResetUserBind
       ? {
           uid: user.id,
-          telegramUserId: user.telegramUserId,
+          telegramUserId: user.telegramUserId || '',
           telegramUsername: user.telegramUsername,
           boundAt: user.telegramBoundAt || '',
           bonusAmount: 5,
@@ -119,8 +125,36 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
         return null;
       }
       if (json.botUsername) setBotUsername(json.botUsername);
-      if (json.binding) {
-        setBinding(json.binding);
+      let activeBinding = json.binding || null;
+      if (!activeBinding && isPostResetUserBind && user.telegramUserId) {
+        // Restore permanent post-reset binding on Gateway if container restarted cleanly
+        try {
+          const restRes = await fetch(`${cleanGw}/api/telegram/bind/restore`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idToken,
+              email: user.email,
+              name: user.name,
+              appId: user.appId,
+              telegramUserId: user.telegramUserId,
+              telegramUsername: user.telegramUsername || '',
+              boundAt: user.telegramBoundAt || '',
+              bonusCredited: Boolean(user.telegramBonusCredited),
+              lockSignature: user.telegramBindSignature || '',
+            }),
+          });
+          const restJson = await restRes.json();
+          if (restRes.ok && restJson?.binding) {
+            activeBinding = restJson.binding;
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+
+      if (activeBinding) {
+        setBinding(activeBinding);
         setBindCode('');
         setAwaitingBotReturn(false);
       } else {
@@ -128,11 +162,32 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
         if (json.activeCode?.code) {
           setBindCode(json.activeCode.code);
           setExpiresInSec(json.activeCode.expiresInSec || 0);
+        } else {
+          // Auto-issue a fresh live /bind code so Dashboard always shows a valid ready-to-copy command
+          try {
+            const reqRes = await fetch(`${cleanGw}/api/telegram/bind/request`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                idToken,
+                name: user.name,
+                appId: user.appId,
+                email: user.email,
+              }),
+            });
+            const reqJson = await reqRes.json();
+            if (reqRes.ok && reqJson?.bindCode) {
+              setBindCode(String(reqJson.bindCode));
+              setExpiresInSec(Number(reqJson.ttlSeconds || 1800));
+            }
+          } catch {
+            // non-fatal
+          }
         }
       }
       if (onSyncedRef.current) {
         await onSyncedRef.current({
-          binding: json.binding || null,
+          binding: activeBinding,
           streak: json.streak || null,
           botSubmissions: json.botSubmissions || [],
         });
@@ -440,12 +495,6 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
                 Open @{botUsername} Directly <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
-            <a
-              href="/tg-app"
-              className="oe-neon-pill oe-neon-pill-purple px-4 py-3 rounded-xl text-white font-extrabold inline-flex items-center gap-1.5"
-            >
-              🚀 Open Mini App (Withdraw / Store / Pay)
-            </a>
           </div>
 
           {awaitingBotReturn && (
@@ -460,27 +509,43 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
             </div>
           )}
 
-          {bindCode && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => setShowManualFallback((v) => !v)}
-                className="text-[11px] text-sky-300 hover:text-sky-200 underline cursor-pointer"
-              >
-                {showManualFallback ? 'Hide manual code option' : 'Agar automatic open na ho? Manual command dekhein'}
-              </button>
+          {bindCode ? (
+            <div className="rounded-xl bg-[#030a17]/95 border border-sky-400/35 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-sky-300 uppercase tracking-wide">
+                  Telegram Bot Bind Command (Ya Bot me /login use karein)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowManualFallback((v) => !v)}
+                  className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+                >
+                  {showManualFallback ? 'Hide command' : 'Show command'}
+                </button>
+              </div>
               {showManualFallback && (
-                <div className="mt-2 p-3 rounded-xl bg-[#030a17] border border-sky-400/25 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-emerald-300 font-bold">/bind {bindCode}</span>
-                  <button
-                    type="button"
-                    onClick={() => void copyCommand(`/bind ${bindCode}`, 'Bot Command')}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" /> Copy
-                  </button>
-                </div>
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/90 border border-emerald-400/30 rounded-lg px-3 py-2">
+                    <span className="font-mono text-sm text-emerald-300 font-bold select-all">
+                      /bind {bindCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void copyCommand(`/bind ${bindCode}`, 'Bot /bind Command')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy /bind
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    Option 2 (Sabse Aasaan): Bot kholkar seedha <code className="text-amber-300">/login your@email.com password</code> bhejein — pehli baar login par auto-bind ho jayega aur kabhi logout nahi hoga!
+                  </p>
+                </>
               )}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#030a17]/80 border border-sky-400/25 p-3 text-[11px] text-slate-200">
+              💡 <strong>Direct Bot Login Available:</strong> Telegram Bot me jakar <strong>🔐 Login Website Account</strong> dabayein ya <code className="text-amber-300">/login email password</code> bhejein!
             </div>
           )}
 

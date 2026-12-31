@@ -60,6 +60,7 @@ import {
   markTelegramBindBonusCredited,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
+  restoreTelegramBindingForUser,
   sanitizeBotSubmissionForClient,
   startTelegramEmailTaskSession,
   unbindTelegramAccount,
@@ -1134,11 +1135,33 @@ app.post('/api/telegram/bind/ack-bonus', async (req, res) => {
   return res.json({ ok: true, binding });
 });
 
+app.post('/api/telegram/bind/restore', async (req, res) => {
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+  const db = readDb();
+  const resRestore = restoreTelegramBindingForUser(db, {
+    uid: authRes.uid,
+    email: authRes.email || req.body?.email || '',
+    name: req.body?.name || authRes.displayName || '',
+    appId: req.body?.appId || '',
+    telegramUserId: req.body?.telegramUserId || '',
+    telegramUsername: req.body?.telegramUsername || '',
+    boundAt: req.body?.boundAt || '',
+    bonusCredited: Boolean(req.body?.bonusCredited),
+    lockSignature: req.body?.lockSignature || '',
+  });
+  if (resRestore.restored) writeDb(db);
+  return res.status(resRestore.ok ? 200 : resRestore.code || 400).json(resRestore);
+});
+
 app.post('/api/telegram/admin/unbind', requireApiKey, (req, res) => {
   const db = readDb();
   const resUnbind = unbindTelegramAccount(db, {
     uid: req.body?.uid,
     telegramUserId: req.body?.telegramUserId,
+    unbindAll: Boolean(req.body?.unbindAll),
   });
   writeDb(db);
   return res.json(resUnbind);

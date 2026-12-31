@@ -23,9 +23,11 @@ const {
 const {
   cancelTelegramEmailTaskSession,
   createBindCodeForUser,
+  normalizeBindCodeInput,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
   redeemBindCodeInBot,
+  restoreTelegramBindingForUser,
   startTelegramEmailTaskSession,
   submitTelegramEmailTask,
   unbindTelegramAccount,
@@ -38,6 +40,12 @@ const {
   isValidGmailFormat,
 } = await import('../shared/gmailIdentity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
+// Isolate unit tests from developer local `.env` credentials loaded by dotenv
+process.env.TELEGRAM_BOT_TOKEN = '';
+process.env.EMAILVALIDATION_KEY = '';
+process.env.EMAIL_VERIFY_API_KEY = '';
+process.env.EMAIL_VERIFY_API_URL = '';
+process.env.EMAIL_VERIFY_REQUIRED = '';
 
 interface SentCall {
   method: string;
@@ -915,4 +923,98 @@ test('emailvalidation.io preset auto-configures /v1/info with apikey header and 
   assert.equal(res.exists, true);
   assert.equal(seenHeader, 'ema_demo_test_key_123');
   assert.match(seenUrl, /^https:\/\/api\.emailvalidation\.io\/v1\/info\?email=/);
+});
+
+test('Telegram Bot supports shorthand /bind 67A9-EA72, direct /login permanent auto-bind, unbindAll & restore', async () => {
+  process.env.FIREBASE_WEB_API_KEY = 'AIzaTestFirebaseMockKey';
+  const sentCalls: SentCall[] = [];
+  const baseFetch = makeMockTelegramFetch({ channelUserStatus: 'member', groupUserStatus: 'member', sentCalls });
+  const mockAuthFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
+    const s = String(url);
+    if (s.includes('identitytoolkit.googleapis.com/v1/accounts:signInWithPassword')) {
+      const b = JSON.parse(String(init.body || '{}'));
+      if (b.email === 'member@onlineearning.cv' && b.password === 'Secret#99') {
+        return new Response(
+          JSON.stringify({ localId: 'uid_direct_login', email: 'member@onlineearning.cv', displayName: 'Sunny Member' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ error: { message: 'INVALID_PASSWORD' } }), { status: 400 });
+    }
+    return baseFetch(url, init);
+  }) as typeof fetch;
+
+  // 1. Shorthand bind code 67A9-EA72 normalizes cleanly to OEBIND-67A9-EA72
+  assert.equal(normalizeBindCodeInput('67A9-EA72'), 'OEBIND-67A9-EA72');
+  assert.equal(normalizeBindCodeInput('67a9ea72'), 'OEBIND-67A9-EA72');
+  const db: Record<string, any> = { telegramTesters: [], telegramVerifyLogs: [], telegramConfig: {} };
+  const c = createBindCodeForUser(db, { uid: 'uid_short', email: 's@onlineearning.cv', name: 'S', appId: 'OE-SHORT' });
+  const shortSuffix = String(c.bindCode).replace(/^OEBIND-/, '');
+  const shortTg = { id: 444333222, username: 'short_binder', first_name: 'Short' };
+  const shortRedeem = redeemBindCodeInBot(db, { rawCode: shortSuffix, fromUser: shortTg, bothJoined: true });
+  assert.equal(shortRedeem.ok, true);
+  assert.equal(shortRedeem.binding?.uid, 'uid_short');
+
+  // 2. unbindAll wipes all bindings cleanly
+  const unbindAllRes = unbindTelegramAccount(db, { unbindAll: true });
+  assert.equal(unbindAllRes.removedCount, 1);
+  assert.equal(db.telegramBindings.length, 0);
+
+  // 3. Direct /login inside Telegram Bot verifies Firebase login, deletes password msg, permanently binds & never logs out
+  const tgLoginUser = { id: 555666777, username: 'tg_login_user', first_name: 'LoginUser' };
+  const loginRes = (await handleTelegramUpdate(
+    {
+      update_id: 201,
+      message: {
+        message_id: 3001,
+        chat: { id: tgLoginUser.id, type: 'private' },
+        from: tgLoginUser,
+        text: '/login member@onlineearning.cv Secret#99',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: mockAuthFetch }
+  )) as Record<string, any>;
+  assert.equal(loginRes.handled, 'login_bind_success');
+  assert.equal(loginRes.binding?.uid, 'uid_direct_login');
+  assert.equal(loginRes.binding?.boundVia, 'tg_login');
+  assert.equal(loginRes.binding?.permanentAccess, true);
+
+  const deletedPwd = sentCalls.find((c) => c.method === 'deleteMessage' && c.body.message_id === 3001);
+  assert.ok(deletedPwd, 'password message must be deleted immediately from Telegram chat');
+
+  // Attempting to switch to a different account on this permanently bound TG ID is blocked
+  const switchAttempt = (await handleTelegramUpdate(
+    {
+      update_id: 202,
+      message: {
+        message_id: 3002,
+        chat: { id: tgLoginUser.id, type: 'private' },
+        from: tgLoginUser,
+        text: '/login other@onlineearning.cv Pass123',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: mockAuthFetch }
+  )) as Record<string, any>;
+  assert.equal(switchAttempt.handled, 'login_bind_failed');
+
+  // 4. Stale pre-reset Firestore binding is refused; valid post-reset binding restores seamlessly
+  const staleRes = restoreTelegramBindingForUser(db, {
+    uid: 'uid_stale',
+    telegramUserId: '111222333',
+    boundAt: '2026-12-31T15:43:38.000Z',
+  });
+  assert.equal(staleRes.ok, false);
+  assert.equal(staleRes.ignoredStale, true);
+
+  const freshDb: Record<string, any> = {};
+  const validRestore = restoreTelegramBindingForUser(freshDb, {
+    uid: 'uid_direct_login',
+    email: 'member@onlineearning.cv',
+    telegramUserId: '555666777',
+    boundAt: '2027-01-01T01:30:00.000Z',
+    lockSignature: loginRes.binding.lockSignature,
+  });
+  assert.equal(validRestore.ok, true);
+  assert.equal(validRestore.restored, true);
+  assert.equal(freshDb.telegramBindings.length, 1);
 });

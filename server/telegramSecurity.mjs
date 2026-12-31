@@ -9,9 +9,10 @@ import {
 import { verifyEmailExistsViaApi } from './emailVerifier.mjs';
 import { recordStreakCheckIn } from './spinEngine.mjs';
 
-const BIND_CODE_TTL_MS = 10 * 60 * 1000;
+const BIND_CODE_TTL_MS = 30 * 60 * 1000;
 const BIND_FAIL_WINDOW_MS = 15 * 60 * 1000;
 const BIND_MAX_FAILURES = 5;
+export const TG_BIND_RESET_CUTOFF_ISO = '2026-12-31T19:55:00.000Z';
 export const BOT_GMAIL_MIN_WAIT_SEC = 60;
 export const BOT_GMAIL_COOLDOWN_SEC = 60;
 export const BOT_GMAIL_BURST_LIMIT = 8;
@@ -302,6 +303,21 @@ function recordBindFailure(db, tgId, nowMs) {
 /**
  * Permanently links 1 Telegram user <-> 1 Website account using a verified single-use bind code.
  */
+export function normalizeBindCodeInput(rawCode) {
+  const clean = String(rawCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  if (!clean) return '';
+  if (/^[A-F0-9]{4}-[A-F0-9]{4}$/.test(clean)) {
+    return `OEBIND-${clean}`;
+  }
+  if (/^[A-F0-9]{8}$/.test(clean)) {
+    return `OEBIND-${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
+  }
+  return clean;
+}
+
 export function redeemBindCodeInBot(
   db,
   { rawCode, fromUser, bothJoined },
@@ -346,15 +362,12 @@ export function redeemBindCodeInBot(
     };
   }
 
-  const normalized = String(rawCode || '')
-    .trim()
-    .toUpperCase()
-    .replace(/\s+/g, '');
+  const normalized = normalizeBindCodeInput(rawCode);
   if (!normalized || normalized.length < 8) {
     return {
       ok: false,
       code: 400,
-      error: 'Valid Bind Code daalein. Format: /bind OEBIND-XXXX-XXXX (Website Dashboard se copy karein).',
+      error: 'Valid Bind Code daalein. Format: /bind OEBIND-XXXX-XXXX (ya Bot me /login email password bhejein).',
     };
   }
 
@@ -414,7 +427,9 @@ export function redeemBindCodeInBot(
     bonusAmount: BOT_BIND_BONUS_INR,
     bonusStatus: 'PendingSync',
     bonusCreditedAt: null,
-    lockVersion: 1,
+    lockVersion: 2,
+    permanentAccess: true,
+    boundVia: 'bind_code',
     lockSignature: signTelegramRecord([matchEntry.uid, tgId, boundAt, 'PERMANENT_LOCK']),
   };
 
@@ -426,10 +441,212 @@ export function redeemBindCodeInBot(
 }
 
 /**
- * Admin-only removal of an existing Telegram <-> Website 1:1 binding for testing/reset.
+ * Direct Firebase Website Email+Password login inside Telegram Bot.
+ * First-time login automatically & permanently locks Telegram ID <-> Website UID (never logs out).
  */
-export function unbindTelegramAccount(db, { uid = '', telegramUserId = '' } = {}) {
+export async function loginAndBindTelegramUser(
+  db,
+  { email, password, fromUser, bothJoined, fetchImpl = globalThis.fetch },
+  nowMs = Date.now()
+) {
   ensureSecurityCollections(db);
+  const tgId = String(fromUser?.id || '').trim();
+  if (!tgId) return { ok: false, code: 400, error: 'Invalid Telegram user identity.' };
+
+  const failRec = db.telegramBindFailures.find((f) => String(f.telegramUserId) === tgId);
+  if (failRec && Number(failRec.lockedUntilMs || 0) > nowMs) {
+    const mins = Math.ceil((failRec.lockedUntilMs - nowMs) / 60000);
+    return {
+      ok: false,
+      code: 429,
+      error: `🚫 Too many failed login attempts. Wait ${mins} minutes before retrying.`,
+    };
+  }
+
+  if (!bothJoined) {
+    return {
+      ok: false,
+      code: 403,
+      needsVerify: true,
+      error: 'Pehle Channel aur Group DONO join & verify karein, uske baad Bot Login karein.',
+    };
+  }
+
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPass = String(password || '');
+
+  // If this Telegram ID is already permanently bound, NEVER log out or switch accounts
+  const existingTgBind = getBindingByTelegramId(db, tgId);
+  if (existingTgBind) {
+    if (!cleanEmail || String(existingTgBind.email || '').toLowerCase() === cleanEmail) {
+      return { ok: true, alreadyBound: true, binding: existingTgBind };
+    }
+    return {
+      ok: false,
+      code: 409,
+      alreadyBound: true,
+      binding: existingTgBind,
+      error: `🔒 Yeh Telegram ID pehle se ${existingTgBind.email || existingTgBind.uid} se permanently linked hai! Ek baar bind hone par kabhi logout/change nahi hota.`,
+    };
+  }
+
+  if (!cleanEmail.includes('@') || cleanPass.length < 4) {
+    return {
+      ok: false,
+      code: 400,
+      error: 'Format: <code>/login email@gmail.com password</code>',
+    };
+  }
+
+  const webApiKey = getFirebaseWebApiKey();
+  if (!webApiKey) {
+    return { ok: false, code: 500, error: 'Firebase authentication key missing on server.' };
+  }
+
+  try {
+    const res = await fetchImpl(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(webApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPass,
+          returnSecureToken: true,
+        }),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.localId) {
+      const errCode = String(data?.error?.message || 'INVALID_LOGIN_CREDENTIALS');
+      const rec = recordBindFailure(db, tgId, nowMs);
+      const rem = Math.max(0, BIND_MAX_FAILURES - rec.timestamps.length);
+      return {
+        ok: false,
+        code: 401,
+        error:
+          rem > 0
+            ? `❌ Website Email ya Password galat hai (${errCode}). ${rem} tries bache hain.`
+            : '🚫 5 galat login attempts ke baad 15-min lock activate ho gaya.',
+      };
+    }
+
+    const uid = String(data.localId);
+    const existingUidBind = getBindingByUid(db, uid);
+    if (existingUidBind && String(existingUidBind.telegramUserId) !== tgId) {
+      return {
+        ok: false,
+        code: 409,
+        alreadyBound: true,
+        error: `🔒 Yeh Website account (${cleanEmail}) pehle se kisi aur Telegram ID se permanently bind hai.`,
+      };
+    }
+
+    const boundAt = new Date(nowMs).toISOString();
+    const binding = {
+      uid,
+      appId: `OE-${uid.slice(0, 6).toUpperCase()}`,
+      email: String(data.email || cleanEmail),
+      name: String(data.displayName || fromUser?.first_name || 'Member'),
+      telegramUserId: tgId,
+      telegramUsername: fromUser?.username ? String(fromUser.username) : '',
+      telegramFirstName: fromUser?.first_name ? String(fromUser.first_name) : '',
+      boundAt,
+      bonusAmount: BOT_BIND_BONUS_INR,
+      bonusStatus: 'PendingSync',
+      bonusCreditedAt: null,
+      lockVersion: 2,
+      permanentAccess: true,
+      boundVia: 'tg_login',
+      lockSignature: signTelegramRecord([uid, tgId, boundAt, 'PERMANENT_LOCK']),
+    };
+
+    db.telegramBindings.unshift(binding);
+    db.telegramBindFailures = db.telegramBindFailures.filter((f) => String(f.telegramUserId) !== tgId);
+    return { ok: true, binding };
+  } catch (err) {
+    return { ok: false, code: 503, error: err?.message || 'Unable to verify Website login right now.' };
+  }
+}
+
+/**
+ * Restores a permanent post-reset binding on Render after server restart using authenticated Website Firestore data.
+ */
+export function restoreTelegramBindingForUser(
+  db,
+  {
+    uid,
+    email = '',
+    name = '',
+    appId = '',
+    telegramUserId = '',
+    telegramUsername = '',
+    boundAt = '',
+    bonusCredited = false,
+    lockSignature = '',
+  }
+) {
+  ensureSecurityCollections(db);
+  const cleanUid = String(uid || '').trim();
+  const cleanTg = String(telegramUserId || '').trim();
+  if (!cleanUid || !cleanTg || cleanTg.length < 4) {
+    return { ok: false, code: 400, error: 'Valid UID and Telegram User ID required.' };
+  }
+  if (!boundAt || String(boundAt) < TG_BIND_RESET_CUTOFF_ISO) {
+    return { ok: false, ignoredStale: true, error: 'Stale pre-reset binding not restored.' };
+  }
+
+  const byUid = getBindingByUid(db, cleanUid);
+  if (byUid) {
+    return { ok: true, alreadyPresent: true, binding: byUid };
+  }
+  const byTg = getBindingByTelegramId(db, cleanTg);
+  if (byTg && String(byTg.uid) !== cleanUid) {
+    return { ok: false, code: 409, error: 'Telegram ID belongs to another account.' };
+  }
+
+  const binding = {
+    uid: cleanUid,
+    appId: String(appId || ''),
+    email: String(email || ''),
+    name: String(name || 'Member'),
+    telegramUserId: cleanTg,
+    telegramUsername: String(telegramUsername || ''),
+    telegramFirstName: '',
+    boundAt: String(boundAt),
+    bonusAmount: BOT_BIND_BONUS_INR,
+    bonusStatus: bonusCredited ? 'Credited' : 'PendingSync',
+    bonusCreditedAt: bonusCredited ? String(boundAt) : null,
+    lockVersion: 2,
+    permanentAccess: true,
+    boundVia: 'firestore_restore',
+    lockSignature:
+      String(lockSignature || '') ||
+      signTelegramRecord([cleanUid, cleanTg, String(boundAt), 'PERMANENT_LOCK']),
+  };
+  db.telegramBindings.unshift(binding);
+  return { ok: true, restored: true, binding };
+}
+
+/**
+ * Admin-only removal of existing Telegram <-> Website 1:1 bindings (supports full unbindAll clean slate).
+ */
+export function unbindTelegramAccount(db, { uid = '', telegramUserId = '', unbindAll = false } = {}) {
+  ensureSecurityCollections(db);
+  if (unbindAll) {
+    const removed = [...db.telegramBindings];
+    db.telegramBindings = [];
+    db.telegramBindCodes = [];
+    db.telegramBindFailures = [];
+    db.telegramEmailVerifyGuards = [];
+    for (const tester of db.telegramTesters) {
+      tester.verifiedBoth = false;
+      tester.pendingBindCode = null;
+      tester.pendingBindSetAtMs = null;
+      tester.awaitingLogin = false;
+    }
+    return { ok: true, unbindAll: true, removedCount: removed.length, removed };
+  }
   const targetUid = String(uid || '').trim();
   const targetTg = String(telegramUserId || '').trim();
   const removed = db.telegramBindings.filter(
@@ -452,6 +669,7 @@ export function unbindTelegramAccount(db, { uid = '', telegramUserId = '' } = {}
       tester.verifiedBoth = false;
       tester.pendingBindCode = null;
       tester.pendingBindSetAtMs = null;
+      tester.awaitingLogin = false;
     }
   }
 
