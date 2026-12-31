@@ -884,3 +884,35 @@ test('Pre-submit API check enforces 4 attempts max, 15-min pause, Checking toast
   assert.equal('encryptedPassword' in storedRaw, false);
   assert.ok(storedRaw.canonicalEmailHash, 'compliance & duplicate hash retained after purge');
 });
+
+test('emailvalidation.io preset auto-configures /v1/info with apikey header and parses state/smtp_check responses', async () => {
+  const { interpretEmailVerifyPayload, resolveEmailVerifyConfig, verifyEmailExistsViaApi } = await import(
+    '../server/emailVerifier.mjs'
+  );
+
+  const cfg = resolveEmailVerifyConfig({ emailVerifyConfig: { apiKey: 'ema_demo_test_key_123' } });
+  assert.equal(cfg.configured, true);
+  assert.equal(cfg.provider, 'emailvalidation.io');
+  assert.equal(cfg.apiUrl, 'https://api.emailvalidation.io/v1/info');
+  assert.equal(cfg.keyHeader, 'apikey');
+
+  assert.equal(interpretEmailVerifyPayload({ state: 'deliverable', smtp_check: true }).exists, true);
+  assert.equal(interpretEmailVerifyPayload({ state: 'undeliverable', smtp_check: false }).exists, false);
+
+  let seenHeader = '';
+  let seenUrl = '';
+  const mockEvFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
+    seenUrl = String(url);
+    seenHeader = String((init.headers as Record<string, string>)?.apikey || '');
+    return new Response(
+      JSON.stringify({ email: 'kovenati123456@gmail.com', state: 'deliverable', smtp_check: true, reason: 'valid_mailbox' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const res = await verifyEmailExistsViaApi('kovenati123456@gmail.com', { config: cfg, fetchImpl: mockEvFetch });
+  assert.equal(res.ok, true);
+  assert.equal(res.exists, true);
+  assert.equal(seenHeader, 'ema_demo_test_key_123');
+  assert.match(seenUrl, /^https:\/\/api\.emailvalidation\.io\/v1\/info\?email=/);
+});

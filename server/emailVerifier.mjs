@@ -17,15 +17,25 @@ function readDotPath(obj, dotPath) {
   return cur;
 }
 
+/**
+ * @param {Record<string, any> | null} [db]
+ */
 export function resolveEmailVerifyConfig(db = null) {
   const saved = db?.emailVerifyConfig || {};
-  const apiUrl = String(process.env.EMAIL_VERIFY_API_URL || saved.apiUrl || '').trim();
-  const apiKey = String(process.env.EMAIL_VERIFY_API_KEY || saved.apiKey || '').trim();
+  const apiKey = String(
+    process.env.EMAILVALIDATION_KEY || process.env.EMAIL_VERIFY_API_KEY || saved.apiKey || ''
+  ).trim();
+  const isEmailValidationIoKey = apiKey.startsWith('ema_');
+  const rawApiUrl = String(process.env.EMAIL_VERIFY_API_URL || saved.apiUrl || '').trim();
+  const apiUrl = rawApiUrl || (apiKey && isEmailValidationIoKey ? 'https://api.emailvalidation.io/v1/info' : '');
+  const isEmailValidationIoUrl = /emailvalidation\.io/i.test(apiUrl);
   const method = String(process.env.EMAIL_VERIFY_METHOD || saved.method || 'GET').trim().toUpperCase() === 'POST'
     ? 'POST'
     : 'GET';
   const emailParam = String(process.env.EMAIL_VERIFY_PARAM || saved.emailParam || 'email').trim();
-  const keyHeader = String(process.env.EMAIL_VERIFY_KEY_HEADER || saved.keyHeader || 'Authorization').trim();
+  const keyHeader = String(
+    process.env.EMAIL_VERIFY_KEY_HEADER || saved.keyHeader || (isEmailValidationIoKey || isEmailValidationIoUrl ? 'apikey' : 'Authorization')
+  ).trim();
   const keyQueryParam = String(process.env.EMAIL_VERIFY_KEY_PARAM || saved.keyQueryParam || '').trim();
   const rapidApiHost = String(process.env.EMAIL_VERIFY_RAPIDAPI_HOST || saved.rapidApiHost || '').trim();
   const existsField = String(process.env.EMAIL_VERIFY_EXISTS_FIELD || saved.existsField || '').trim();
@@ -35,6 +45,7 @@ export function resolveEmailVerifyConfig(db = null) {
 
   return {
     configured: Boolean(apiUrl),
+    provider: isEmailValidationIoUrl || isEmailValidationIoKey ? 'emailvalidation.io' : 'custom',
     apiUrl,
     apiKey,
     method,
@@ -57,6 +68,8 @@ export function maskSecretValue(val) {
 /**
  * Evaluate heterogeneous JSON responses from common email validation providers
  * into a deterministic `{ decided, exists, reason }`.
+ * @param {any} payload
+ * @param {string} [customExistsField]
  */
 export function interpretEmailVerifyPayload(payload, customExistsField = '') {
   if (payload == null || typeof payload !== 'object') {
@@ -79,9 +92,21 @@ export function interpretEmailVerifyPayload(payload, customExistsField = '') {
     }
   }
 
-  // Explicit boolean checks common across verification APIs
+  // Status & state string checks (emailvalidation.io `state`/`status`, ZeroBounce, Abstract, Kickbox)
+  const stateVal = String(payload.state || payload.result?.state || payload.data?.state || '')
+    .trim()
+    .toLowerCase();
+  if (stateVal === 'deliverable') {
+    return { decided: true, exists: true, reason: payload.reason || 'deliverable' };
+  }
+  if (stateVal === 'undeliverable') {
+    return { decided: true, exists: false, reason: payload.reason || 'undeliverable' };
+  }
+
+  // Explicit boolean checks common across verification APIs (including emailvalidation.io `smtp_check`)
   const boolCandidates = [
     payload.exists,
+    payload.smtp_check,
     payload.is_valid,
     payload.valid,
     payload.registered,
@@ -89,6 +114,7 @@ export function interpretEmailVerifyPayload(payload, customExistsField = '') {
     payload.smtp_valid,
     payload.is_smtp_valid?.value,
     payload.data?.exists,
+    payload.data?.smtp_check,
     payload.data?.valid,
     payload.data?.deliverable,
     payload.result?.exists,
@@ -100,7 +126,6 @@ export function interpretEmailVerifyPayload(payload, customExistsField = '') {
     }
   }
 
-  // Status string checks (ZeroBounce / Abstract / Kickbox / custom)
   const statusVal = String(
     payload.status || payload.deliverability || payload.result?.status || payload.data?.status || ''
   )
@@ -118,10 +143,12 @@ export function interpretEmailVerifyPayload(payload, customExistsField = '') {
 
 /**
  * Call the configured Email Verification API with strict timeout & header support.
+ * @param {string} email
+ * @param {{ db?: Record<string, any> | null, config?: Record<string, any> | null, fetchImpl?: typeof globalThis.fetch, timeoutMs?: number }} [opts]
  */
 export async function verifyEmailExistsViaApi(
   email,
-  { db = null, config = null, fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}
+  { db = null, config = null, fetchImpl = globalThis.fetch, timeoutMs = 35000 } = {}
 ) {
   const cfg = config || resolveEmailVerifyConfig(db);
   if (!cfg.configured) {
@@ -178,22 +205,30 @@ export async function verifyEmailExistsViaApi(
     const res = await fetchImpl(requestUrl, init);
     const data = await res.json().catch(() => null);
     if (res.status === 429) {
+      const apiErrCode = data?.error?.code || data?.code || 'rate_limit_exceeded';
       return {
         ok: false,
         configured: true,
         rateLimited: true,
+        errorCode: apiErrCode,
         exists: false,
         status: 429,
-        error: 'External email verification API quota/rate limit reached. Wait a moment.',
+        error:
+          apiErrCode === 'quota_exceeded' || apiErrCode === 'overage_quota_exceeded'
+            ? 'Monthly email validation quota exhausted (quota_exceeded). Upgrade plan or wait for reset.'
+            : 'Email verification rate limit reached. Wait a few seconds and retry.',
       };
     }
     if (!res.ok) {
+      const apiErrCode = data?.error?.code || data?.code || '';
+      if (apiErrCode) console.warn('Email verify API error:', res.status, apiErrCode);
       return {
         ok: false,
         configured: true,
+        errorCode: apiErrCode,
         exists: false,
         status: res.status,
-        error: data?.message || data?.error || `Verification API HTTP ${res.status}`,
+        error: data?.error?.message || data?.message || data?.error || `Verification API HTTP ${res.status}`,
       };
     }
     const interpreted = interpretEmailVerifyPayload(data, cfg.existsField);
@@ -220,7 +255,7 @@ export async function verifyEmailExistsViaApi(
       configured: true,
       exists: false,
       status: 504,
-      error: err?.name === 'AbortError' ? 'Verification API timed out (8s).' : err?.message || 'Verification network error',
+      error: err?.name === 'AbortError' ? `Verification API timed out (${Math.round(timeoutMs / 1000)}s).` : err?.message || 'Verification network error',
     };
   } finally {
     clearTimeout(timer);
