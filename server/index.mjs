@@ -54,9 +54,11 @@ import {
 import {
   cancelTelegramEmailTaskSession,
   createBindCodeForUser,
+  creditPaidTelegramOrder,
   getActiveBindCodeForUid,
   getBindingByTelegramId,
   getBindingByUid,
+  getTelegramBotWalletSummary,
   markTelegramBindBonusCredited,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
@@ -331,6 +333,10 @@ app.get('/api/orders/:orderId', (req, res) => {
   if (recheckFast.ok && recheckFast.paid && !recheckFast.alreadyPaid) {
     changed = true;
   }
+  const fastOrd = db.orders.find((o) => o.orderId === req.params.orderId);
+  if (fastOrd && fastOrd.status === 'PAID' && !fastOrd.creditedToWallet) {
+    if (creditPaidTelegramOrder(db, fastOrd).credited) changed = true;
+  }
   if (changed) {
     writeDb(db);
   }
@@ -450,6 +456,9 @@ app.post('/api/orders/:orderId/reverse', requireApiKey, (req, res) => {
     matchedOrderId: rev.order.orderId,
   };
   db.transactions.unshift(revTx);
+  if (result.order?.status === 'PAID') {
+    creditPaidTelegramOrder(db, result.order);
+  }
   writeDb(db);
   return res.json({
     ok: true,
@@ -514,8 +523,11 @@ app.post('/api/orders/:orderId/recheck', async (req, res) => {
     });
   }
 
-  writeDb(db);
   const { order, transaction } = recheckRes;
+  if (order.status === 'PAID') {
+    creditPaidTelegramOrder(db, order);
+  }
+  writeDb(db);
   return res.json({
     ok: true,
     paid: order.status === 'PAID',
@@ -568,6 +580,7 @@ app.post('/api/orders/:orderId/verify-manual', requireApiKey, (req, res) => {
   order.transactionId = txId;
 
   db.transactions.unshift(tx);
+  creditPaidTelegramOrder(db, order);
   writeDb(db);
 
   return res.json({ ok: true, order, transaction: tx });
@@ -624,6 +637,9 @@ app.post('/api/orders/:orderId/claim-utr', async (req, res) => {
     });
   }
 
+  if (result.order?.status === 'PAID') {
+    creditPaidTelegramOrder(db, result.order);
+  }
   writeDb(db);
   return res.json({
     ok: true,
@@ -745,6 +761,9 @@ app.post('/api/webhook/notification', requireApiKey, async (req, res) => {
   };
 
   const matchedOrder = matchOrderForTransaction(db, transaction);
+  if (matchedOrder) {
+    creditPaidTelegramOrder(db, matchedOrder);
+  }
 
   db.transactions.unshift(transaction);
   writeDb(db);
@@ -786,6 +805,9 @@ app.post('/api/spin/status', (req, res) => {
   const signals = extractSpinSignals(req, req.body);
   const db = readDb();
   const { summary } = getOrCreateSpinProfile(db, { uid, validReferrals, ...signals });
+  if (result.order?.status === 'PAID') {
+    creditPaidTelegramOrder(db, result.order);
+  }
   writeDb(db);
   return res.json({ ok: true, summary });
 });
@@ -967,6 +989,11 @@ app.post('/api/telegram/bind/status', async (req, res) => {
     .filter((s) => String(s.uid) === authRes.uid)
     .slice(0, 30)
     .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: !s.syncedToFirestore }));
+  const botWallet = getTelegramBotWalletSummary(db, {
+    uid: authRes.uid,
+    telegramUserId: binding?.telegramUserId || '',
+  });
+  writeDb(db);
   const snap = await getTelegramStatusSnapshot({ refreshChats: false });
 
   return res.json({
@@ -980,6 +1007,7 @@ app.post('/api/telegram/bind/status', async (req, res) => {
     groupUrl: snap.groupUrl,
     streak,
     botSubmissions,
+    botWallet,
   });
 });
 
@@ -1039,6 +1067,39 @@ app.post('/api/telegram/admin/purge-email-details', requireApiKey, (req, res) =>
   const purged = purgeCompletedEmailDetails(db, ids);
   if (purged.purgedCount > 0) writeDb(db);
   return res.json(purged);
+});
+
+app.get('/api/telegram/admin/wallet-credits', requireApiKey, (_req, res) => {
+  const db = readDb();
+  let updated = false;
+  for (const ord of db.orders || []) {
+    if (ord.status === 'PAID' && !ord.creditedToWallet) {
+      if (creditPaidTelegramOrder(db, ord).credited) updated = true;
+    }
+  }
+  if (updated) writeDb(db);
+  const credits = (db.telegramWalletCredits || []).slice(0, 150);
+  return res.json({
+    ok: true,
+    credits,
+    unsyncedCount: credits.filter((c) => !c.walletSyncedToFirestore && c.uid).length,
+  });
+});
+
+app.post('/api/telegram/admin/ack-wallet-sync', requireApiKey, (req, res) => {
+  const orderIds = Array.isArray(req.body?.orderIds) ? req.body.orderIds.map((x) => String(x).toUpperCase()) : [];
+  if (orderIds.length === 0) return res.json({ ok: true, syncedCount: 0 });
+  const db = readDb();
+  let syncedCount = 0;
+  for (const c of db.telegramWalletCredits || []) {
+    if (orderIds.includes(String(c.orderId || '').toUpperCase()) && !c.walletSyncedToFirestore) {
+      c.walletSyncedToFirestore = true;
+      c.syncedAt = new Date().toISOString();
+      syncedCount += 1;
+    }
+  }
+  if (syncedCount > 0) writeDb(db);
+  return res.json({ ok: true, syncedCount });
 });
 
 /* ── External Email-Existence Verification API Config & Admin Test Endpoints ── */
@@ -1195,6 +1256,9 @@ app.post('/api/telegram/admin/mark-bonus-credited', requireApiKey, (req, res) =>
   const db = readDb();
   const binding = markTelegramBindBonusCredited(db, req.body?.uid);
   if (!binding) return res.status(404).json({ ok: false, error: 'Binding not found' });
+  if (result.order?.status === 'PAID') {
+    creditPaidTelegramOrder(db, result.order);
+  }
   writeDb(db);
   return res.json({ ok: true, binding });
 });
@@ -1253,6 +1317,10 @@ app.post('/api/tg-app/bootstrap', async (req, res) => {
         .filter((o) => String(o.metadata?.userId || o.metadata?.buyerUid || '') === String(uid))
         .slice(0, 12)
     : [];
+  const botWallet = getTelegramBotWalletSummary(db, {
+    uid: uid || '',
+    telegramUserId: binding?.telegramUserId || tgUser?.id || '',
+  });
   const snap = await getTelegramStatusSnapshot({ refreshChats: false });
 
   return res.json({
@@ -1267,6 +1335,7 @@ app.post('/api/tg-app/bootstrap', async (req, res) => {
     groupUrl: snap.groupUrl,
     streak,
     botSubmissions,
+    botWallet,
     activeEmailSession,
     recentOrders,
   });

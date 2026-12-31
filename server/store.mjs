@@ -53,6 +53,7 @@ const DEFAULT_DB = {
   telegramEmailSubmissions: [],
   telegramEmailVerifyGuards: [],
   telegramBotDailyLogs: [],
+  telegramWalletCredits: [],
   emailVerifyConfig: {},
 };
 
@@ -93,6 +94,7 @@ export function readDb() {
     if (!Array.isArray(parsed.telegramEmailSubmissions)) parsed.telegramEmailSubmissions = [];
     if (!Array.isArray(parsed.telegramEmailVerifyGuards)) parsed.telegramEmailVerifyGuards = [];
     if (!Array.isArray(parsed.telegramBotDailyLogs)) parsed.telegramBotDailyLogs = [];
+    if (!Array.isArray(parsed.telegramWalletCredits)) parsed.telegramWalletCredits = [];
     if (!parsed.emailVerifyConfig || typeof parsed.emailVerifyConfig !== 'object') parsed.emailVerifyConfig = {};
     return parsed;
   } catch {
@@ -114,6 +116,7 @@ export function readDb() {
       telegramEmailSubmissions: [],
       telegramEmailVerifyGuards: [],
       telegramBotDailyLogs: [],
+      telegramWalletCredits: [],
       emailVerifyConfig: {},
     };
   }
@@ -562,6 +565,12 @@ export function applyReversalForTransaction(db, event) {
   targetOrder.reversedAt = new Date().toISOString();
   targetOrder.reversalReason = String(event?.reason || 'Payment reversed by bank/FamApp').slice(0, 220);
   targetOrder.reversalUtr = utrNorm || targetOrder.claimedUtr || null;
+  for (const credit of db.telegramWalletCredits || []) {
+    if (credit.orderId === targetOrder.orderId) {
+      credit.status = 'Reversed';
+      credit.reversedAt = targetOrder.reversedAt;
+    }
+  }
   return targetOrder;
 }
 
@@ -575,6 +584,12 @@ export function reverseOrderById(db, orderId, reason = 'Reversed / Refunded via 
   order.reversedAt = new Date().toISOString();
   order.reversalReason = String(reason || 'Reversed by Admin').slice(0, 220);
   if (utr) order.reversalUtr = normalizeUtr(utr);
+  for (const credit of db.telegramWalletCredits || []) {
+    if (credit.orderId === order.orderId) {
+      credit.status = 'Reversed';
+      credit.reversedAt = order.reversedAt;
+    }
+  }
   return { ok: true, order };
 }
 

@@ -1088,3 +1088,167 @@ test('Shared Web & APK verifyCreatedEmailWithGuard and /api/email-verify/check e
     server.close();
   }
 });
+
+test('Telegram QR deletes automatically when Expired/Cancelled, Check credits Paid deposits to Bot Balance, and parser handles FamPay footer words', async () => {
+  const { parseFamEvent } = await import('../server/parser.mjs');
+  const { creditPaidTelegramOrder, getTelegramBotWalletSummary } = await import('../server/telegramSecurity.mjs');
+
+  // 1. Parser must NOT drop real FamPay incoming credits even if disclaimer text mentions "not debited" or "paid to"
+  const creditWithFooter = parseFamEvent({
+    title: 'You received ₹15.0 in your FamX account',
+    text: 'Hey Sunny Kumar, You have successfully received ₹15.0 from Sunny Kumar. UTR: 621237323344. Note: your account was not debited; report if paid to wrong person.',
+  });
+  assert.ok(creditWithFooter);
+  assert.equal(creditWithFooter.eventType, 'CREDIT');
+  assert.equal(creditWithFooter.amount, 15);
+  assert.equal(creditWithFooter.utr, '621237323344');
+
+  // Outgoing transfers still return null cleanly
+  assert.equal(
+    parseFamEvent({ title: 'You sent ₹50.0', text: 'You sent ₹50.0 from your account via UPI.' }),
+    null
+  );
+
+  // 2. Full Telegram payment check + QR auto-delete + balance crediting + concise UI check
+  const sentCalls: SentCall[] = [];
+  let nextPhotoId = 1000;
+  const baseFetch = makeMockTelegramFetch({
+    channelUserStatus: 'member',
+    groupUserStatus: 'member',
+    sentCalls,
+  });
+  const qrFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
+    const sUrl = String(url);
+    if (sUrl.endsWith('/sendPhoto')) {
+      nextPhotoId += 1;
+      await baseFetch(url, init);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: nextPhotoId } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return baseFetch(url, init);
+  }) as typeof fetch;
+
+  const db: Record<string, any> = {
+    telegramTesters: [],
+    telegramVerifyLogs: [],
+    telegramConfig: { publicUrl: 'https://onlineearning-portal.onrender.com' },
+    orders: [],
+    transactions: [],
+  };
+  const tgUser = { id: 7368123199, username: 'pay_tester', first_name: 'PayTest' };
+  const code = createBindCodeForUser(db, {
+    uid: 'uid_pay_add',
+    email: 'payadd@onlineearning.cv',
+    name: 'Pay Add',
+    appId: 'OE-888888',
+  });
+  const bound = redeemBindCodeInBot(db, { rawCode: code.bindCode, fromUser: tgUser, bothJoined: true });
+  assert.equal(bound.ok, true);
+
+  // Create expired QR order -> Check Payment immediately deletes expired QR image and offers New QR
+  const qr1 = (await handleTelegramUpdate(
+    {
+      update_id: 301,
+      callback_query: {
+        id: 'cb_amt_15_exp',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 900 },
+        data: 'tg_pay_amt_15',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: qrFetch }
+  )) as Record<string, any>;
+  assert.equal(qr1.handled, 'callback_receive_order');
+  assert.equal(qr1.order.telegramQrMessageId, 1001);
+
+  const qrPhotoCall = sentCalls.find((c) => c.method === 'sendPhoto');
+  assert.equal(String(qrPhotoCall?.body?.caption || '').includes('<blockquote>'), false, 'QR caption must be concise without blockquote bloat');
+
+  // Force order past 2-minute expiry
+  qr1.order.createdAt = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+  qr1.order.expiresAt = new Date(Date.now() - 60 * 1000).toISOString();
+
+  const expChk = (await handleTelegramUpdate(
+    {
+      update_id: 302,
+      callback_query: {
+        id: 'cb_chk_exp',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 1001 },
+        data: `tg_pay_check_${qr1.order.orderId}`,
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: qrFetch }
+  )) as Record<string, any>;
+  assert.equal(expChk.status, 'EXPIRED');
+  assert.equal(expChk.qrDeleted, true);
+  assert.ok(
+    sentCalls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 1001),
+    'Expired QR photo must be deleted immediately on check'
+  );
+
+  // Create fresh active order -> incoming transaction arrives -> Check Payment adds ₹25 to Bot Balance & deletes QR
+  const qr2 = (await handleTelegramUpdate(
+    {
+      update_id: 303,
+      callback_query: {
+        id: 'cb_amt_25_ok',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 901 },
+        data: 'tg_pay_amt_25',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: qrFetch }
+  )) as Record<string, any>;
+  assert.equal(qr2.order.telegramQrMessageId, 1002);
+
+  db.transactions.push({
+    txId: 'TX_PAY_25',
+    amount: qr2.order.amount,
+    utr: '912345678902',
+    raw: `You received ₹${qr2.order.amount} via FamX UTR 912345678902`,
+    receivedAt: new Date().toISOString(),
+  });
+
+  const paidChk = (await handleTelegramUpdate(
+    {
+      update_id: 304,
+      callback_query: {
+        id: 'cb_chk_paid',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 1002 },
+        data: `tg_pay_check_${qr2.order.orderId}`,
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: qrFetch }
+  )) as Record<string, any>;
+  assert.equal(paidChk.paid, true);
+  assert.equal(paidChk.credited, true);
+  assert.ok(sentCalls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 1002));
+
+  // Idempotent re-credit never duplicates wallet balance
+  const dupCredit = creditPaidTelegramOrder(db, qr2.order);
+  assert.equal(dupCredit.alreadyCredited, true);
+  const wallet = getTelegramBotWalletSummary(db, { uid: 'uid_pay_add', telegramUserId: String(tgUser.id) });
+  assert.equal(wallet.addedBalance, qr2.order.baseAmount);
+
+  // Verify tg_balance displays added UPI amount cleanly
+  const balRes = (await handleTelegramUpdate(
+    {
+      update_id: 305,
+      callback_query: {
+        id: 'cb_bal_after_pay',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 1003 },
+        data: 'tg_balance',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl: qrFetch }
+  )) as Record<string, any>;
+  assert.equal(balRes.wallet?.addedBalance, qr2.order.baseAmount);
+  const balText = String(sentCalls.filter((c) => c.method === 'sendMessage').at(-1)?.body?.text || '');
+  assert.match(balText, /Added \(UPI\):.*25/);
+  assert.equal(balText.includes('<blockquote>'), false, 'Balance message must be concise');
+});

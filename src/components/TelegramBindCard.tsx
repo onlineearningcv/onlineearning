@@ -53,6 +53,13 @@ interface BindStatusResponse {
   groupUrl?: string;
   streak?: StreakState | null;
   botSubmissions?: BotEmailSubmissionDto[];
+  botWallet?: {
+    addedBalance: number;
+    approvedTaskAmt: number;
+    availableBalance: number;
+    pendingAmt: number;
+    paidDepositsCount: number;
+  } | null;
   error?: string;
 }
 
@@ -103,6 +110,7 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
   );
   const [bindCode, setBindCode] = useState<string>('');
   const [expiresInSec, setExpiresInSec] = useState<number>(0);
+  const [botWallet, setBotWallet] = useState<BindStatusResponse['botWallet']>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const onSyncedRef = useRef(onBotDataSynced);
   onSyncedRef.current = onBotDataSynced;
@@ -125,6 +133,7 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
         return null;
       }
       if (json.botUsername) setBotUsername(json.botUsername);
+      if (json.botWallet) setBotWallet(json.botWallet);
       let activeBinding = json.binding || null;
       if (!activeBinding && isPostResetUserBind && user.telegramUserId) {
         // Restore permanent post-reset binding on Gateway if container restarted cleanly
@@ -372,6 +381,11 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
                 >
                   {bonusCredited ? '💰 ₹5 Bonus Credited ✅' : '⚡ Auto-Collecting ₹5 Bonus...'}
                 </span>
+                {botWallet && botWallet.addedBalance > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/20 border border-sky-400/40 text-sky-300">
+                    💳 TG Added: ₹{botWallet.addedBalance}
+                  </span>
+                )}
               </div>
               <p className="font-mono text-slate-200">
                 Telegram ID: <strong className="text-white">{displayTgId}</strong>

@@ -380,7 +380,12 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
           userId: String(meta.userId || meta.buyerUid || 'gateway'),
           userName: String(meta.userName || gw.note || 'Gateway User'),
           userEmail: String(meta.userEmail || meta.buyerEmail || ''),
-          purpose: meta.purpose === 'buyer_upgrade' ? 'buyer_upgrade' : 'gateway_test',
+          purpose:
+            meta.purpose === 'buyer_upgrade'
+              ? 'buyer_upgrade'
+              : meta.purpose === 'payment_receive' || meta.channel === 'telegram_bot'
+                ? 'telegram_deposit'
+                : 'gateway_test',
           purposeLabel: String(gw.note || oid),
           amount: Number(gw.amount ?? 0),
           status: mappedSt,

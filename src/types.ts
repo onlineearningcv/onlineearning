@@ -171,6 +171,7 @@ export type PaymentTxnPurpose =
   | 'buyer_upgrade'
   | 'gmail_order'
   | 'mobile_recharge'
+  | 'telegram_deposit'
   | 'gateway_test'
   | 'other';
 

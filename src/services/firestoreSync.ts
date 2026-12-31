@@ -3447,6 +3447,90 @@ export async function adminCreditTelegramBindBonusDoc(
         { merge: true }
       );
     });
+      return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function adminCreditTelegramDepositDoc(payload: {
+  uid: string;
+  orderId: string;
+  amount: number;
+  utr?: string;
+  transactionId?: string;
+  userName?: string;
+  userEmail?: string;
+  paidAt?: string;
+}): Promise<boolean> {
+  const uid = String(payload.uid || '').trim();
+  const orderId = String(payload.orderId || '').trim().toUpperCase();
+  const safeAmt = Math.round(Math.min(50000, Math.max(0, Number(payload.amount || 0))) * 100) / 100;
+  if (!uid || uid === 'gateway' || !orderId || safeAmt <= 0) return false;
+
+  const claimId = sanitizeId(`TGPAY_${orderId}`);
+  const txId = sanitizeId(`TXN_${orderId}`);
+  const userRef = doc(db, 'users', uid);
+  const claimRef = doc(db, 'bonusClaims', claimId);
+  const label = payload.paidAt ? clampStr(payload.paidAt, 60) : nowLabel();
+
+  try {
+    let newlyCredited = false;
+    let resolvedName = payload.userName || 'Member';
+    let resolvedEmail = payload.userEmail || '';
+
+    await runTransaction(db, async (tx) => {
+      const [uSnap, cSnap] = await Promise.all([tx.get(userRef), tx.get(claimRef)]);
+      if (!uSnap.exists()) return;
+      const uData = uSnap.data() || {};
+      resolvedName = String(payload.userName || uData.name || 'Member');
+      resolvedEmail = String(payload.userEmail || uData.email || '');
+      if (cSnap.exists()) return;
+
+      tx.update(userRef, {
+        balance: increment(safeAmt),
+        totalEarned: increment(safeAmt),
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(
+        claimRef,
+        {
+          id: claimId,
+          userId: uid,
+          userName: clampStr(resolvedName, 80),
+          ...(resolvedEmail ? { userEmail: clampStr(resolvedEmail, 160) } : {}),
+          type: 'telegram_join',
+          amount: safeAmt,
+          telegramHandle: clampStr(orderId, 80),
+          note: `TG Bot UPI Payment Credited (${orderId}${payload.utr ? ` • UTR ${payload.utr}` : ''})`,
+          status: 'Credited',
+          createdAt: label,
+          reviewedAt: label,
+          createdAtServer: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      newlyCredited = true;
+    });
+
+    if (newlyCredited) {
+      await upsertPaymentTransactionDoc({
+        id: txId,
+        userId: uid,
+        userName: resolvedName,
+        userEmail: resolvedEmail,
+        purpose: 'telegram_deposit',
+        purposeLabel: `Telegram Bot UPI Add Money (${orderId})`,
+        amount: safeAmt,
+        status: 'Paid',
+        method: 'FamApp Gateway (Telegram)',
+        gatewayOrderId: orderId,
+        gatewayTxId: payload.transactionId,
+        utrNumber: payload.utr || payload.transactionId || orderId,
+        paidAt: label,
+        note: `Auto-added ₹${safeAmt} from Telegram Bot payment`,
+      }).catch(() => {});
+    }
     return true;
   } catch {
     return false;
@@ -5322,7 +5406,13 @@ function mapPaymentTxnRecord(id: string, x: Record<string, unknown>): PaymentTra
       : 'Pending';
   const pur = String(x.purpose || 'other');
   const purpose: PaymentTxnPurpose =
-    pur === 'buyer_upgrade' || pur === 'gmail_order' || pur === 'gateway_test' ? pur : 'other';
+    pur === 'buyer_upgrade' ||
+    pur === 'gmail_order' ||
+    pur === 'mobile_recharge' ||
+    pur === 'telegram_deposit' ||
+    pur === 'gateway_test'
+      ? pur
+      : 'other';
   return {
     id,
     userId: String(x.userId || ''),

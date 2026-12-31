@@ -89,16 +89,16 @@ export function parseFamEvent({ title = '', text = '' }) {
     };
   }
 
-  const debitKeywords = ['you sent', 'paid to', 'debited', 'requested', 'requesting'];
-  if (debitKeywords.some((kw) => lower.includes(kw))) {
-    return null;
-  }
-
   const creditKeywords = [
+    'you have successfully received',
+    'you received',
+    'successfully received',
     'received',
+    'credited to your',
     'credited',
     'sent you',
     'paid you',
+    'added to your',
     'added to',
     'added ₹',
     'added rs',
@@ -113,6 +113,34 @@ export function parseFamEvent({ title = '', text = '' }) {
     'deposited',
     'successfully credited',
   ];
+
+  // Strong outgoing debit check: only reject as debit when it is clearly an outgoing transfer,
+  // never let footer words ("not debited", "requested", "paid to merchant") drop a genuine credit email.
+  const strongCreditPhrases = [
+    'you have successfully received',
+    'you received',
+    'successfully received',
+    'money received',
+    'payment received',
+    'upi credit',
+    'credited with',
+    'credited to your',
+    'has paid you',
+    'has sent you',
+    'successfully credited',
+    'sent you',
+    'paid you',
+  ];
+  const hasStrongCredit = strongCreditPhrases.some((kw) => lower.includes(kw));
+  const explicitOutgoingDebit =
+    /\b(?:you sent|you have sent|you paid|debited from your|your account.*debited|payment request from|is requesting ₹)\b/i.test(
+      combined
+    );
+  const debitKeywords = ['you sent', 'paid to', 'debited', 'requested', 'requesting'];
+  if (!hasStrongCredit && (explicitOutgoingDebit || debitKeywords.some((kw) => lower.includes(kw)))) {
+    return null;
+  }
+
   const isCredit = creditKeywords.some((kw) => lower.includes(kw));
   if (!isCredit) {
     return null;

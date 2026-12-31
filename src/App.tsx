@@ -140,6 +140,7 @@ import {
   adminResetTelegramBindDoc,
   adminResolveComplaint,
   adminCreditTelegramBindBonusDoc,
+  adminCreditTelegramDepositDoc,
   adminRestoreRecycleItemDoc,
   adminReviewBonusClaimBatch,
   adminReviewOrPromoteBuyerDoc,
@@ -846,11 +847,61 @@ export default function App() {
       }
     };
 
+    const reconcileTelegramWalletCredits = async () => {
+      try {
+        const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const apiKey = (() => {
+          try {
+            return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+          } catch {
+            return 'oe-famapp-test-2026';
+          }
+        })();
+        const res = await fetch(`${gwUrl}/api/telegram/admin/wallet-credits`, {
+          headers: { 'x-api-key': apiKey },
+        });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const credits = Array.isArray(json?.credits) ? json.credits : [];
+        const syncedOrderIds: string[] = [];
+        for (const c of credits) {
+          if (c?.status === 'Reversed' || c?.walletSyncedToFirestore) continue;
+          const uid = String(c?.uid || '').trim();
+          const orderId = String(c?.orderId || '').trim().toUpperCase();
+          const amount = Number(c?.amount || 0);
+          if (!uid || !orderId || amount <= 0) continue;
+          const uObj = allUsers.find((u) => u.id === uid);
+          const ok = await adminCreditTelegramDepositDoc({
+            uid,
+            orderId,
+            amount,
+            utr: c.utr ? String(c.utr) : undefined,
+            transactionId: c.transactionId ? String(c.transactionId) : undefined,
+            userName: uObj?.name || 'Member',
+            userEmail: uObj?.email || '',
+            paidAt: c.createdAt ? new Date(String(c.createdAt)).toLocaleString() : undefined,
+          });
+          if (ok) syncedOrderIds.push(orderId);
+        }
+        if (syncedOrderIds.length > 0) {
+          await fetch(`${gwUrl}/api/telegram/admin/ack-wallet-sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+            body: JSON.stringify({ orderIds: syncedOrderIds }),
+          }).catch(() => {});
+        }
+      } catch {
+        // non-fatal background sync
+      }
+    };
+
     void pullGatewayPaidUpgrades();
     void reconcileTelegramBindings();
+    void reconcileTelegramWalletCredits();
     const timer = window.setInterval(() => {
       void pullGatewayPaidUpgrades();
       void reconcileTelegramBindings();
+      void reconcileTelegramWalletCredits();
     }, 25000);
     return () => {
       cancelled = true;
@@ -2141,6 +2192,18 @@ export default function App() {
           note: `Reconciled via Admin Re-Check (₹${verified.amount})`,
         }).catch(() => {});
       }
+    } else if (tx.purpose === 'telegram_deposit') {
+      const orderId = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
+      await adminCreditTelegramDepositDoc({
+        uid: tx.userId,
+        orderId,
+        amount: verified.amount || tx.amount,
+        utr: verified.utr || tx.utrNumber,
+        transactionId: verified.gatewayTxId,
+        userName: uObj?.name || tx.userName,
+        userEmail: uObj?.email || tx.userEmail,
+        paidAt: new Date().toLocaleString(),
+      }).catch(() => {});
     }
   };
 

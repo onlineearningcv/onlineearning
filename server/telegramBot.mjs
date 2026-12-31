@@ -1,11 +1,19 @@
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
-import { createUniqueGatewayOrder, readDb, recheckOrderAgainstTransactions, writeDb } from './store.mjs';
-import { pollGmailOnce } from './emailPoller.mjs';
+import {
+  createUniqueGatewayOrder,
+  expireOldOrders,
+  readDb,
+  recheckOrderAgainstTransactions,
+  writeDb,
+} from './store.mjs';
+import { pollGmailOnce, setEmailPollerHooks } from './emailPoller.mjs';
 import {
   BOT_BIND_BONUS_INR,
   cancelTelegramEmailTaskSession,
+  creditPaidTelegramOrder,
   getBindingByTelegramId,
+  getTelegramBotWalletSummary,
   loginAndBindTelegramUser,
   normalizeBindCodeInput,
   performTelegramDailyCheckIn,
@@ -531,15 +539,111 @@ function buildPaymentPresetKeyboard() {
 function buildBotOrderKeyboard(order) {
   return {
     inline_keyboard: [
-      [{ text: '🔄 Check Payment Status', callback_data: `tg_pay_check_${order.orderId}` }],
-      [{ text: '⬅️ Back to Menu', callback_data: 'tg_menu' }],
+      [
+        { text: '🔄 Check Payment', callback_data: `tg_pay_check_${order.orderId}` },
+        { text: '❌ Cancel', callback_data: `tg_pay_cancel_${order.orderId}` },
+      ],
+      [{ text: '⬅️ Menu', callback_data: 'tg_menu' }],
     ],
   };
 }
 
-async function sendTelegramQrPhoto(token, { chatId, order, title = '📲 FamPay UPI Payment QR', fetchImpl = globalThis.fetch }) {
+const qrExpiryTimers = new Map();
+
+function cancelQrExpiryTimer(orderId) {
+  const key = String(orderId || '').toUpperCase();
+  const handle = qrExpiryTimers.get(key);
+  if (handle) {
+    clearTimeout(handle);
+    qrExpiryTimers.delete(key);
+  }
+}
+
+async function deleteTelegramQrForOrder(token, activeDb, order, fetchImpl = globalThis.fetch, fallbackMessageId = null) {
+  cancelQrExpiryTimer(order?.orderId);
+  const chatId = order?.telegramChatId || order?.metadata?.telegramUserId || null;
+  const msgIds = Array.from(
+    new Set([order?.telegramQrMessageId, fallbackMessageId].filter((id) => Number(id) > 0).map((id) => Number(id)))
+  );
+  if (chatId && token && msgIds.length > 0) {
+    for (const mid of msgIds) {
+      await callTelegramApi(token, 'deleteMessage', { chat_id: chatId, message_id: mid }, fetchImpl).catch(() => {});
+    }
+  }
+  if (order) {
+    order.telegramQrDeleted = true;
+  }
+}
+
+function scheduleTelegramQrExpiry({ token, chatId, order, fetchImpl = globalThis.fetch }) {
+  if (!order?.orderId || !token || !chatId || process.env.OE_NO_LISTEN === '1') return;
+  const key = String(order.orderId).toUpperCase();
+  cancelQrExpiryTimer(key);
+  const expMs = order.expiresAt ? new Date(order.expiresAt).getTime() : Date.now() + 2 * 60 * 1000;
+  const waitMs = Math.max(1500, Math.min(3 * 60 * 1000, expMs - Date.now() + 1500));
+
+  const timer = setTimeout(async () => {
+    qrExpiryTimers.delete(key);
+    try {
+      if (process.env.GMAIL_APP_PASSWORD) {
+        await pollGmailOnce({
+          user: process.env.GMAIL_USER || 'sunnykumar121521@gmail.com',
+          pass: String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim(),
+          expiryMinutes: 2,
+          forceRescan: true,
+        }).catch(() => {});
+      }
+      const latestDb = readDb();
+      expireOldOrders(latestDb, 2);
+      const ord = (latestDb.orders || []).find((o) => o.orderId === key);
+      if (!ord || ord.telegramQrDeleted) {
+        writeDb(latestDb);
+        return;
+      }
+      if (ord.status === 'PAID') {
+        creditPaidTelegramOrder(latestDb, ord);
+        await deleteTelegramQrForOrder(token, latestDb, ord, fetchImpl);
+        writeDb(latestDb);
+        return;
+      }
+      if (ord.status === 'EXPIRED' || ord.status === 'CANCELLED' || ord.status === 'FAILED') {
+        await deleteTelegramQrForOrder(token, latestDb, ord, fetchImpl);
+        writeDb(latestDb);
+        await callTelegramApi(
+          token,
+          'sendMessage',
+          {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: `⏰ <b>QR Expired</b>\n🆔 <code>${escapeHtml(key)}</code> • ₹${Number(ord.amount || 0).toFixed(2)}\nAlready paid? Tap Re-Check.`,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '🔄 Re-Check', callback_data: `tg_pay_check_${key}` },
+                  { text: '🔁 New QR', callback_data: 'tg_payment_receive' },
+                ],
+                [{ text: '⬅️ Menu', callback_data: 'tg_menu' }],
+              ],
+            },
+          },
+          fetchImpl
+        ).catch(() => {});
+      }
+    } catch {
+      // ignore background timer error
+    }
+  }, waitMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  qrExpiryTimers.set(key, timer);
+}
+
+async function sendTelegramQrPhoto(
+  token,
+  { chatId, order, title = '📲 FamPay UPI QR', db = null, isLiveRuntime = false, fetchImpl = globalThis.fetch }
+) {
   const caption = formatBotOrderHtml(order, title);
   const replyMarkup = buildBotOrderKeyboard(order);
+  let sentRes = null;
   try {
     const pngBuffer = await QRCode.toBuffer(order.upiLink, {
       width: 440,
@@ -563,38 +667,57 @@ async function sendTelegramQrPhoto(token, { chatId, order, title = '📲 FamPay 
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data?.ok) {
-      return { ok: true, result: data.result, method: 'sendPhoto' };
+      sentRes = { ok: true, result: data.result, method: 'sendPhoto' };
     }
   } catch {
     // Fallback to sendMessage below if image upload fails transiently
   }
-  const msgRes = await callTelegramApi(
-    token,
-    'sendMessage',
-    {
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text: caption,
-      reply_markup: replyMarkup,
-    },
-    fetchImpl
-  );
-  return { ...msgRes, method: 'sendMessage' };
+  if (!sentRes) {
+    const msgRes = await callTelegramApi(
+      token,
+      'sendMessage',
+      {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: caption,
+        reply_markup: replyMarkup,
+      },
+      fetchImpl
+    );
+    sentRes = { ...msgRes, method: 'sendMessage' };
+  }
+
+  if (sentRes?.ok && sentRes.result?.message_id && order) {
+    order.telegramChatId = String(chatId);
+    order.telegramQrMessageId = sentRes.result.message_id;
+    order.telegramQrDeleted = false;
+    if (!db) {
+      const diskDb = readDb();
+      const targetOrd = (diskDb.orders || []).find((o) => o.orderId === order.orderId);
+      if (targetOrd) {
+        targetOrd.telegramChatId = order.telegramChatId;
+        targetOrd.telegramQrMessageId = order.telegramQrMessageId;
+        targetOrd.telegramQrDeleted = false;
+        writeDb(diskDb);
+      }
+    }
+    if (isLiveRuntime) {
+      scheduleTelegramQrExpiry({ token, chatId, order, fetchImpl });
+    }
+  }
+  return sentRes;
 }
 
-function formatBotOrderHtml(order, title = '📲 FamPay UPI Payment QR') {
+function formatBotOrderHtml(order, title = '📲 FamPay UPI QR') {
   const upiId = process.env.UPI_ID || '8544253547@fam';
   const merchant = process.env.MERCHANT_NAME || 'Sunny121521';
   return [
     `<b>${escapeHtml(title)}</b>`,
+    `💵 Pay: <code>₹${Number(order.amount || 0).toFixed(2)}</code>`,
+    `💳 UPI: <code>${escapeHtml(upiId)}</code> (${escapeHtml(merchant)})`,
+    `🆔 <code>${escapeHtml(order.orderId)}</code> • ⏱ 2 min`,
     '',
-    `💵 <b>Pay Exact Amount:</b> <code>₹${Number(order.amount || 0).toFixed(2)}</code>`,
-    `💳 <b>FamPay UPI ID:</b> <code>${escapeHtml(upiId)}</code>`,
-    `👤 <b>Payee:</b> ${escapeHtml(merchant)}`,
-    `🧾 <b>Order ID:</b> <code>${escapeHtml(order.orderId)}</code>`,
-    `⏳ <b>Valid Window:</b> 2 minutes (auto-verify + late re-check)`,
-    '',
-    `<blockquote>1. Upari UPI ID ya Scannable QR par exact <b>₹${Number(order.amount || 0).toFixed(2)}</b> pay karein.\n2. Pay karne ke baad niche <b>🔄 Check Payment Status</b> dabayein.\n3. Agar UTR verify karna ho to bhejein:\n<code>/utr ${escapeHtml(order.orderId)} 12DIGITUTR</code></blockquote>`,
+    `Pay exact amount, then tap <b>Check Payment</b>.`,
   ].join('\n');
 }
 
@@ -607,64 +730,46 @@ function buildStreakBar(days) {
 function formatBindSuccessHtml(binding) {
   const bonus = Number(binding?.bonusAmount || BOT_BIND_BONUS_INR);
   return [
-    `🎊✨ <b>CONGRATULATIONS! ACCOUNT BOUND + ₹${bonus} UNLOCKED!</b> ✨🎊`,
-    '',
-    '<blockquote>💎 <b>Auto-Bind &amp; ₹5 Instant Collection Complete</b>\nWebsite Wallet me aapka <b>₹' +
-      bonus +
-      '.00</b> bonus automatic credit/sync ho jayega!</blockquote>',
-    '',
-    `👤 <b>Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>`,
-    `🆔 <b>App ID:</b> <code>${escapeHtml(binding.appId || 'OE')}</code>`,
-    `🤖 <b>Telegram ID:</b> <code>${escapeHtml(binding.telegramUserId)}</code>`,
-    `🛡️ <b>Security Lock:</b> Permanent 1-to-1 Lock (1 User = 1 Bind)`,
-    '',
-    '🔥 <b>Bot Menu Unlocked (2 Exclusive Tasks):</b>',
-    '• 📅 <b>Daily Check-In</b> — 30-Day Streak badhayein',
-    '• 📧 <b>Email (Gmail) Task</b> — Guided profile se ₹14+ earn karein',
+    `✅ <b>Connected! (+₹${bonus} Bonus)</b>`,
+    `👤 <code>${escapeHtml(binding.email || binding.uid)}</code>`,
+    `🆔 <code>${escapeHtml(binding.appId || 'OE')}</code> • 🎁 ₹${bonus} Auto-Synced`,
   ].join('\n');
 }
 
 function formatBotVerifyText(res, fromUser, { wasAlreadyVerified = false, binding = null } = {}) {
-  const name = escapeHtml(fromUser?.first_name || 'Member');
-  const handle = fromUser?.username ? `@${escapeHtml(fromUser.username)}` : 'No username';
-  const chLine = res.channel?.joined
-    ? `✅ <b>Channel (${escapeHtml(res.channel?.title || 'Official')}):</b> Joined (${escapeHtml(res.channel?.memberStatus)})`
+  const chOk = Boolean(res.channel?.joined);
+  const gpOk = Boolean(res.group?.joined);
+  const chLine = chOk
+    ? `✅ Channel`
     : res.channel?.botNeedsAdmin
-      ? `⚠️ <b>Channel:</b> ${escapeHtml(res.channel?.error)}`
-      : `❌ <b>Channel (${escapeHtml(res.channel?.title || 'Official')}):</b> Not Joined (${escapeHtml(res.channel?.memberStatus)})`;
-  const gpLine = res.group?.joined
-    ? `✅ <b>Group (${escapeHtml(res.group?.title || 'Support')}):</b> Joined (${escapeHtml(res.group?.memberStatus)})`
+      ? `⚠️ Channel: ${escapeHtml(res.channel?.error)}`
+      : `❌ Channel`;
+  const gpLine = gpOk
+    ? `✅ Group`
     : res.group?.botNeedsAdmin
-      ? `⚠️ <b>Group:</b> ${escapeHtml(res.group?.error)}`
-      : `❌ <b>Group (${escapeHtml(res.group?.title || 'Support')}):</b> Not Joined (${escapeHtml(res.group?.memberStatus)})`;
+      ? `⚠️ Group: ${escapeHtml(res.group?.error)}`
+      : `❌ Group`;
 
   if (!res.bothJoined) {
     return [
-      `🛡️ <b>OnlineEarning Join Verification</b>`,
-      `👤 <b>Member:</b> ${name} (${handle})`,
-      `🆔 <b>Telegram ID:</b> <code>${escapeHtml(res.telegramUserId)}</code>`,
+      `🛡️ <b>Join Channel &amp; Group</b>`,
+      `${chLine} • ${gpLine}`,
+      `🆔 <code>${escapeHtml(res.telegramUserId)}</code>`,
       '',
-      chLine,
-      gpLine,
-      '',
-      '⏳ <b>INCOMPLETE!</b> Dono (Channel + Group) join karke dubara Verify dabaiye — <b>+₹5 Bonus</b> wait kar raha hai!',
+      `Join both, then tap <b>Verify</b> (+₹${BOT_BIND_BONUS_INR}).`,
     ].join('\n');
   }
 
   const head = wasAlreadyVerified
-    ? '🌟 <b>✅ Already Verified!</b> Aap Channel aur Group dono pehle hi join &amp; verify kar chuke hain.'
-    : '🎉 <b>VERIFIED!</b> Channel aur Group DONO join confirmed!';
+    ? '✅ <b>Already Verified!</b>'
+    : '🎉 <b>Verified!</b>';
 
   const nextStep = binding
-    ? `<blockquote>🔒 <b>Bound Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code> (${escapeHtml(binding.appId || 'OE')})\n💰 <b>₹${Number(binding.bonusAmount || BOT_BIND_BONUS_INR)} Bind Bonus:</b> ${binding.bonusStatus === 'Credited' ? 'Credited to Wallet ✅' : 'Auto-Collecting to Wallet ⚡'}</blockquote>\nNiche buttons se <b>📅 Daily Check-In</b> ya <b>📧 Email Task</b> shuru karein!`
-    : `<blockquote>🎁 <b>Get ₹${BOT_BIND_BONUS_INR} Instant Bonus!</b>\nOnlineEarning Website Dashboard par <b>"🚀 Join Bot &amp; Claim ₹5"</b> button dabaiye — automatic bind &amp; ₹${BOT_BIND_BONUS_INR} collect ho jayega!</blockquote>`;
+    ? `🔒 Linked: <code>${escapeHtml(binding.email || binding.uid)}</code>`
+    : `Tap <b>Login &amp; Bind</b> or use Website button (+₹${BOT_BIND_BONUS_INR}).`;
 
   return [
-    head,
-    `🆔 <b>Telegram ID:</b> <code>${escapeHtml(res.telegramUserId)}</code> (${handle})`,
-    chLine,
-    gpLine,
-    '',
+    `${head} • <code>${escapeHtml(res.telegramUserId)}</code>`,
     nextStep,
   ].join('\n');
 }
@@ -676,31 +781,25 @@ function escapeHtml(raw) {
     .replace(/>/g, '&gt;');
 }
 
-function formatEmailTaskHtml(session, justCreated = true) {
+function formatEmailTaskHtml(session) {
   const waitLeft = Math.max(0, 60 - Math.floor((Date.now() - Number(session.startedAtMs || 0)) / 1000));
   const waitNote =
-    waitLeft > 0
-      ? `⏳ <b>Security Timer (${waitLeft}s left):</b> Upar diya exact data use karke Gmail banayein, fir <b>✅ Done</b> dabayein.`
-      : '✅ <b>Security Timer Complete!</b> Ab aap <b>✅ Done (Submit)</b> button daba sakte hain.';
+    waitLeft > 0 ? `⏳ Wait ${waitLeft}s, then tap Done.` : `✅ Ready — tap <b>Done</b>.`;
 
   const parts = String(session.fullName || 'Member User').trim().split(/\s+/);
   const firstName = parts[0] || 'Member';
   const lastName = parts.slice(1).join(' ') || 'Kumar';
 
   return [
-    `<b>📧 Register Account (Fresh Gmail Task)</b>`,
-    `💰 <b>Get from ₹14 to ₹35</b> (Pending Admin Review)`,
-    justCreated ? '<blockquote>Tap any field below to copy cleanly (Dotless Gmail + Strong Password):</blockquote>' : '<blockquote>Active Gmail profile:</blockquote>',
+    `💰 <b>Create Gmail (₹14–₹35)</b>`,
     '',
-    `👤 First Name : <code>${escapeHtml(firstName)}</code>`,
-    `👥 Last Name  : <code>${escapeHtml(lastName)}</code>`,
-    `✉️ Gmail ID   : <code>${escapeHtml(session.suggestedEmail)}</code>`,
-    `🎂 DOB (2000) : <code>${escapeHtml(session.dob)}</code>`,
-    `🔑 Password   : <code>${escapeHtml(session.password)}</code>`,
+    `First name: <code>${escapeHtml(firstName)}</code>`,
+    `Last name: <code>${escapeHtml(lastName)}</code>`,
+    `Email: <code>${escapeHtml(session.suggestedEmail)}</code>`,
+    `Year of birth: <code>${escapeHtml(session.dob)}</code>`,
+    `Password: <code>${escapeHtml(session.password)}</code>`,
     '',
-    `⚠️ <b>Be sure to use the specified data, otherwise the account will not be paid.</b>`,
-    waitNote,
-    '<i>🛡️ Verified on Done (max 4 tries before 15-min pause). Temp credentials delete after submit.</i>',
+    `⚠️ Use exact data above. ${waitNote}`,
   ].join('\n');
 }
 
@@ -836,7 +935,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: chatId,
             parse_mode: 'HTML',
-            text: `🔒 <b>Already Permanently Linked!</b>\n👤 <b>Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>\n🛡️ Ek baar bind hone par Telegram Bot kabhi logout nahi hota — is TG ID par permanent access hai.`,
+            text: `🔒 <b>Connected:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>`,
             reply_markup: buildPostVerifyKeyboard(binding, cfg),
           },
           fetchImpl
@@ -854,13 +953,10 @@ export async function handleTelegramUpdate(
             chat_id: chatId,
             parse_mode: 'HTML',
             text: [
-              `🔐 <b>First-Time Login = Permanent Auto-Bind (+₹${BOT_BIND_BONUS_INR} Bonus)</b>`,
+              `🔐 <b>Login &amp; Bind (+₹${BOT_BIND_BONUS_INR})</b>`,
               '',
-              'Apna OnlineEarning Website <b>Email</b> aur <b>Password</b> ek message me bhejein:',
-              `<code>/login your@gmail.com YourPassword</code>`,
-              '<i>(Ya sirf email aur password space dekar bhejein)</i>',
-              '',
-              `<blockquote>🛡️ <b>Security:</b> Bhejte hi aapka password message chat se delete ho jayega aur ek baar bind hone ke baad kabhi logout nahi hoga!</blockquote>`,
+              'Send: <code>/login email password</code>',
+              '<i>Auto-deletes message after verify.</i>',
             ].join('\n'),
           },
           fetchImpl
@@ -926,13 +1022,10 @@ export async function handleTelegramUpdate(
         }
         if (!db) writeDb(activeDb);
         const pendingWelcome = [
-          `🚀✨ <b>Welcome to OnlineEarning Bot (+₹${BOT_BIND_BONUS_INR} Bonus)!</b>`,
-          '',
-          possibleCode
-            ? `🔐 <b>Auto-Bind Code Reserved:</b> <code>${escapeHtml(possibleCode.toUpperCase())}</code>`
-            : '',
-          `<blockquote>1️⃣ Niche <b>📢 Join Channel</b> dabakar Channel join karein\n2️⃣ Niche <b>👥 Join Group</b> dabakar Group join karein\n3️⃣ Fir <b>✅ Verify &amp; Auto-Claim ₹${BOT_BIND_BONUS_INR} Bonus</b> dabaiye!</blockquote>`,
-          `🆔 Your Telegram ID: <code>${fromUser.id}</code>`,
+          `🚀 <b>OnlineEarning Bot (+₹${BOT_BIND_BONUS_INR} Bonus)</b>`,
+          possibleCode ? `🔐 Code: <code>${escapeHtml(possibleCode.toUpperCase())}</code>` : '',
+          `Join both below, then tap <b>Verify</b>.`,
+          `🆔 <code>${fromUser.id}</code>`,
         ]
           .filter(Boolean)
           .join('\n');
@@ -1007,8 +1100,8 @@ export async function handleTelegramUpdate(
       const replyTxt = !chk.ok
         ? escapeHtml(chk.error)
         : chk.alreadyCheckedToday
-          ? `✅ <b>Aaj ka Daily Check-In pehle hi complete hai!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}`
-          : `🎉🔥 <b>Daily Check-In Complete via Bot!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}\n<i>Website Dashboard par automatically sync ho gaya hai!</i>`;
+          ? `✅ <b>Already Checked In Today</b>\n🔥 Streak: <b>${chk.streak.currentStreak}/30</b>\n${buildStreakBar(chk.streak.currentStreak)}`
+          : `🔥 <b>Check-In Complete!</b>\nStreak: <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}`;
       await callTelegramApi(
         activeToken,
         'sendMessage',
@@ -1171,7 +1264,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: chatId,
             parse_mode: 'HTML',
-            text: `📲 <b>Receive Payment QR (FamPay UPI)</b>\n\nKoi preset amount chunein ya custom amount ke liye bhejein: <code>/receive 150</code>`,
+            text: `📲 <b>Add Money / Pay QR</b>\nSelect amount or send <code>/receive 150</code>:`,
             reply_markup: buildPaymentPresetKeyboard(),
           },
           fetchImpl
@@ -1184,7 +1277,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, parse_mode: 'HTML', text: '⚠️ Valid amount ₹1 se ₹50,000 ke beech bhejein. Example: <code>/receive 25</code>' },
+          { chat_id: chatId, parse_mode: 'HTML', text: '⚠️ Enter amount ₹1 - ₹50,000 (e.g. <code>/receive 25</code>)' },
           fetchImpl
         );
         return { ok: true, handled: 'receive_invalid_amount' };
@@ -1212,9 +1305,12 @@ export async function handleTelegramUpdate(
         await sendTelegramQrPhoto(activeToken, {
           chatId,
           order: orderRes.order,
-          title: `📲 Receive ₹${amt} FamPay UPI QR`,
+          title: `📲 Pay ₹${Number(orderRes.order.amount).toFixed(2)}`,
+          db: activeDb,
+          isLiveRuntime: !db,
           fetchImpl,
         });
+        if (!db) writeDb(activeDb);
       }
       return { ok: true, handled: 'receive_order_created', order: orderRes.order };
     }
@@ -1236,7 +1332,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, parse_mode: 'HTML', text: '⚠️ Format: <code>/utr FAM_XXXXXXXX 123456789012</code>' },
+          { chat_id: chatId, parse_mode: 'HTML', text: '⚠️ Use: <code>/utr FAM_XXXXXXXX 123456789012</code>' },
           fetchImpl
         );
         return { ok: true, handled: 'utr_bad_format' };
@@ -1247,22 +1343,29 @@ export async function handleTelegramUpdate(
             user: process.env.GMAIL_USER || 'sunnykumar121521@gmail.com',
             pass: String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim(),
             expiryMinutes: 2,
-            forceRescan: false,
+            forceRescan: true,
           });
         } catch {
           // continue cleanly
         }
       }
-      const chkRes = recheckOrderAgainstTransactions(activeDb, {
-        orderId: rawOrderId.trim().toUpperCase(),
+      const targetCheckDb = db ? activeDb : readDb();
+      const targetOrderId = rawOrderId.trim().toUpperCase();
+      expireOldOrders(targetCheckDb, 2);
+      const chkRes = recheckOrderAgainstTransactions(targetCheckDb, {
+        orderId: targetOrderId,
         utrHint: rawUtr.trim(),
       });
-      if (!db) writeDb(activeDb);
+      if (chkRes.paid && chkRes.order) {
+        creditPaidTelegramOrder(targetCheckDb, chkRes.order);
+        await deleteTelegramQrForOrder(activeToken, targetCheckDb, chkRes.order, fetchImpl);
+      }
+      if (!db) writeDb(targetCheckDb);
       const replyHtml = chkRes.paid
-        ? `✅ <b>Payment Verified &amp; Confirmed!</b>\n🧾 <b>Order:</b> <code>${escapeHtml(chkRes.order.orderId)}</code>\n💰 <b>Amount:</b> ₹${Number(chkRes.order.amount).toFixed(2)}\n🔑 <b>UTR:</b> <code>${escapeHtml(chkRes.order.claimedUtr || rawUtr)}</code>`
+        ? `✅ <b>Payment Added: ₹${Number(chkRes.order.amount).toFixed(2)}</b>\n🆔 <code>${escapeHtml(chkRes.order.orderId)}</code> • UTR: <code>${escapeHtml(chkRes.order.claimedUtr || rawUtr)}</code>`
         : chkRes.fraud
-          ? `🚨 <b>UTR Verification Blocked:</b> ${escapeHtml(chkRes.error)}`
-          : `⏳ <b>Status:</b> ${escapeHtml(chkRes.error || chkRes.order?.status || 'Abhi payment detect nahi hua. 10-15 sec me dubara check karein.')}`;
+          ? `🚨 <b>Blocked:</b> ${escapeHtml(chkRes.error)}`
+          : `⏳ <b>Not Found Yet</b> — wait 15s and retry.`;
       await callTelegramApi(
         activeToken,
         'sendMessage',
@@ -1488,7 +1591,7 @@ export async function handleTelegramUpdate(
             {
               chat_id: fromUser.id,
               parse_mode: 'HTML',
-              text: `🔒 <b>Already Permanently Connected!</b>\n👤 <code>${escapeHtml(binding.email || binding.uid)}</code>\nIs Telegram ID par permanent access hai — kabhi logout nahi hota.`,
+              text: `🔒 <b>Connected:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>`,
               reply_markup: buildPostVerifyKeyboard(binding, cfg),
             },
             fetchImpl
@@ -1504,12 +1607,9 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: [
-              `🔐 <b>Login with Website Email &amp; Password</b>`,
-              '',
-              'Apna Website <b>Email</b> aur <b>Password</b> niche reply me bhejein:',
-              `<code>your@gmail.com YourPassword</code>`,
-              '',
-              `<blockquote>✨ Pehli baar login karte hi aapka Telegram +₹${BOT_BIND_BONUS_INR} Bonus ke saath permanent link ho jayega aur password message chat se automatic delete ho jayega!</blockquote>`,
+              `🔐 <b>Login &amp; Bind (+₹${BOT_BIND_BONUS_INR})</b>`,
+              'Send: <code>email password</code>',
+              '<i>Auto-deletes message after verify.</i>',
             ].join('\n'),
           },
           fetchImpl
@@ -1579,8 +1679,8 @@ export async function handleTelegramUpdate(
             text: !chk.ok
               ? escapeHtml(chk.error)
               : chk.alreadyCheckedToday
-                ? `✅ <b>Aaj ka Daily Check-In pehle hi ho chuka hai!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b>\n${buildStreakBar(chk.streak.currentStreak)}`
-                : `🎉🔥 <b>Daily Check-In Complete via Bot!</b>\n🔥 <b>Current 30-Day Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}`,
+                ? `✅ <b>Already Checked In</b>\n🔥 Streak: <b>${chk.streak.currentStreak}/30</b>\n${buildStreakBar(chk.streak.currentStreak)}`
+                : `🔥 <b>Check-In Done!</b>\nStreak: <b>${chk.streak.currentStreak}/30</b>\n${buildStreakBar(chk.streak.currentStreak)}`,
             reply_markup: buildPostVerifyKeyboard(binding),
           },
           fetchImpl
@@ -1661,7 +1761,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: '🚫 <b>Gmail Task Cancelled.</b>\nNiche menu se koi aur option chunein:',
+            text: '🚫 <b>Task Cancelled</b>',
             reply_markup: buildPostVerifyKeyboard(binding, cfg),
           },
           fetchImpl
@@ -1698,7 +1798,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: [`👥 <b>My Accounts (Submitted Gmails)</b>`, `You have <b>${allSubs.length}</b> bot Gmail submissions:`, '', ...listLines].join('\n'),
+            text: [`👥 <b>My Accounts (${allSubs.length})</b>`, '', ...listLines].join('\n'),
             reply_markup: {
               inline_keyboard: [navRow, [{ text: '⬅️ Back to Menu', callback_data: 'tg_menu' }]],
             },
@@ -1718,7 +1818,7 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: binding
-              ? `👇 <b>Choose an option from the menu below:</b>\n\n<blockquote>🆔 <b>App ID:</b> <code>${escapeHtml(binding.appId || 'OE')}</code> • 🔒 Verified 1-to-1 Lock</blockquote>`
+              ? `👇 <b>Menu</b>`
               : formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified, binding }),
             reply_markup: buildPostVerifyKeyboard(binding, cfg),
           },
@@ -1742,12 +1842,11 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: [
-              `🎁 <b>Rewards &amp; 30-Day Activity Streak</b>`,
-              '',
-              `• 🎉 <b>TG Bot Auto-Bind Bonus:</b> ₹${BOT_BIND_BONUS_INR} (${binding?.bonusStatus === 'Credited' ? 'Credited ✅' : 'Auto-Sync ⚡'})`,
-              `• 🔥 <b>Current 30-Day Streak:</b> Day <b>${streakDays}/30</b> (Best: ${longestDays})`,
+              `🎁 <b>Rewards</b>`,
+              `• Bind Bonus: ₹${BOT_BIND_BONUS_INR} (${binding?.bonusStatus === 'Credited' ? 'Credited ✅' : 'Synced'})`,
+              `• Streak: <b>${streakDays}/30</b> (Best: ${longestDays})`,
               `${buildStreakBar(streakDays)}`,
-              `• 🎡 <b>Spin &amp; Win:</b> 3 Free Spins + 1 Spin per valid referral (20 referrals unlocks ₹100 Spin Rewards)`,
+              `• Spin: 3 Free + 1/ref (20 refs = ₹100)`,
             ].join('\n'),
             reply_markup: {
               inline_keyboard: [
@@ -1771,13 +1870,9 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: [
-              `⚙️ <b>Account Settings &amp; Security Status</b>`,
-              '',
-              `👤 <b>Email:</b> <code>${escapeHtml(binding?.email || 'Not bound')}</code>`,
-              `🆔 <b>App ID:</b> <code>${escapeHtml(binding?.appId || 'N/A')}</code>`,
-              `🤖 <b>Telegram ID:</b> <code>${escapeHtml(fromUser.id)}</code>`,
-              `🛡️ <b>Security Lock:</b> ${binding ? 'Permanent 1-to-1 Lock Active' : 'Unbound'}`,
-              `🏦 <b>Withdraw Method:</b> Verified Indian Bank Account Only (25% Tax Reserve)`,
+              `⚙️ <b>Settings</b>`,
+              `👤 <code>${escapeHtml(binding?.email || 'Not bound')}</code>`,
+              `🆔 <code>${escapeHtml(binding?.appId || 'N/A')}</code> • 🔒 ${binding ? 'Locked' : 'Unbound'}`,
             ].join('\n'),
             reply_markup: {
               inline_keyboard: [
@@ -1792,11 +1887,13 @@ export async function handleTelegramUpdate(
       }
 
       if (data === 'tg_balance') {
-        const mySubs = (activeDb.telegramEmailSubmissions || []).filter((s) =>
-          binding?.uid ? String(s.uid) === String(binding.uid) : false
-        );
-        const approvedAmt = mySubs.filter((s) => s.status === 'Approved').reduce((a, b) => a + Number(b.amount || 0), 0);
-        const pendingAmt = mySubs.filter((s) => s.status === 'Pending').reduce((a, b) => a + Number(b.amount || 0), 0);
+        const wallet = getTelegramBotWalletSummary(activeDb, {
+          uid: binding?.uid || '',
+          telegramUserId: fromUser.id,
+        });
+        if (!db) writeDb(activeDb);
+        const bindBonusAmt = binding?.bonusStatus === 'Credited' ? BOT_BIND_BONUS_INR : 0;
+        const totalAvail = Math.round((wallet.availableBalance + bindBonusAmt) * 100) / 100;
         const miniUrl = resolveMiniAppUrl(cfg);
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
         await callTelegramApi(
@@ -1807,36 +1904,46 @@ export async function handleTelegramUpdate(
             parse_mode: 'HTML',
             text: [
               `💼 <b>Balance</b>`,
-              '',
-              `✅ <b>Bot Approved + Bind Bonus:</b> ₹${approvedAmt + (binding?.bonusStatus === 'Credited' ? BOT_BIND_BONUS_INR : 0)}`,
-              `⏳ <b>On hold:</b> ₹${pendingAmt} (${mySubs.filter((s) => s.status === 'Pending').length} pending accounts)`,
-              '',
-              `<blockquote>ℹ️ Hold is temporary. After the Gmail resting period and moderation approval, it moves to your Available Wallet balance.</blockquote>`,
+              `✅ Available: <b>₹${totalAvail.toFixed(2)}</b>`,
+              `💳 Added (UPI): <b>₹${wallet.addedBalance.toFixed(2)}</b>`,
+              `⏳ On hold: <b>₹${wallet.pendingAmt.toFixed(2)}</b>`,
             ].join('\n'),
             reply_markup: {
               inline_keyboard: [
                 [
                   { text: '💸 Withdraw', web_app: { url: miniUrl } },
-                  { text: '📜 Balance History', callback_data: 'tg_balance_history' },
+                  { text: '📲 Add Money', callback_data: 'tg_payment_receive' },
                 ],
-                [{ text: '⬅️ Back', callback_data: 'tg_menu' }],
+                [
+                  { text: '📜 History', callback_data: 'tg_balance_history' },
+                  { text: '⬅️ Back', callback_data: 'tg_menu' },
+                ],
               ],
             },
           },
           fetchImpl
         );
-        return { ok: true, handled: 'callback_balance' };
+        return { ok: true, handled: 'callback_balance', wallet };
       }
 
       if (data === 'tg_balance_history') {
+        const wallet = getTelegramBotWalletSummary(activeDb, {
+          uid: binding?.uid || '',
+          telegramUserId: fromUser.id,
+        });
+        if (!db) writeDb(activeDb);
         const mySubs = (activeDb.telegramEmailSubmissions || []).filter((s) =>
           binding?.uid ? String(s.uid) === String(binding.uid) : String(s.telegramUserId) === String(fromUser.id)
         );
         const miniUrl = resolveMiniAppUrl(cfg);
-        const lines = mySubs.slice(0, 8).map((s) => {
+        const payLines = (wallet.credits || []).slice(0, 5).map(
+          (c) => `💳 <b>+₹${Number(c.amount || 0).toFixed(2)}</b> · <code>${escapeHtml(c.orderId)}</code>`
+        );
+        const taskLines = mySubs.slice(0, 5).map((s) => {
           const icon = s.status === 'Approved' ? '🟢' : s.status === 'Rejected' ? '🔴' : '🟡';
-          return `${icon} <b>₹${s.amount}</b> · <code>${escapeHtml(s.submittedEmail)}</code> (${escapeHtml(s.status)})`;
+          return `${icon} <b>₹${s.amount}</b> · <code>${escapeHtml(s.submittedEmail)}</code>`;
         });
+        const allLines = [...payLines, ...taskLines];
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
         await callTelegramApi(
           activeToken,
@@ -1845,10 +1952,10 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: [
-              `📜 <b>Balance History</b>`,
-              `🎁 <b>+₹${BOT_BIND_BONUS_INR} Bind Bonus:</b> ${binding?.bonusStatus === 'Credited' ? 'Credited ✅' : 'Pending Sync ⚡'}`,
+              `📜 <b>History</b>`,
+              `🎁 Bind Bonus: ₹${BOT_BIND_BONUS_INR} (${binding?.bonusStatus === 'Credited' ? 'Credited ✅' : 'Pending'})`,
               '',
-              ...(lines.length ? lines : ['<i>Abhi tak bot balance history empty hai.</i>']),
+              ...(allLines.length ? allLines : ['<i>No transactions yet.</i>']),
             ].join('\n'),
             reply_markup: {
               inline_keyboard: [
@@ -1876,15 +1983,14 @@ export async function handleTelegramUpdate(
             chat_id: fromUser.id,
             parse_mode: 'HTML',
             text: [
-              `👑 <b>My Referrals &amp; Spin Rewards</b>`,
+              `📣 <b>Referrals</b>`,
+              `₹2 Bonus + 1 Spin per friend • 20 refs = ₹100 Spin Pool`,
               '',
-              `<blockquote>📣 <b>How it works</b>\nShare your invite link below! Har verified friend joining par:\n• <b>₹2 Referral Bonus</b> (3-Level Admin Tree verify ke baad withdrawable)\n• <b>+1 Extra Spin</b> (20 valid referrals = <b>₹100 Spin Rewards</b> collection!)</blockquote>`,
-              '',
-              `🔗 <b>Your Invite Link:</b>\n<code>${escapeHtml(refLink)}</code>`,
+              `🔗 <code>${escapeHtml(refLink)}</code>`,
             ].join('\n'),
             reply_markup: {
               inline_keyboard: [
-                [{ text: '📤 Share Invite Link', switch_inline_query: `Join OnlineEarning & earn with me: ${refLink}` }],
+                [{ text: '📤 Share Link', switch_inline_query: `Join OnlineEarning: ${refLink}` }],
                 [{ text: '⬅️ Back', callback_data: 'tg_menu' }],
               ],
             },
@@ -1902,7 +2008,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: '🛍️ <b>Buyer Option Paused</b>\nTelegram Bot par Buyer option abhi temporary band rakha gaya hai.',
+            text: '🛍️ <b>Buyer paused on Bot.</b>',
             reply_markup: buildPostVerifyKeyboard(binding, cfg),
           },
           fetchImpl
@@ -1937,9 +2043,12 @@ export async function handleTelegramUpdate(
           await sendTelegramQrPhoto(activeToken, {
             chatId: fromUser.id,
             order: orderRes.order,
-            title: `📲 Receive ₹${amt} FamPay UPI QR`,
+            title: `📲 Pay ₹${Number(orderRes.order.amount).toFixed(2)}`,
+            db: activeDb,
+            isLiveRuntime: !db,
             fetchImpl,
           });
+          if (!db) writeDb(activeDb);
         }
         return { ok: true, handled: 'callback_receive_order', order: orderRes.order };
       }
@@ -1952,16 +2061,49 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: [
-              `💳 <b>Receive Payment (FamPay UPI QR)</b>`,
-              '',
-              `<blockquote>Live unique-paise UPI QR order banayein (2-minute auto-verify + late re-check).\nCustom amount ke liye type karein: <code>/receive 150</code></blockquote>`,
-            ].join('\n'),
+            text: `💳 <b>Add Money (UPI QR)</b>\nPick amount or send <code>/receive 150</code>:`,
             reply_markup: buildPaymentPresetKeyboard(),
           },
           fetchImpl
         );
         return { ok: true, handled: 'callback_payment_receive' };
+      }
+
+      if (data.startsWith('tg_pay_cancel_')) {
+        const orderId = data.replace('tg_pay_cancel_', '').trim().toUpperCase();
+        const checkDb = db || readDb();
+        const ord = (checkDb.orders || []).find((o) => o.orderId === orderId);
+        if (ord && ord.status === 'PENDING') {
+          ord.status = 'CANCELLED';
+          ord.cancelledAt = new Date().toISOString();
+        }
+        await deleteTelegramQrForOrder(activeToken, checkDb, ord, fetchImpl, cq.message?.message_id);
+        if (!db) writeDb(checkDb);
+        await callTelegramApi(
+          activeToken,
+          'answerCallbackQuery',
+          { callback_query_id: cq.id, text: 'Payment cancelled' },
+          fetchImpl
+        );
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: `🚫 <b>Cancelled</b> (<code>${escapeHtml(orderId)}</code>)`,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '🔁 New QR', callback_data: 'tg_payment_receive' },
+                  { text: '⬅️ Menu', callback_data: 'tg_menu' },
+                ],
+              ],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_payment_cancel', orderId };
       }
 
       if (data.startsWith('tg_pay_check_')) {
@@ -1972,49 +2114,131 @@ export async function handleTelegramUpdate(
               user: process.env.GMAIL_USER || 'sunnykumar121521@gmail.com',
               pass: String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim(),
               expiryMinutes: 2,
-              forceRescan: false,
+              forceRescan: true,
             });
           } catch {
             // ignore IMAP transient error
           }
         }
         const checkDb = db || readDb();
+        expireOldOrders(checkDb, 2);
         const chkRes = recheckOrderAgainstTransactions(checkDb, { orderId, utrHint: '' });
-        if (!db) writeDb(checkDb);
-        const orderStatus = chkRes.order?.status || 'UNKNOWN';
-        const alertText = chkRes.paid
-          ? `✅ PAID ₹${Number(chkRes.order?.amount || 0).toFixed(2)}!`
-          : `Status: ${orderStatus} (Use /utr ${orderId} <UTR> if already paid)`;
-        await callTelegramApi(
-          activeToken,
-          'answerCallbackQuery',
-          { callback_query_id: cq.id, text: alertText.slice(0, 180), show_alert: true },
-          fetchImpl
-        );
-        if (chkRes.paid) {
+        const orderStatus = chkRes.order?.status || (chkRes.notFoundOrder ? 'NOT_FOUND' : 'UNKNOWN');
+
+        if (chkRes.paid && chkRes.order) {
+          const creditRes = creditPaidTelegramOrder(checkDb, chkRes.order);
+          await deleteTelegramQrForOrder(activeToken, checkDb, chkRes.order, fetchImpl, cq.message?.message_id);
+          if (!db) writeDb(checkDb);
+          const amtText = Number(chkRes.order.amount || 0).toFixed(2);
+          await callTelegramApi(
+            activeToken,
+            'answerCallbackQuery',
+            { callback_query_id: cq.id, text: `✅ ₹${amtText} Paid & Added!`, show_alert: true },
+            fetchImpl
+          );
           await callTelegramApi(
             activeToken,
             'sendMessage',
             {
               chat_id: fromUser.id,
               parse_mode: 'HTML',
-              text: `✅ <b>Payment Confirmed!</b>\n🧾 <b>Order ID:</b> <code>${escapeHtml(orderId)}</code>\n💰 <b>Amount:</b> ₹${Number(chkRes.order?.amount || 0).toFixed(2)}\n🔑 <b>UTR:</b> <code>${escapeHtml(chkRes.order?.claimedUtr || 'AUTO')}</code>`,
-              reply_markup: buildPostVerifyKeyboard(binding, cfg),
+              text: [
+                `✅ <b>Payment Added: ₹${amtText}</b>`,
+                `🆔 <code>${escapeHtml(orderId)}</code> • UTR: <code>${escapeHtml(chkRes.order.claimedUtr || 'AUTO')}</code>`,
+              ].join('\n'),
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: '💰 Balance', callback_data: 'tg_balance' },
+                    { text: '⬅️ Menu', callback_data: 'tg_menu' },
+                  ],
+                ],
+              },
             },
             fetchImpl
           );
+          return {
+            ok: true,
+            handled: 'callback_payment_check',
+            paid: true,
+            credited: Boolean(creditRes.credited || creditRes.alreadyCredited),
+            status: 'PAID',
+          };
         }
-        return { ok: true, handled: 'callback_payment_check', paid: Boolean(chkRes.paid), status: orderStatus };
+
+        const isClosedUnpaid =
+          orderStatus === 'EXPIRED' ||
+          orderStatus === 'CANCELLED' ||
+          orderStatus === 'FAILED' ||
+          orderStatus === 'REVERSED' ||
+          orderStatus === 'NOT_FOUND';
+
+        if (isClosedUnpaid) {
+          await deleteTelegramQrForOrder(activeToken, checkDb, chkRes.order, fetchImpl, cq.message?.message_id);
+          if (!db) writeDb(checkDb);
+          const label =
+            orderStatus === 'EXPIRED'
+              ? '⏰ QR Expired'
+              : orderStatus === 'REVERSED'
+                ? '⚠️ Payment Reversed'
+                : orderStatus === 'CANCELLED'
+                  ? '🚫 QR Cancelled'
+                  : '⚠️ Order Session Expired';
+          await callTelegramApi(
+            activeToken,
+            'answerCallbackQuery',
+            { callback_query_id: cq.id, text: `${label}. Tap New QR or Re-Check if paid.`, show_alert: true },
+            fetchImpl
+          );
+          await callTelegramApi(
+            activeToken,
+            'sendMessage',
+            {
+              chat_id: fromUser.id,
+              parse_mode: 'HTML',
+              text: `${label}\n🆔 <code>${escapeHtml(orderId)}</code> — Already paid? Tap Re-Check.`,
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    ...(orderStatus !== 'NOT_FOUND'
+                      ? [{ text: '🔄 Re-Check', callback_data: `tg_pay_check_${orderId}` }]
+                      : []),
+                    { text: '🔁 New QR', callback_data: 'tg_payment_receive' },
+                  ],
+                  [{ text: '⬅️ Menu', callback_data: 'tg_menu' }],
+                ],
+              },
+            },
+            fetchImpl
+          );
+          return { ok: true, handled: 'callback_payment_check', paid: false, qrDeleted: true, status: orderStatus };
+        }
+
+        if (!db) writeDb(checkDb);
+        const remSec = chkRes.order?.expiresAt
+          ? Math.max(0, Math.ceil((new Date(chkRes.order.expiresAt).getTime() - Date.now()) / 1000))
+          : 0;
+        await callTelegramApi(
+          activeToken,
+          'answerCallbackQuery',
+          {
+            callback_query_id: cq.id,
+            text: `⏳ Waiting for payment (${remSec}s left)... Or /utr ${orderId} <UTR>`,
+            show_alert: false,
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_payment_check', paid: false, status: orderStatus };
       }
 
       if (data === 'tg_help' || data.startsWith('tg_faq_')) {
         const faqAnswers = {
-          tg_faq_hold: '⏳ <b>What is a hold?</b>\nNayi Gmail submission pehle Pending/Hold me rehti hai. Admin moderation verify hone par balance turant Available wallet me aa jata hai.',
-          tg_faq_sms: '📱 <b>How to avoid SMS confirmation?</b>\nHar baar diya gaya fresh name, DOB (2000), aur strong password clean IP/network par (bina VPN ke) register karein.',
-          tg_faq_unavail: '❗ <b>Why is my account unavailable?</b>\nDuplicate Gmail, VPN use, ya 60s security timer se pehle submit karne par account hold/review me jata hai.',
-          tg_faq_gmail: '📧 <b>How can I avoid blocking my Gmail?</b>\nReal clean device/IP par register karein, diye gaye exact details copy karein, aur 60s wait ke baad Done dabayein.',
-          tg_faq_max: '👥 <b>How many Gmail accounts can I register?</b>\nClean device & network par aap rozana naye guided Gmail tasks kar sakte hain bina duplicate submit kiye.',
-          tg_faq_ref: '🎁 <b>How does the referral program work?</b>\nPer verified friend: ₹2 Referral Bonus + 1 Extra Spin! 20 valid referrals par ₹100 Spin Rewards collect kar sakte hain!',
+          tg_faq_hold: '⏳ <b>Hold:</b> Pending moderation. Approved amount moves to Available.',
+          tg_faq_sms: '📱 <b>No SMS:</b> Use given details on a clean IP without VPN.',
+          tg_faq_unavail: '❗ <b>Unavailable:</b> Triggered by duplicates, VPN, or fast submits (<60s).',
+          tg_faq_gmail: '📧 <b>Tip:</b> Copy exact details and wait 60s before tapping Done.',
+          tg_faq_max: '👥 <b>Limit:</b> Submit fresh unique Gmails daily on a clean device.',
+          tg_faq_ref: '🎁 <b>Referrals:</b> ₹2 + 1 Spin per friend. 20 refs unlock ₹100 Spin pool.',
         };
         const faqKey = data !== 'tg_help' ? data : '';
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
@@ -2024,7 +2248,7 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: faqAnswers[faqKey] || '❓ <b>Most Common Questions</b>\nNiche koi bhi sawaal chunein:',
+            text: faqAnswers[faqKey] || '❓ <b>FAQ</b> — Tap a question:',
             reply_markup: {
               inline_keyboard: [
                 [{ text: '❓ What is a hold?', callback_data: 'tg_faq_hold' }],
@@ -2080,7 +2304,7 @@ export async function handleTelegramUpdate(
             {
               chat_id: fromUser.id,
               parse_mode: 'HTML',
-              text: `🎉 <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)\n\n<i>🔒 Temporary password &amp; personal fields deleted automatically for security.</i>`,
+              text: `✅ <b>Submitted!</b>\n✉️ <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 ₹${subRes.submission.amount} (Pending)`,
               reply_markup: buildPostVerifyKeyboard(binding, cfg),
             },
             fetchImpl
@@ -2192,15 +2416,15 @@ export async function syncTelegramBotTransport({ fetchImpl = globalThis.fetch } 
     'setMyCommands',
     {
       commands: [
-        { command: 'start', description: '🚀 Start & Verification (+₹5 Bonus)' },
-        { command: 'login', description: '🔐 Login Website Account (Auto-Bind)' },
-        { command: 'bind', description: '🔗 Link Account with Website Bind Code' },
-        { command: 'menu', description: '📋 Main Bot Menu' },
-        { command: 'gmail', description: '📧 Register Gmail Task (₹14-₹35)' },
-        { command: 'checkin', description: '📅 Daily Check-In (30-Day Streak)' },
-        { command: 'receive', description: '📲 Receive Payment QR (FamPay UPI)' },
-        { command: 'status', description: '🔒 Account Bind & ₹5 Bonus Status' },
-        { command: 'id', description: '🆔 Check My Telegram Numeric ID' },
+        { command: 'start', description: '🚀 Start & Verify' },
+        { command: 'login', description: '🔐 Login & Bind (+₹5)' },
+        { command: 'bind', description: '🔗 Link Bind Code' },
+        { command: 'menu', description: '📋 Menu' },
+        { command: 'gmail', description: '📧 Gmail Task' },
+        { command: 'checkin', description: '📅 Daily Check-In' },
+        { command: 'receive', description: '📲 Add Money (UPI QR)' },
+        { command: 'status', description: '🔒 Account Status' },
+        { command: 'id', description: '🆔 My ID' },
       ],
     },
     fetchImpl
@@ -2362,3 +2586,57 @@ export function getExpectedWebhookSecret() {
   const cfg = resolveTelegramRuntimeConfig();
   return cfg.botToken ? deriveWebhookSecret(cfg.botToken) : '';
 }
+
+setEmailPollerHooks({
+  onOrderPaid: async (order) => {
+    const cfg = resolveTelegramRuntimeConfig();
+    if (!cfg.botToken || !order?.orderId) return;
+    const diskDb = readDb();
+    const target = (diskDb.orders || []).find((o) => o.orderId === order.orderId) || order;
+    creditPaidTelegramOrder(diskDb, target);
+    const chatId = target.telegramChatId || target.metadata?.telegramUserId;
+    await deleteTelegramQrForOrder(cfg.botToken, diskDb, target, globalThis.fetch);
+    writeDb(diskDb);
+    if (chatId) {
+      await callTelegramApi(cfg.botToken, 'sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: `✅ <b>Payment Added: ₹${Number(target.amount || 0).toFixed(2)}</b>\n🆔 <code>${escapeHtml(target.orderId)}</code> • UTR: <code>${escapeHtml(target.claimedUtr || 'AUTO')}</code>`,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '💰 Balance', callback_data: 'tg_balance' },
+              { text: '⬅️ Menu', callback_data: 'tg_menu' },
+            ],
+          ],
+        },
+      }).catch(() => {});
+    }
+  },
+  onOrderExpired: async (order, { justExpired = false } = {}) => {
+    const cfg = resolveTelegramRuntimeConfig();
+    if (!cfg.botToken || !order?.orderId || order.telegramQrDeleted) return;
+    const diskDb = readDb();
+    const target = (diskDb.orders || []).find((o) => o.orderId === order.orderId);
+    if (!target || target.telegramQrDeleted) return;
+    const chatId = target.telegramChatId || target.metadata?.telegramUserId;
+    await deleteTelegramQrForOrder(cfg.botToken, diskDb, target, globalThis.fetch);
+    writeDb(diskDb);
+    if (justExpired && chatId) {
+      await callTelegramApi(cfg.botToken, 'sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: `⏰ <b>QR Expired</b> (<code>${escapeHtml(target.orderId)}</code>)\nAlready paid? Tap Re-Check.`,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🔄 Re-Check', callback_data: `tg_pay_check_${target.orderId}` },
+              { text: '🔁 New QR', callback_data: 'tg_payment_receive' },
+            ],
+            [{ text: '⬅️ Menu', callback_data: 'tg_menu' }],
+          ],
+        },
+      }).catch(() => {});
+    }
+  },
+});

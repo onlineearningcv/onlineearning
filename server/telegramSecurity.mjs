@@ -68,6 +68,7 @@ export function ensureSecurityCollections(db) {
   if (!Array.isArray(db.telegramEmailSubmissions)) db.telegramEmailSubmissions = [];
   if (!Array.isArray(db.telegramEmailVerifyGuards)) db.telegramEmailVerifyGuards = [];
   if (!Array.isArray(db.telegramBotDailyLogs)) db.telegramBotDailyLogs = [];
+  if (!Array.isArray(db.telegramWalletCredits)) db.telegramWalletCredits = [];
 }
 
 function deriveEncryptionKey() {
@@ -1188,4 +1189,128 @@ export function verifyTelegramWebAppInitData(rawInitData, botToken, nowSec = Mat
   } catch {
     return { ok: false, code: 400, error: 'Malformed Telegram WebApp initData.' };
   }
+}
+
+/**
+ * Idempotently credits a confirmed PAID Telegram payment order into the gateway wallet ledger
+ * so both Telegram Bot Balance and Admin -> Firestore User Wallet sync stay accurate without double-crediting.
+ */
+export function creditPaidTelegramOrder(db, order, nowMs = Date.now()) {
+  ensureSecurityCollections(db);
+  if (!order || order.status !== 'PAID') {
+    return { ok: false, credited: false, amount: 0 };
+  }
+  const meta = order.metadata || {};
+  const isTelegramOrder =
+    meta.purpose === 'payment_receive' ||
+    meta.channel === 'telegram_bot' ||
+    String(order.deviceId || '').startsWith('TG_');
+  if (!isTelegramOrder) {
+    return { ok: false, credited: false, amount: 0 };
+  }
+
+  let tgId = String(meta.telegramUserId || '').trim();
+  if (!tgId && String(order.deviceId || '').startsWith('TG_')) {
+    tgId = String(order.deviceId).replace(/^TG_/, '').trim();
+  }
+  let uid = String(meta.userId || '').trim();
+  if (!uid && tgId) {
+    uid = String(getBindingByTelegramId(db, tgId)?.uid || '').trim();
+  }
+  if (!tgId && uid) {
+    tgId = String(getBindingByUid(db, uid)?.telegramUserId || '').trim();
+  }
+
+  const existing = db.telegramWalletCredits.find((c) => c.orderId === order.orderId);
+  if (existing) {
+    if (!existing.uid && uid) existing.uid = uid;
+    if (!existing.telegramUserId && tgId) existing.telegramUserId = tgId;
+    if (order.claimedUtr && !existing.utr) existing.utr = order.claimedUtr;
+    order.creditedToWallet = true;
+    order.creditedAt = order.creditedAt || existing.createdAt;
+    return {
+      ok: true,
+      alreadyCredited: true,
+      credited: false,
+      credit: existing,
+      amount: Number(existing.amount || 0),
+    };
+  }
+
+  const rawAmt = Number(order.baseAmount ?? order.amount ?? 0);
+  const creditAmt = Math.round((Number.isFinite(rawAmt) && rawAmt > 0 ? rawAmt : Number(order.amount || 0)) * 100) / 100;
+  if (creditAmt <= 0) {
+    return { ok: false, credited: false, amount: 0 };
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const credit = {
+    id: `TGPAY_${order.orderId}`,
+    orderId: order.orderId,
+    uid,
+    telegramUserId: tgId,
+    amount: creditAmt,
+    paidAmount: Math.round(Number(order.amount || creditAmt) * 100) / 100,
+    utr: String(order.claimedUtr || ''),
+    transactionId: String(order.transactionId || ''),
+    status: 'Credited',
+    walletSyncedToFirestore: false,
+    syncedAt: null,
+    createdAtMs: nowMs,
+    createdAt: order.paidAt || nowIso,
+    signature: signTelegramRecord(['TGPAY', order.orderId, uid || tgId, String(creditAmt)]),
+  };
+
+  db.telegramWalletCredits.unshift(credit);
+  if (db.telegramWalletCredits.length > 500) {
+    db.telegramWalletCredits = db.telegramWalletCredits.slice(0, 500);
+  }
+  order.creditedToWallet = true;
+  order.creditedAt = nowIso;
+
+  return { ok: true, alreadyCredited: false, credited: true, credit, amount: creditAmt };
+}
+
+/**
+ * Computes live Telegram Bot wallet breakdown (UPI Added Balance, Gmail Task Earnings, and Pending Holds).
+ */
+export function getTelegramBotWalletSummary(db, { uid = '', telegramUserId = '' } = {}) {
+  ensureSecurityCollections(db);
+  const strUid = String(uid || '').trim();
+  const strTgId = String(telegramUserId || '').trim();
+
+  // Backfill any PAID telegram orders missing a credit record
+  for (const ord of db.orders || []) {
+    if (ord.status === 'PAID' && !ord.creditedToWallet) {
+      creditPaidTelegramOrder(db, ord);
+    }
+  }
+
+  const myCredits = db.telegramWalletCredits.filter((c) => {
+    if (c.status === 'Reversed') return false;
+    if (strUid && String(c.uid || '') === strUid) return true;
+    if (strTgId && String(c.telegramUserId || '') === strTgId) return true;
+    return false;
+  });
+
+  const addedBalance = Math.round(myCredits.reduce((s, c) => s + Number(c.amount || 0), 0) * 100) / 100;
+  const unsyncedCredits = myCredits.filter((c) => !c.walletSyncedToFirestore && c.uid);
+
+  const mySubs = db.telegramEmailSubmissions.filter((s) =>
+    strUid ? String(s.uid) === strUid : strTgId ? String(s.telegramUserId) === strTgId : false
+  );
+  const approvedTaskAmt =
+    Math.round(mySubs.filter((s) => s.status === 'Approved').reduce((a, b) => a + Number(b.amount || 0), 0) * 100) / 100;
+  const pendingAmt =
+    Math.round(mySubs.filter((s) => s.status === 'Pending').reduce((a, b) => a + Number(b.amount || 0), 0) * 100) / 100;
+
+  return {
+    addedBalance,
+    approvedTaskAmt,
+    availableBalance: Math.round((addedBalance + approvedTaskAmt) * 100) / 100,
+    pendingAmt,
+    paidDepositsCount: myCredits.length,
+    credits: myCredits.slice(0, 20),
+    unsyncedCredits,
+  };
 }

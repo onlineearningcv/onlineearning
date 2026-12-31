@@ -10,6 +10,17 @@ import {
   readDb,
   writeDb,
 } from './store.mjs';
+import { creditPaidTelegramOrder } from './telegramSecurity.mjs';
+
+let pollerHooks = {
+  onOrderPaid: null,
+  onOrderExpired: null,
+};
+
+export function setEmailPollerHooks({ onOrderPaid = null, onOrderExpired = null } = {}) {
+  if (typeof onOrderPaid === 'function') pollerHooks.onOrderPaid = onOrderPaid;
+  if (typeof onOrderExpired === 'function') pollerHooks.onOrderExpired = onOrderExpired;
+}
 
 const FOLDERS_TO_CHECK = ['[Gmail]/Spam', 'INBOX'];
 
@@ -129,17 +140,30 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
   let matchedCount = 0;
   let scannedCount = 0;
 
+  const paidForBotNotify = [];
+  const expiredForBotCleanup = [];
+
   try {
-    const lookbackHours = forceRescan ? 48 : 24;
+    const lookbackHours = forceRescan ? 48 : 30;
     const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
     const db = readDb();
+    const prevStatuses = new Map((db.orders || []).map((o) => [o.orderId, o.status]));
     let dbChanged = expireOldOrders(db, expiryMinutes);
+    for (const o of db.orders || []) {
+      const isTg = o.metadata?.channel === 'telegram_bot' || String(o.deviceId || '').startsWith('TG_');
+      if (isTg && o.status === 'EXPIRED' && o.telegramQrMessageId && !o.telegramQrDeleted) {
+        expiredForBotCleanup.push({ order: o, justExpired: prevStatuses.get(o.orderId) === 'PENDING' });
+      }
+    }
 
     const existingEmailTxIds = new Set(
       (db.transactions || []).map((t) => t.emailMsgId).filter(Boolean)
     );
 
-    for (const folder of FOLDERS_TO_CHECK) {
+    const scanBoxes = forceRescan ? [...FOLDERS_TO_CHECK, '[Gmail]/All Mail'] : FOLDERS_TO_CHECK;
+
+    for (const folder of scanBoxes) {
+      if (folder === '[Gmail]/All Mail' && matchedCount > 0) continue;
       let lock;
       try {
         lock = await client.getMailboxLock(folder);
@@ -227,6 +251,10 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
           });
           if (matchedOrder) {
             matchedCount++;
+            creditPaidTelegramOrder(db, matchedOrder);
+            if (matchedOrder.metadata?.channel === 'telegram_bot' || String(matchedOrder.deviceId || '').startsWith('TG_')) {
+              paidForBotNotify.push({ order: matchedOrder, transaction });
+            }
           }
 
           existingEmailTxIds.add(msgId);
@@ -240,16 +268,31 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
 
     // Always try re-matching any previously scanned but still un-matched transactions against PENDING/EXPIRED orders
     for (const tx of db.transactions || []) {
-      if (tx.matchedOrderId) continue;
+      if (tx.matchedOrderId || tx.eventType === 'REVERSAL' || tx.eventType === 'FAILED') continue;
       const m = matchOrderForTransaction(db, tx, { allowExtendedLate: forceRescan });
       if (m) {
         matchedCount++;
         dbChanged = true;
+        creditPaidTelegramOrder(db, m);
+        if (m.metadata?.channel === 'telegram_bot' || String(m.deviceId || '').startsWith('TG_')) {
+          paidForBotNotify.push({ order: m, transaction: tx });
+        }
       }
     }
 
     if (dbChanged) {
       writeDb(db);
+    }
+
+    if (pollerHooks.onOrderPaid) {
+      for (const item of paidForBotNotify) {
+        await Promise.resolve(pollerHooks.onOrderPaid(item.order, item.transaction)).catch(() => {});
+      }
+    }
+    if (pollerHooks.onOrderExpired) {
+      for (const item of expiredForBotCleanup) {
+        await Promise.resolve(pollerHooks.onOrderExpired(item.order, { justExpired: item.justExpired })).catch(() => {});
+      }
     }
   } finally {
     await client.logout().catch(() => {});
