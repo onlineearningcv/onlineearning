@@ -172,11 +172,41 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
       }
 
       try {
-        const uids = await client.search({ since });
+        const uids = await client.search({ since }, { uid: true });
         const recentUids = uids.slice(forceRescan ? -45 : -25);
         if (recentUids.length === 0) continue;
 
-        for await (const msg of client.fetch(recentUids, { envelope: true, source: true })) {
+        // Pass 1 (fast header-only): inspect envelopes first so we never download bulky MIME bodies for non-payment emails
+        const candidateUids = [];
+        for await (const hdr of client.fetch(recentUids, { envelope: true, uid: true }, { uid: true })) {
+          const msgId = hdr.envelope?.messageId || `${folder}:${hdr.uid}`;
+          if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
+          if (existingEmailTxIds.has(msgId)) continue;
+
+          const subject = String(hdr.envelope?.subject || '');
+          const fromText = (hdr.envelope?.from || []).map((f) => `${f.name || ''} ${f.address || ''}`).join(' ');
+          const looksLikePaymentAlert =
+            /fam|upi|pay|receiv|credit|money|rs\.?|₹|inr|refund|revers|declin|fail|bank|txn|alert/i.test(
+              `${subject} ${fromText}`
+            );
+
+          if (!looksLikePaymentAlert) {
+            if (!db.processedEmailIds.includes(msgId)) {
+              db.processedEmailIds.push(msgId);
+              if (db.processedEmailIds.length > 500) {
+                db.processedEmailIds = db.processedEmailIds.slice(-300);
+              }
+              dbChanged = true;
+            }
+            continue;
+          }
+          candidateUids.push(hdr.uid);
+        }
+
+        if (candidateUids.length === 0) continue;
+
+        // Pass 2: fetch full MIME source ONLY for matched payment/bank alert candidates
+        for await (const msg of client.fetch(candidateUids, { envelope: true, source: true }, { uid: true })) {
           const msgId = msg.envelope?.messageId || `${folder}:${msg.uid}`;
           if (!forceRescan && db.processedEmailIds.includes(msgId)) continue;
           if (existingEmailTxIds.has(msgId)) continue;
