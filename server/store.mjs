@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -147,6 +148,106 @@ export function findReusablePendingOrder(db, { deviceId, userId, baseAmount, pur
     const sameDev = deviceId && o.deviceId === deviceId;
     return Boolean(sameUid || sameDev);
   }) || null;
+}
+
+/**
+ * Create (or reuse an active) UPI gateway order with unique paise suffix so incoming payments auto-match deterministically.
+ */
+export function createUniqueGatewayOrder(
+  db,
+  {
+    amount,
+    note = '',
+    metadata = {},
+    uniquePaise = true,
+    deviceId = null,
+    forceNew = false,
+    upiId = process.env.UPI_ID || '8544253547@fam',
+    merchantName = process.env.MERCHANT_NAME || 'Sunny121521',
+    expiryMinutes = Math.min(2, Math.max(1, Number(process.env.ORDER_EXPIRY_MINUTES) || 2)),
+  }
+) {
+  const parsedAmount = Number(amount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 50000) {
+    return { error: 'Valid positive amount (₹1–₹50,000) is required', status: 400 };
+  }
+
+  if (!Array.isArray(db.orders)) db.orders = [];
+  const expiredAny = expireOldOrders(db, expiryMinutes);
+  const baseAmount = Math.round(parsedAmount * 100) / 100;
+  const userId = metadata?.userId || metadata?.buyerUid || metadata?.telegramUserId || null;
+  const purpose = metadata?.purpose || '';
+
+  if (!forceNew && (deviceId || userId)) {
+    const existingPending = findReusablePendingOrder(db, {
+      deviceId,
+      userId,
+      baseAmount,
+      purpose,
+    });
+    if (existingPending) {
+      return { order: existingPending, reused: true, changed: expiredAny };
+    }
+  }
+
+  let finalAmount = baseAmount;
+  if (uniquePaise) {
+    const collisionCutoff = Date.now() - 15 * 60 * 1000;
+    const activeAmounts = new Set(
+      db.orders
+        .filter((o) => {
+          if (o.status === 'PENDING') return true;
+          const t = new Date(o.createdAt || 0).getTime();
+          return (o.status === 'EXPIRED' || o.status === 'CANCELLED') && t >= collisionCutoff;
+        })
+        .map((o) => Number(o.amount || 0).toFixed(2))
+    );
+    for (let p = 0; p <= 99; p++) {
+      const candidate = Math.round((baseAmount + p / 100) * 100) / 100;
+      if (!activeAmounts.has(candidate.toFixed(2))) {
+        finalAmount = candidate;
+        break;
+      }
+    }
+  }
+
+  const orderId = `FAM_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const createdAtMs = Date.now();
+  const expiresAt = new Date(createdAtMs + expiryMinutes * 60 * 1000).toISOString();
+  const cleanNote = String(note || '').trim();
+  const tnValue = cleanNote.includes(orderId)
+    ? cleanNote
+    : cleanNote
+      ? `${cleanNote} ${orderId}`
+      : orderId;
+
+  const upiParams = new URLSearchParams({
+    pa: upiId,
+    pn: merchantName,
+    am: finalAmount.toFixed(2),
+    cu: 'INR',
+    tn: tnValue,
+  });
+
+  const order = {
+    orderId,
+    sessionId: orderId,
+    deviceId,
+    baseAmount,
+    amount: finalAmount,
+    note: tnValue,
+    metadata,
+    status: 'PENDING',
+    latePayment: false,
+    upiLink: `upi://pay?${upiParams.toString()}`,
+    createdAt: new Date(createdAtMs).toISOString(),
+    expiresAt,
+    paidAt: null,
+    transactionId: null,
+  };
+
+  db.orders.unshift(order);
+  return { order, reused: false, changed: true };
 }
 
 function getTxTimeMs(transaction) {

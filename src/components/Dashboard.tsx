@@ -656,18 +656,19 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 onToast={onToast}
               />
 
-              {/* Bot-Style Colourful 2x2 Quick Action Hub */}
+              {/* Bot-Style Colourful Quick Web Menu */}
               <div className="oe-neon-panel rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-sm sm:text-base font-extrabold text-white">
                     ⚡ Quick Bot-Style Menu — Choose an Option
                   </h2>
-                  <a
-                    href="/tg-app"
-                    className="oe-neon-pill oe-neon-pill-blue px-3 py-1 rounded-full text-[11px] font-extrabold text-white"
+                  <button
+                    type="button"
+                    onClick={() => setTab('wallet')}
+                    className="oe-neon-pill oe-neon-pill-green px-3 py-1 rounded-full text-[11px] font-extrabold text-white cursor-pointer"
                   >
-                    Open Fullscreen Mini App →
-                  </a>
+                    💸 Quick Bank Withdraw →
+                  </button>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <button

@@ -21,8 +21,8 @@ import {
   applyReversalForTransaction,
   buildPaymentReceipt,
   claimUtrForOrder,
+  createUniqueGatewayOrder,
   expireOldOrders,
-  findReusablePendingOrder,
   getDataDir,
   isUtrAlreadyUsed,
   matchOrderForTransaction,
@@ -263,92 +263,21 @@ function createGatewayOrderSession({
   deviceId = null,
   forceNew = false,
 }) {
-  const parsedAmount = Number(amount);
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 50000) {
-    return { error: 'Valid positive amount (₹1–₹50,000) is required', status: 400 };
-  }
-
   const db = readDb();
-  const expiredAny = expireOldOrders(db, ORDER_EXPIRY_MINUTES);
-
-  const baseAmount = Math.round(parsedAmount * 100) / 100;
-  const userId = metadata?.userId || metadata?.buyerUid || null;
-  const purpose = metadata?.purpose || '';
-
-  // Reuse unexpired active PENDING session for this user/amount so re-clicking Pay Now never destroys a payment already sent!
-  if (!forceNew && (deviceId || userId)) {
-    const existingPending = findReusablePendingOrder(db, {
-      deviceId,
-      userId,
-      baseAmount,
-      purpose,
-    });
-    if (existingPending) {
-      if (expiredAny) writeDb(db);
-      return { order: existingPending, reused: true };
-    }
-  }
-
-  let finalAmount = baseAmount;
-
-  if (uniquePaise) {
-    const collisionCutoff = Date.now() - 15 * 60 * 1000;
-    const activeAmounts = new Set(
-      db.orders
-        .filter((o) => {
-          if (o.status === 'PENDING') return true;
-          const t = new Date(o.createdAt || 0).getTime();
-          return (o.status === 'EXPIRED' || o.status === 'CANCELLED') && t >= collisionCutoff;
-        })
-        .map((o) => Number(o.amount || 0).toFixed(2))
-    );
-    for (let p = 0; p <= 99; p++) {
-      const candidate = Math.round((baseAmount + p / 100) * 100) / 100;
-      if (!activeAmounts.has(candidate.toFixed(2))) {
-        finalAmount = candidate;
-        break;
-      }
-    }
-  }
-
-  const orderId = `FAM_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-  const createdAtMs = Date.now();
-  const expiresAt = new Date(createdAtMs + ORDER_EXPIRY_MINUTES * 60 * 1000).toISOString();
-  const cleanNote = String(note || '').trim();
-  const tnValue = cleanNote.includes(orderId)
-    ? cleanNote
-    : cleanNote
-      ? `${cleanNote} ${orderId}`
-      : orderId;
-
-  const upiParams = new URLSearchParams({
-    pa: UPI_ID,
-    pn: MERCHANT_NAME,
-    am: finalAmount.toFixed(2),
-    cu: 'INR',
-    tn: tnValue,
-  });
-
-  const order = {
-    orderId,
-    sessionId: orderId,
-    deviceId,
-    baseAmount,
-    amount: finalAmount,
-    note: tnValue,
+  const res = createUniqueGatewayOrder(db, {
+    amount,
+    note,
     metadata,
-    status: 'PENDING',
-    latePayment: false,
-    upiLink: `upi://pay?${upiParams.toString()}`,
-    createdAt: new Date(createdAtMs).toISOString(),
-    expiresAt,
-    paidAt: null,
-    transactionId: null,
-  };
-
-  db.orders.unshift(order);
-  writeDb(db);
-  return { order };
+    uniquePaise,
+    deviceId,
+    forceNew,
+    upiId: UPI_ID,
+    merchantName: MERCHANT_NAME,
+    expiryMinutes: ORDER_EXPIRY_MINUTES,
+  });
+  if (res.error) return res;
+  if (res.changed) writeDb(db);
+  return { order: res.order, reused: Boolean(res.reused) };
 }
 
 app.post('/api/orders', requireApiKey, (req, res) => {

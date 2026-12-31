@@ -339,7 +339,7 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
               href="/tg-app"
               className="oe-neon-pill oe-neon-pill-blue px-4 py-2 rounded-xl text-white font-extrabold inline-flex items-center gap-1.5"
             >
-              🚀 Open Withdraw &amp; Task Mini App
+              💸 Open Withdraw Mini App
             </a>
             {onNavigateTab && (
               <>

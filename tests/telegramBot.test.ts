@@ -618,3 +618,124 @@ test('verifyTelegramWebAppInitData enforces HMAC-SHA256 signature and /api/tg-ap
     server.close();
   }
 });
+
+test('Telegram Bot keeps main menu, FAQ, referrals, rewards, buyer, and payment receive in Bot Chat while launching Withdraw-only Mini App ONLY from Balance', async () => {
+  const sentCalls: SentCall[] = [];
+  const fetchImpl = makeMockTelegramFetch({
+    channelUserStatus: 'member',
+    groupUserStatus: 'member',
+    sentCalls,
+  });
+
+  const db: Record<string, any> = {
+    telegramTesters: [],
+    telegramVerifyLogs: [],
+    telegramConfig: { publicUrl: 'https://onlineearning-portal.onrender.com' },
+    orders: [],
+    transactions: [],
+  };
+  const tgUser = { id: 7368123191, username: 'sunny_bot_chat', first_name: 'Sunny' };
+  const code = createBindCodeForUser(db, {
+    uid: 'uid_bot_split',
+    email: 'split@onlineearning.cv',
+    name: 'Split Tester',
+    appId: 'OE-777777',
+  });
+  assert.equal(code.ok, true);
+  const redeem = redeemBindCodeInBot(db, { rawCode: code.bindCode, fromUser: tgUser, bothJoined: true });
+  assert.equal(redeem.ok, true);
+
+  // 1. /menu renders colorful Bot Chat keyboard with ZERO web_app Mini App buttons
+  await handleTelegramUpdate(
+    {
+      update_id: 50,
+      message: { message_id: 800, chat: { id: tgUser.id, type: 'private' }, from: tgUser, text: '/menu' },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  const menuMsg = sentCalls.filter((c) => c.method === 'sendMessage').at(-1);
+  const menuButtons = (menuMsg?.body?.reply_markup?.inline_keyboard || []).flat();
+  assert.equal(menuButtons.some((b: any) => Boolean(b.web_app)), false);
+  assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_balance'), true);
+  assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_buyer_store'), true);
+  assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_payment_receive'), true);
+
+  // 2. Balance callback exposes ONLY Withdraw web_app Mini App button (/tg-app)
+  await handleTelegramUpdate(
+    {
+      update_id: 51,
+      callback_query: {
+        id: 'cb_bal_only',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 801 },
+        data: 'tg_balance',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  const balMsg = sentCalls.filter((c) => c.method === 'sendMessage').at(-1);
+  const balButtons = (balMsg?.body?.reply_markup?.inline_keyboard || []).flat();
+  const webAppButtons = balButtons.filter((b: any) => Boolean(b.web_app));
+  assert.equal(webAppButtons.length, 1);
+  assert.equal(webAppButtons[0].web_app.url, 'https://onlineearning-portal.onrender.com/tg-app');
+
+  // 3. Help, Referrals, Rewards stayed pure Bot Chat (no web_app)
+  for (const cb of ['tg_referrals', 'tg_rewards', 'tg_help', 'tg_settings']) {
+    await handleTelegramUpdate(
+      {
+        update_id: 52,
+        callback_query: {
+          id: `cb_${cb}`,
+          from: tgUser,
+          message: { chat: { id: tgUser.id, type: 'private' }, message_id: 802 },
+          data: cb,
+        },
+      },
+      { db, token: '999:TEST_TOKEN', fetchImpl }
+    );
+    const m = sentCalls.filter((c) => c.method === 'sendMessage').at(-1);
+    const btns = (m?.body?.reply_markup?.inline_keyboard || []).flat();
+    assert.equal(btns.some((b: any) => Boolean(b.web_app)), false, `${cb} should not open Mini App`);
+  }
+
+  // 4. /receive 25 creates live FamPay UPI order in Bot Chat and Check Status button detects Paid state
+  const recRes = await handleTelegramUpdate(
+    {
+      update_id: 53,
+      message: { message_id: 803, chat: { id: tgUser.id, type: 'private' }, from: tgUser, text: '/receive 25' },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(recRes.handled, 'receive_order_created');
+  assert.ok(recRes.order?.orderId);
+  assert.equal(db.orders.length, 1);
+
+  const recMsg = sentCalls.filter((c) => c.method === 'sendMessage').at(-1);
+  const recButtons = (recMsg?.body?.reply_markup?.inline_keyboard || []).flat();
+  assert.equal(recButtons.some((b: any) => Boolean(b.web_app)), false);
+  assert.equal(recButtons.some((b: any) => b.callback_data === `tg_pay_check_${recRes.order.orderId}`), true);
+
+  // Mark order paid via incoming transaction and verify /utr or Check callback catches it in Bot Chat
+  db.transactions.push({
+    txId: 'TX_BOT_1',
+    amount: recRes.order.amount,
+    utr: '612345678901',
+    raw: `Received ₹${recRes.order.amount} via FamApp UTR 612345678901`,
+    receivedAt: new Date().toISOString(),
+  });
+  const chkRes = await handleTelegramUpdate(
+    {
+      update_id: 54,
+      callback_query: {
+        id: 'cb_pay_chk',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 804 },
+        data: `tg_pay_check_${recRes.order.orderId}`,
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(chkRes.handled, 'callback_payment_check');
+  assert.equal(chkRes.paid, true);
+  assert.equal(db.orders[0].status, 'PAID');
+});
