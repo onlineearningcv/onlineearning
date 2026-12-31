@@ -33,6 +33,7 @@ import type {
   WithdrawalMethod,
   WithdrawalRecord,
 } from '../types';
+import { BiometricConsentBanner } from './BiometricConsentBanner';
 import { WebFaceCaptureModal } from './WebFaceCaptureModal';
 
 export interface MethodAvailability {
@@ -101,6 +102,13 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
 
   // Live Face Capture & Submit State
   const [faceModalOpen, setFaceModalOpen] = useState(false);
+  const [biometricConsentAccepted, setBiometricConsentAccepted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(`oe_bio_consent_${user.id}`) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [capturedFace, setCapturedFace] = useState<CapturedFaceResult | null>(null);
   const [faceFlagMessage, setFaceFlagMessage] = useState<string | null>(
     user.faceFraudFlag || null
@@ -227,6 +235,10 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
       onToast(
         `Insufficient balance: ₹${taxInfo.totalWalletDebit.toFixed(2)} required (₹${taxInfo.netPayout} + 25% tax ₹${taxInfo.taxAmount.toFixed(2)}).`
       );
+      return;
+    }
+    if (!biometricConsentAccepted) {
+      onToast('Please review and accept the Biometric Privacy & Consent notice below before capturing your face, or use Manual Review.');
       return;
     }
     // Live face capture required on EVERY withdrawal
@@ -599,6 +611,22 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
           </div>
         )}
 
+        {/* Biometric Opt-In Privacy Consent & Retention Disclosure */}
+        <BiometricConsentBanner
+          accepted={biometricConsentAccepted}
+          onChangeAccepted={(v) => {
+            setBiometricConsentAccepted(v);
+            try {
+              localStorage.setItem(`oe_bio_consent_${user.id}`, v ? '1' : '0');
+            } catch {
+              // ignore
+            }
+          }}
+          onRequestManualAlternative={() => {
+            onToast('Open Support Desk to request alternative manual KYC payout review.');
+          }}
+        />
+
         <div className="pt-1">
           <button
             type="submit"
@@ -607,7 +635,8 @@ export const WalletSection: React.FC<WalletSectionProps> = ({
               !settings.withdrawalsEnabled ||
               !isBankEnabled ||
               isCustomInvalid ||
-              !hasEnoughWithTax
+              !hasEnoughWithTax ||
+              !biometricConsentAccepted
             }
             className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
           >

@@ -4,20 +4,37 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  ExternalLink,
   Eye,
+  FileText,
   FileWarning,
+  HelpCircle,
   IndianRupee,
+  LifeBuoy,
   MessageSquareWarning,
+  Printer,
   Receipt,
+  RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
+import { PORTAL_CONFIG } from '../store/portalStore';
+import {
+  buildLocalPaymentReceipt,
+  classifyPaymentStatus,
+  getComplaintTimelineStep,
+  validatePaymentComplaintDraft,
+} from '../utils/paymentHelpers';
+import { BuyerRechargeFeedback } from './BuyerRechargeFeedback';
 import type {
+  BuyerFeedbackEntry,
   BuyerOrderRecord,
   BuyerProfile,
+  BuyerStoreConfig,
   ComplaintTicket,
   PaymentTransactionRecord,
   PaymentTxnStatus,
@@ -39,8 +56,14 @@ interface PaymentUserPortalProps {
   user: UserAccount;
   buyerProfile?: BuyerProfile | null;
   buyerOrders?: BuyerOrderRecord[];
+  buyerStoreConfig?: BuyerStoreConfig;
+  buyerFeedbacks?: BuyerFeedbackEntry[];
   paymentTransactions: PaymentTransactionRecord[];
   complaints: ComplaintTicket[];
+  onRecordPaymentTxn?: (
+    tx: Omit<PaymentTransactionRecord, 'createdAt' | 'updatedAtMs'>
+  ) => Promise<void>;
+  onSubmitBuyerFeedback?: (payload: { rating: number; tags: string[]; comment: string }) => Promise<string | null>;
   onSubmitPaymentComplaint: (payload: {
     paymentTxnId: string;
     paymentOrderId?: string;
@@ -59,13 +82,27 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
   user,
   buyerProfile,
   buyerOrders = [],
+  buyerStoreConfig,
+  buyerFeedbacks = [],
   paymentTransactions,
   complaints,
+  onRecordPaymentTxn,
+  onSubmitBuyerFeedback,
   onSubmitPaymentComplaint,
   onToast,
 }) => {
   const [filter, setFilter] = useState<'All' | 'Paid' | 'Failed' | 'Pending' | 'Refunded'>('All');
   const [search, setSearch] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [showUtilities, setShowUtilities] = useState(false);
+  const [activeReceiptTxn, setActiveReceiptTxn] = useState<PaymentTransactionRecord | null>(null);
+  const [gatewayVerifyLoading, setGatewayVerifyLoading] = useState(false);
+  const [gatewayReceiptData, setGatewayReceiptData] = useState<Record<string, unknown> | null>(null);
+  const [gatewayReceiptError, setGatewayReceiptError] = useState<string | null>(null);
+
+  const gatewayBaseUrl = (
+    buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com'
+  ).replace(/\/+$/, '');
 
   // Payment Complaint Form State
   const [selectedTxnKey, setSelectedTxnKey] = useState<string>('UNLISTED');
@@ -150,9 +187,14 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
   const filteredTxns = useMemo(() => {
     const q = search.trim().toLowerCase();
     return combinedTxns.filter((t) => {
-      if (filter === 'Failed' && !(t.status === 'Failed' || t.status === 'Expired' || t.status === 'Cancelled')) {
+      const bucket = classifyPaymentStatus(t.status);
+      if (filter === 'Failed' && bucket !== 'failed') {
         return false;
-      } else if (filter !== 'All' && filter !== 'Failed' && t.status !== filter) {
+      } else if (filter === 'Refunded' && bucket !== 'reversed') {
+        return false;
+      } else if (filter === 'Paid' && bucket !== 'paid') {
+        return false;
+      } else if (filter === 'Pending' && bucket !== 'pending') {
         return false;
       }
       if (!q) return true;
@@ -167,14 +209,48 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
 
   const stats = useMemo(() => {
     const paidSum = combinedTxns
-      .filter((t) => t.status === 'Paid')
+      .filter((t) => classifyPaymentStatus(t.status) === 'paid')
       .reduce((acc, t) => acc + t.amount, 0);
-    const failedCount = combinedTxns.filter(
-      (t) => t.status === 'Failed' || t.status === 'Expired' || t.status === 'Cancelled'
-    ).length;
-    const pendingCount = combinedTxns.filter((t) => t.status === 'Pending').length;
-    return { total: combinedTxns.length, paidSum, failedCount, pendingCount };
+    const failedCount = combinedTxns.filter((t) => classifyPaymentStatus(t.status) === 'failed').length;
+    const reversedCount = combinedTxns.filter((t) => classifyPaymentStatus(t.status) === 'reversed').length;
+    const pendingCount = combinedTxns.filter((t) => classifyPaymentStatus(t.status) === 'pending').length;
+    return { total: combinedTxns.length, paidSum, failedCount, reversedCount, pendingCount };
   }, [combinedTxns]);
+
+  const openReceiptDrawer = (tx: PaymentTransactionRecord) => {
+    setActiveReceiptTxn(tx);
+    setGatewayReceiptData(null);
+    setGatewayReceiptError(null);
+  };
+
+  const verifyReceiptOnGateway = async (tx: PaymentTransactionRecord) => {
+    const oid = tx.gatewayOrderId || tx.id.replace(/^TXN-|^GW-/, '');
+    setGatewayVerifyLoading(true);
+    setGatewayReceiptError(null);
+    try {
+      const qs = new URLSearchParams({
+        ...(tx.amount ? { amount: String(tx.amount) } : {}),
+        ...(tx.utrNumber ? { utr: tx.utrNumber } : {}),
+        ...(tx.gatewayTxId ? { txId: tx.gatewayTxId } : {}),
+        ...(tx.paymentSignature ? { sig: tx.paymentSignature } : {}),
+        ...(tx.paidAt ? { paidAt: tx.paidAt } : {}),
+        purpose: tx.purpose,
+        status: tx.status,
+      });
+      const res = await fetch(`${gatewayBaseUrl}/api/orders/${encodeURIComponent(oid)}/receipt?${qs.toString()}`);
+      const json = await res.json();
+      if (!res.ok || !json?.ok || !json?.receipt) {
+        setGatewayReceiptError(json?.error || `Gateway returned HTTP ${res.status}`);
+        return;
+      }
+      setGatewayReceiptData(json.receipt as Record<string, unknown>);
+      onToast(`Live FamPay Receipt verified (${json.receipt.receiptId}) ✅`);
+    } catch {
+      setGatewayReceiptError('Could not reach live FamPay Gateway right now — showing local verified record.');
+    } finally {
+      setGatewayVerifyLoading(false);
+    }
+  };
 
   const myPaymentComplaints = useMemo(
     () =>
@@ -223,12 +299,15 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
   const handleSubmitDispute = async (e: React.FormEvent) => {
     e.preventDefault();
     const isOther = reason.startsWith('Other');
-    if (isOther && otherReason.trim().length < 3) {
-      onToast('Please describe your issue inside the Other Reason field.');
-      return;
-    }
-    if (problemDesc.trim().length < 6) {
-      onToast('Please explain your issue in at least 6 characters.');
+    const chosenAmount = selectedTxn ? selectedTxn.amount : Math.max(0, Number(manualAmount) || 0);
+    const validationErr = validatePaymentComplaintDraft({
+      reason,
+      otherReasonText: isOther ? otherReason : undefined,
+      message: problemDesc,
+      amount: chosenAmount,
+    });
+    if (validationErr) {
+      onToast(validationErr);
       return;
     }
     setBusy(true);
@@ -236,7 +315,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
       await onSubmitPaymentComplaint({
         paymentTxnId: selectedTxn ? selectedTxn.id : `UNLISTED-${Date.now().toString().slice(-6)}`,
         paymentOrderId: selectedTxn?.gatewayOrderId || selectedTxn?.id,
-        paymentAmount: selectedTxn ? selectedTxn.amount : Math.max(0, Number(manualAmount) || 0),
+        paymentAmount: chosenAmount,
         paymentStatus: selectedTxn ? selectedTxn.status : 'Failed / Unlisted',
         paymentReason: reason,
         otherReasonText: isOther ? otherReason.trim() : undefined,
@@ -253,8 +332,104 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
     }
   };
 
+  const localReceipt = activeReceiptTxn
+    ? buildLocalPaymentReceipt(activeReceiptTxn, {
+        upiId: buyerStoreConfig?.upiId,
+        merchantName: buyerStoreConfig?.payeeName,
+      })
+    : null;
+
   return (
     <div className="space-y-6 text-xs text-white">
+      {/* Top Help & Support Header Bar near Billing & Payment Area */}
+      <div className="oe-theme-card rounded-2xl border border-sky-400/40 bg-gradient-to-r from-[#07152f] via-[#0b1f44] to-[#07152f] p-4 sm:p-5 space-y-3 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+              <LifeBuoy className="w-5 h-5 text-sky-300" />
+            </div>
+            <div>
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-sky-300">
+                Help &amp; Support · Billing, Receipts &amp; Disputes
+              </div>
+              <h2 className="font-display text-base font-extrabold text-white mt-0.5">
+                Need Help with a FamPay Payment or Receipt?
+              </h2>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Inspect official receipts, check Pending / Reversed transactions, or file a verified payment complaint.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHelpOpen((v) => !v)}
+              className="px-3 py-1.5 rounded-lg bg-[#030a17] border border-sky-400/35 hover:border-sky-300 text-sky-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              {helpOpen ? 'Hide Help FAQ' : 'Help & Support Guide'}
+            </button>
+            <button
+              type="button"
+              onClick={() => document.getElementById('pay-complain-box')?.scrollIntoView({ behavior: 'smooth' })}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <MessageSquareWarning className="w-3.5 h-3.5" /> Raise Dispute
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowUtilities((v) => !v)}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+            >
+              {showUtilities ? 'Hide Recharge & Feedback' : 'Recharge & Feedback'}
+            </button>
+            <a
+              href={PORTAL_CONFIG.tgSupport}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1"
+            >
+              Telegram Help <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </div>
+
+        {helpOpen && (
+          <div className="grid sm:grid-cols-3 gap-2.5 pt-2 border-t border-sky-400/20 text-[11px] text-slate-200">
+            <div className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 space-y-1">
+              <div className="font-bold text-emerald-300">1. Paid but Pending / Missing Receipt</div>
+              <p className="text-slate-300">
+                Click <strong>Receipt → Verify on Gateway</strong> on your order below, or select the transaction in the Complaint Desk with your 12-digit UTR.
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 space-y-1">
+              <div className="font-bold text-amber-300">2. Bank Debited After 2-Min Timer</div>
+              <p className="text-slate-300">
+                Background auto-verify tracks late UPI confirmations. Submit a complaint with UTR if status stayed Expired / Failed.
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-[#030a17] border border-sky-400/20 space-y-1">
+              <div className="font-bold text-indigo-300">3. Reversed or Refunded Payments</div>
+              <p className="text-slate-300">
+                Reversed UPI settlements typically return to source bank in 3–5 business days. Filter by <strong>Reversed / Refunded</strong> below to inspect full audit status.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {showUtilities && (
+        <BuyerRechargeFeedback
+          user={user}
+          buyerStoreConfig={buyerStoreConfig}
+          feedbackEntries={buyerFeedbacks}
+          onRecordPaymentTxn={onRecordPaymentTxn}
+          onSubmitFeedback={onSubmitBuyerFeedback}
+          onToast={onToast}
+        />
+      )}
+
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="oe-theme-card rounded-xl border border-emerald-400/35 bg-[#060d1b] p-4">
@@ -262,12 +437,17 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
           <div className="text-2xl font-black mt-1">₹{stats.paidSum}</div>
         </div>
         <div className="oe-theme-card rounded-xl border border-sky-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-sky-300 font-semibold">All Attempts Recorded</div>
-          <div className="text-2xl font-black mt-1">{stats.total}</div>
+          <div className="text-[11px] text-sky-300 font-semibold">Pending / Total Recorded</div>
+          <div className="text-2xl font-black mt-1">
+            {stats.pendingCount} <span className="text-sm font-semibold text-slate-400">/ {stats.total}</span>
+          </div>
         </div>
         <div className="oe-theme-card rounded-xl border border-rose-400/35 bg-[#060d1b] p-4">
-          <div className="text-[11px] text-rose-300 font-semibold">Failed / Expired Payments</div>
-          <div className="text-2xl font-black text-rose-300 mt-1">{stats.failedCount}</div>
+          <div className="text-[11px] text-rose-300 font-semibold">Failed / Expired · Reversed</div>
+          <div className="text-2xl font-black text-rose-300 mt-1">
+            {stats.failedCount}{' '}
+            <span className="text-sm font-bold text-indigo-300">· {stats.reversedCount} Rev</span>
+          </div>
         </div>
         <div className="oe-theme-card rounded-xl border border-amber-400/35 bg-[#060d1b] p-4">
           <div className="text-[11px] text-amber-300 font-semibold">Payment Complaints</div>
@@ -281,10 +461,10 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
           <div>
             <h2 className="text-base font-extrabold flex items-center gap-2">
               <CreditCard className="w-5 h-5 text-sky-400" />
-              My Payment History (Success, Pending &amp; Failed Records)
+              My Payment History (Paid, Pending, Failed &amp; Reversed Records)
             </h2>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Every payment attempt (Paid, Pending, Failed, or Expired) is securely logged here. You can raise a dispute directly for any transaction.
+              Every FamPay/UPI transaction is logged with full receipt verification. View any official receipt or raise a dispute.
             </p>
           </div>
           <div className="relative min-w-[200px]">
@@ -311,7 +491,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
                   : 'bg-[#030a17] border border-slate-700 text-slate-300 hover:border-sky-400'
               }`}
             >
-              {k === 'Failed' ? 'Failed / Expired' : k}
+              {k === 'Failed' ? 'Failed / Expired' : k === 'Refunded' ? 'Reversed / Refunded' : k}
             </button>
           ))}
         </div>
@@ -323,14 +503,18 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
         ) : (
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {filteredTxns.map((tx) => {
-              const isFail = tx.status === 'Failed' || tx.status === 'Expired' || tx.status === 'Cancelled';
+              const bucket = classifyPaymentStatus(tx.status);
+              const isFail = bucket === 'failed';
+              const isRev = bucket === 'reversed';
               return (
                 <div
                   key={tx.id}
                   className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
                     isFail
                       ? 'border-rose-400/35 bg-rose-950/15'
-                      : tx.status === 'Paid'
+                      : isRev
+                      ? 'border-indigo-400/40 bg-indigo-950/20'
+                      : bucket === 'paid'
                       ? 'border-emerald-400/30 bg-[#030a17]'
                       : 'border-amber-400/30 bg-[#030a17]'
                   }`}
@@ -341,11 +525,11 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
                       <span className="text-emerald-400 font-black">₹{tx.amount}</span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          tx.status === 'Paid'
+                          bucket === 'paid'
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : isFail
                             ? 'bg-rose-500/20 text-rose-300'
-                            : tx.status === 'Refunded'
+                            : isRev
                             ? 'bg-indigo-500/20 text-indigo-300'
                             : 'bg-amber-500/20 text-amber-300'
                         }`}
@@ -363,7 +547,14 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
                       {tx.note ? ` • ${tx.note}` : ''}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openReceiptDrawer(tx)}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> Receipt
+                    </button>
                     {tx.screenshotDataUrl && (
                       <button
                         type="button"
@@ -377,7 +568,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedTxnKey(tx.id);
-                        onToast(`Transaction ${tx.id} complaint form me select ho gaya!`);
+                        onToast(`Transaction ${tx.id} selected for Complaint Desk`);
                         document.getElementById('pay-complain-box')?.scrollIntoView({ behavior: 'smooth' });
                       }}
                       className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -559,59 +750,204 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
           </div>
         ) : (
           <div className="space-y-2.5">
-            {myPaymentComplaints.map((c) => (
-              <div
-                key={c.id}
-                className="p-3.5 rounded-xl bg-[#030a17] border border-sky-400/20 flex flex-wrap items-start justify-between gap-3"
-              >
-                <div className="space-y-1 flex-1 min-w-[220px]">
-                  <div className="font-bold flex flex-wrap items-center gap-2">
-                    <span className="text-amber-300">{c.paymentReason || c.subject}</span>
-                    {c.paymentAmount !== undefined && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
-                        ₹{c.paymentAmount}
-                      </span>
-                    )}
-                    {c.otherReasonText && (
-                      <span className="text-sky-300 text-[11px]">({c.otherReasonText})</span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-400">
-                    Ticket: {c.id} • TXN: {c.paymentTxnId || 'N/A'} • {c.createdAt}
-                  </div>
-                  <p className="text-slate-200">{c.message}</p>
-                  {c.reply && (
-                    <div className="p-2 rounded bg-emerald-950/35 border border-emerald-400/35 text-emerald-200 text-[11px]">
-                      <strong>Admin Response{c.resolutionAction ? ` (${c.resolutionAction})` : ''}:</strong> {c.reply}
+            {myPaymentComplaints.map((c) => {
+              const step = getComplaintTimelineStep(c);
+              return (
+                <div
+                  key={c.id}
+                  className="p-3.5 rounded-xl bg-[#030a17] border border-sky-400/20 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 flex-1 min-w-[220px]">
+                      <div className="font-bold flex flex-wrap items-center gap-2">
+                        <span className="text-amber-300">{c.paymentReason || c.subject}</span>
+                        {c.paymentAmount !== undefined && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
+                            ₹{c.paymentAmount}
+                          </span>
+                        )}
+                        {c.otherReasonText && (
+                          <span className="text-sky-300 text-[11px]">({c.otherReasonText})</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        Ticket: {c.id} • TXN: {c.paymentTxnId || 'N/A'} • {c.createdAt}
+                      </div>
+                      <p className="text-slate-200">{c.message}</p>
+                      {c.reply && (
+                        <div className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-400/35 text-emerald-200 text-[11px]">
+                          <strong>Admin Response{c.resolutionAction ? ` (${c.resolutionAction})` : ''}:</strong> {c.reply}
+                        </div>
+                      )}
                     </div>
-                  )}
+                    <div className="flex flex-col items-end gap-2">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold inline-flex items-center gap-1 ${
+                          c.status === 'Resolved'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {c.status === 'Resolved' ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                        {c.status}
+                      </span>
+                      {c.proofImage && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImg(c.proofImage || null)}
+                          className="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" /> View Proof
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {/* 3-Step Clear Status Timeline */}
+                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-sky-400/15 text-[10px]">
+                    {[
+                      { idx: 1, label: '1. Submitted' },
+                      { idx: 2, label: '2. Admin Review' },
+                      { idx: 3, label: '3. Resolved' },
+                    ].map((st) => (
+                      <div
+                        key={st.idx}
+                        className={`px-2 py-1 rounded text-center font-bold ${
+                          step >= st.idx
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
+                            : 'bg-slate-900 text-slate-500 border border-slate-800'
+                        }`}
+                      >
+                        {st.label}
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-col items-end gap-2">
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold inline-flex items-center gap-1 ${
-                      c.status === 'Resolved'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-amber-500/20 text-amber-300'
-                    }`}
-                  >
-                    {c.status === 'Resolved' ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                    {c.status}
-                  </span>
-                  {c.proofImage && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewImg(c.proofImage || null)}
-                      className="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Eye className="w-3 h-3" /> View Proof
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {/* Official Verified FamPay Receipt Drawer / Modal */}
+      {activeReceiptTxn && localReceipt && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setActiveReceiptTxn(null)}
+        >
+          <div
+            className="max-w-md w-full bg-[#060d1b] border border-sky-400/45 rounded-2xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-sky-400/20 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <div className="font-extrabold text-sm text-white">Official Payment Receipt</div>
+                  <div className="text-[10.5px] font-mono text-sky-300">
+                    {String(gatewayReceiptData?.receiptId || localReceipt.receiptId)}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveReceiptTxn(null)}
+                className="p-1.5 rounded bg-slate-800 text-white cursor-pointer"
+                aria-label="Close Receipt"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#030a17] border border-sky-400/25 p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Status</span>
+                <span className="font-extrabold uppercase text-emerald-300">
+                  {String(gatewayReceiptData?.status || localReceipt.status)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Payable Amount</span>
+                <span className="font-mono font-black text-base text-white">
+                  ₹{Number(gatewayReceiptData?.amount ?? localReceipt.amount).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Purpose</span>
+                <span className="font-semibold text-white">{localReceipt.purposeLabel}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Merchant / UPI</span>
+                <span className="font-mono text-sky-300">
+                  {String(gatewayReceiptData?.merchantName || localReceipt.merchantName)} ({String(gatewayReceiptData?.upiId || localReceipt.upiId)})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Gateway Order / TXN</span>
+                <span className="font-mono text-slate-200">
+                  {String(gatewayReceiptData?.orderId || localReceipt.orderId)} / {String(gatewayReceiptData?.transactionId || localReceipt.transactionId)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">UTR / RRN Reference</span>
+                <span className="font-mono text-emerald-300">
+                  {String(gatewayReceiptData?.utr || localReceipt.utr)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">HMAC Receipt Lock</span>
+                <span className="font-mono text-[10.5px] text-emerald-300">
+                  {gatewayReceiptData?.signatureVerified || localReceipt.signaturePresent
+                    ? 'Verified Signature ✅'
+                    : 'Session Logged'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Timestamp</span>
+                <span className="font-mono text-slate-300">
+                  {String(gatewayReceiptData?.paidAt || localReceipt.paidAt || localReceipt.createdAt)}
+                </span>
+              </div>
+            </div>
+
+            {gatewayReceiptError && (
+              <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-400/35 text-amber-200 text-[11px]">
+                {gatewayReceiptError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={gatewayVerifyLoading}
+                onClick={() => void verifyReceiptOnGateway(activeReceiptTxn)}
+                className="flex-1 py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${gatewayVerifyLoading ? 'animate-spin' : ''}`} />
+                {gatewayVerifyLoading ? 'Checking Gateway...' : 'Verify Live Receipt'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = activeReceiptTxn.id;
+                  setActiveReceiptTxn(null);
+                  setSelectedTxnKey(id);
+                  document.getElementById('pay-complain-box')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquareWarning className="w-3.5 h-3.5" /> Dispute
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Proof Modal */}
       {previewImg && (

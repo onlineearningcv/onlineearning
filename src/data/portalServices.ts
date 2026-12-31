@@ -701,7 +701,7 @@ export const PORTAL_SERVICES: PortalServiceSpec[] = [
   {
     id: 'official_apks',
     shortNavLabel: 'Android APKs',
-    navSubtitle: 'Download User APK (v1.1.3) or Buyer APK (v1.2.1)',
+    navSubtitle: `Download Official App (${PORTAL_CONFIG.userApkVersion}) or Buyer APK (${PORTAL_CONFIG.buyerApkVersion})`,
     categoryPill: 'ANDROID APPS',
     pillColor: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-300',
     iconBg: 'bg-indigo-500/15 border-indigo-400/30',
@@ -712,21 +712,21 @@ export const PORTAL_SERVICES: PortalServiceSpec[] = [
     description:
       'Download dedicated native Android apps for earning tasks or Buyer Vault management — each link fetches only its specific APK.',
     bullets: [
-      `User App ${PORTAL_CONFIG.userApkVersion} (Tasks + Bank Payouts)`,
+      `Official App ${PORTAL_CONFIG.userApkVersion} (Tasks + Spin + Bank Payouts)`,
       `Buyer App ${PORTAL_CONFIG.buyerApkVersion} (PIN + Copy-Only Vault)`,
       'Atomic In-App OTA Updater Built In',
     ],
     icon: Smartphone,
     isApkCard: true,
-    overviewHeadline: 'Dedicated Native Flutter Android APKs — Member Task App (v1.1.3) & Buyer Vault App (v1.2.1)',
+    overviewHeadline: `Dedicated Native Flutter Android APKs — Official App (${PORTAL_CONFIG.userApkVersion}) & Buyer Vault App (${PORTAL_CONFIG.buyerApkVersion})`,
     whatIsIt:
-      'OnlineEarning ships two purpose-built Android apps: the Member App (`OnlineEarning_v1.1.3.apk`) engineered for Gmail tasks, camera proof uploads, and Bank withdrawals; and the Buyer App (`OnlineEarningBuyer_v1.2.1.apk`) fortified with 12-digit PIN lock, face shield, UPI checkout, and copy-only vault access.',
+      `OnlineEarning ships two purpose-built Android apps: the Official App (\`${PORTAL_CONFIG.appFileName}\`) engineered for Gmail tasks, Spin & Win, 30-Day Streak, camera proof uploads, and Bank withdrawals; and the Buyer App (\`${PORTAL_CONFIG.buyerApkFileName}\`) fortified with 12-digit PIN lock, face shield, UPI checkout, and copy-only vault access.`,
     workflowSteps: [
       {
         step: 'Step 1',
         title: 'Download Your Specific Role APK',
         detail:
-          'Choose User APK for daily earning tasks or Buyer APK for verified account orders — each link downloads strictly that single APK.',
+          'Choose Official App for daily earning tasks or Buyer APK for verified account orders — each link downloads strictly that single APK.',
       },
       {
         step: 'Step 2',
@@ -744,11 +744,11 @@ export const PORTAL_SERVICES: PortalServiceSpec[] = [
         step: 'Step 4',
         title: 'Automatic Future OTA Updates',
         detail:
-          'From v1.1.3+ onward, future releases download and launch inside the app automatically via our atomic `.part` verifier.',
+          'Future releases download and launch inside the Official App automatically via our atomic `.part` verifier.',
       },
     ],
     getMetrics: () => [
-      { label: 'Member Task APK', value: `${PORTAL_CONFIG.userApkVersion} (Tasks & Payouts)` },
+      { label: 'Official Member APK', value: `${PORTAL_CONFIG.userApkVersion} (Tasks & Payouts)` },
       { label: 'Buyer Vault APK', value: `${PORTAL_CONFIG.buyerApkVersion} (PIN + Vault)` },
       { label: 'Single-APK Routing', value: 'Isolated Direct Links' },
       { label: 'Update Mechanism', value: 'Atomic In-App OTA' },
@@ -756,16 +756,16 @@ export const PORTAL_SERVICES: PortalServiceSpec[] = [
     previewMock: {
       heading: 'Official Android Suite Specifications',
       rows: [
-        { label: 'User APK (v1.1.3)', value: 'Gmail Tasks • Camera Upload • Bank Withdraw • Refer', badge: 'Member App' },
-        { label: 'Buyer APK (v1.2.1)', value: '12-Digit PIN • Face Shield • UPI QR • Copy Vault', badge: 'Buyer Only' },
+        { label: `Official App (${PORTAL_CONFIG.userApkVersion})`, value: 'Tasks · Spin & Win · Streak · Receipts · Bank', badge: 'Official App' },
+        { label: `Buyer APK (${PORTAL_CONFIG.buyerApkVersion})`, value: '12-Digit PIN • Face Shield • UPI QR • Copy Vault', badge: 'Buyer Only' },
         { label: 'Installer Architecture', value: 'Android 8–15 FileProvider + Intent Guard', badge: 'OTA Fixed' },
-        { label: 'Account Protection', value: 'Read-Only Locked Profile + Password Tool', badge: 'Secure' },
+        { label: 'Account Protection', value: 'Read-Only Locked Profile + Password Reset', badge: 'Secure' },
       ],
       footerHint: 'Direct single-APK downloads are available immediately without signing in.',
     },
     importantRules: [
       'Buyer APK access requires completing the ₹15 activation fee and administrator Buyer authorization first.',
-      'Devices running older pre-v1.1.2 User APKs should install v1.1.3 once via Browser Fallback so future in-app OTA updates operate seamlessly.',
+      `Upgrade to ${PORTAL_CONFIG.userApkVersion} Official App so future in-app OTA updates operate seamlessly.`,
     ],
     faqs: [
       {

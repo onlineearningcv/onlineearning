@@ -364,6 +364,10 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
       const mappedSt: PaymentTxnStatus =
         gwSt === 'PAID'
           ? 'Paid'
+          : gwSt === 'REVERSED'
+          ? 'Reversed'
+          : gwSt === 'FAILED'
+          ? 'Failed'
           : gwSt === 'EXPIRED'
           ? 'Expired'
           : gwSt === 'CANCELLED'
@@ -400,7 +404,12 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
         !(t.status === 'Failed' || t.status === 'Expired' || t.status === 'Cancelled')
       ) {
         return false;
-      } else if (txnFilter !== 'All' && txnFilter !== 'Failed' && t.status !== txnFilter) {
+      } else if (
+        txnFilter === 'Refunded' &&
+        !(t.status === 'Refunded' || t.status === 'Reversed')
+      ) {
+        return false;
+      } else if (txnFilter !== 'All' && txnFilter !== 'Failed' && txnFilter !== 'Refunded' && t.status !== txnFilter) {
         return false;
       }
       if (!q) return true;
@@ -1338,7 +1347,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                       : 'bg-[#030a17] border border-slate-700 text-slate-300'
                   }`}
                 >
-                  {k === 'Failed' ? `Failed / Expired (${stats.failedCount})` : k}
+                  {k === 'Failed' ? `Failed / Expired (${stats.failedCount})` : k === 'Refunded' ? 'Reversed / Refunded' : k}
                 </button>
               ))}
               <button
@@ -1346,7 +1355,9 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                 disabled={Boolean(bulkRecheckStatus)}
                 onClick={() =>
                   void runBulkRecheckUnpaid(
-                    allTransactions.filter((t) => t.status !== 'Paid' && t.status !== 'Refunded')
+                    allTransactions.filter(
+                      (t) => t.status !== 'Paid' && t.status !== 'Refunded' && t.status !== 'Reversed'
+                    )
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer"
@@ -1430,7 +1441,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                                 ? 'bg-emerald-500/20 text-emerald-300'
                                 : isFail
                                 ? 'bg-rose-500/20 text-rose-300'
-                                : tx.status === 'Refunded'
+                                : tx.status === 'Refunded' || tx.status === 'Reversed'
                                 ? 'bg-indigo-500/20 text-indigo-300'
                                 : 'bg-amber-500/20 text-amber-300'
                             }`}
@@ -1443,7 +1454,7 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                             type="button"
                             onClick={() => void runAdminSecureRecheck(tx)}
                             className={`px-2.5 py-1 rounded text-white font-extrabold cursor-pointer inline-flex items-center gap-1 ${
-                              tx.status === 'Paid' || tx.status === 'Refunded'
+                              tx.status === 'Paid' || tx.status === 'Refunded' || tx.status === 'Reversed'
                                 ? 'bg-slate-700 hover:bg-slate-600'
                                 : 'bg-amber-600 hover:bg-amber-500'
                             }`}
@@ -1478,14 +1489,23 @@ export const PaymentDashboard: React.FC<PaymentDashboardProps> = ({
                               Mark Failed
                             </button>
                           )}
-                          {isFirebaseTxn && onUpdatePaymentTxn && tx.status !== 'Refunded' && (
-                            <button
-                              type="button"
-                              onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Refunded' })}
-                              className="px-2 py-1 rounded bg-indigo-700 text-white font-bold cursor-pointer"
-                            >
-                              Refunded
-                            </button>
+                          {isFirebaseTxn && onUpdatePaymentTxn && tx.status !== 'Reversed' && tx.status !== 'Refunded' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Reversed' })}
+                                className="px-2 py-1 rounded bg-purple-700 text-white font-bold cursor-pointer"
+                              >
+                                Reversed
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onUpdatePaymentTxn(tx.userId, tx.id, { status: 'Refunded' })}
+                                className="px-2 py-1 rounded bg-indigo-700 text-white font-bold cursor-pointer"
+                              >
+                                Refunded
+                              </button>
+                            </>
                           )}
                           {(onMovePaymentTxnToBin || (isFirebaseTxn && onDeletePaymentTxn)) && (
                             <button

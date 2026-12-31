@@ -198,17 +198,17 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Bonus claims (Signup log, Telegram Joining Bonus, Admin Manual Bonus)
+    // Bonus claims (Signup log, Telegram Joining Bonus, Spin Collection, Admin Manual Bonus)
     match /bonusClaims/{claimId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.amount is number &&
         request.resource.data.amount >= 0 &&
-        request.resource.data.amount <= 50 &&
         (
-          (request.resource.data.type == 'signup' && request.resource.data.status == 'Credited') ||
-          (request.resource.data.type == 'telegram_join' && request.resource.data.status == 'Pending')
+          (request.resource.data.type == 'signup' && request.resource.data.status == 'Credited' && request.resource.data.amount <= 50) ||
+          (request.resource.data.type == 'telegram_join' && request.resource.data.status == 'Pending' && request.resource.data.amount <= 50) ||
+          (request.resource.data.type == 'spin_collect' && request.resource.data.status == 'Pending' && request.resource.data.amount == 100)
         );
       allow update, delete: if isAdmin();
     }

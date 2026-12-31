@@ -37,8 +37,8 @@ export class ErrorBoundary extends React.Component<
       }
 
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8FAFC] dark:bg-[#001A2E] text-[#1E293B] dark:text-slate-100">
-          <div className="max-w-md w-full bg-white dark:bg-[#06192E] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-4">
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8FAFC] dark:bg-[#030a17] text-[#1E293B] dark:text-slate-100">
+          <div className="max-w-md w-full bg-white dark:bg-[#060d1b] border border-[#CBD5E1] dark:border-sky-400/25 rounded-lg p-6 space-y-4">
             <h1 className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
               Something went wrong
             </h1>

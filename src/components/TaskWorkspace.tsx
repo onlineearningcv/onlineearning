@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
 import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
+import { selectWorkspaceTask } from '../utils/taskSync';
 
 const SMART_GMAIL_STORAGE_KEY = 'oe_active_smart_gmail_v1';
 const USED_GMAILS_STORAGE_KEY = 'oe_used_gmails_v1';
@@ -23,8 +24,10 @@ interface TaskWorkspaceProps {
   tasks: TaskDefinition[];
   submissions: TaskSubmission[];
   initialSelectedTask?: TaskDefinition['code'];
+  initialSelectedTaskId?: string;
   submitCooldownSec?: number;
   onSubmitTask: (payload: {
+    taskId?: string;
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
@@ -63,6 +66,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   tasks,
   submissions,
   initialSelectedTask = 'smart_gmail',
+  initialSelectedTaskId,
   submitCooldownSec = 0,
   onSubmitTask,
   onToggleSpecialBox,
@@ -71,7 +75,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   onToast,
 }) => {
   const [subView, setSubView] = useState<'available' | 'tutorial' | 'history'>('available');
-  const [activeTask, setActiveTask] = useState<TaskDefinition['code']>(initialSelectedTask);
+  const [activeTaskId, setActiveTaskId] = useState<string>(() => {
+    const resolved = selectWorkspaceTask(tasks, initialSelectedTaskId, initialSelectedTask);
+    return resolved?.id || '';
+  });
   const [lang, setLang] = useState<'hi' | 'en'>('en');
 
   // Smart Gmail state with strict copy-gate & 60s first-copy creation timer
@@ -228,12 +235,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       await Promise.all([
         Promise.resolve(
           onSubmitTask({
+            taskId: selectedDef?.id,
             taskCode: 'smart_gmail',
-            taskTitle: 'Fresh Gmail Account Creation',
+            taskTitle: selectedDef?.title || 'Fresh Gmail Account Creation',
             proofSummary: proof,
             submittedEmail: proof,
             submittedPassword: identity.password,
-            amount: PORTAL_CONFIG.smartTaskMinReward,
+            amount: selectedDef?.minReward || PORTAL_CONFIG.smartTaskMinReward,
           })
         ),
         new Promise((resolve) => window.setTimeout(resolve, 1100)),
@@ -336,8 +344,9 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       await Promise.all([
         Promise.resolve(
           onSubmitTask({
+            taskId: selectedDef?.id,
             taskCode: 'whatsapp_share',
-            taskTitle: 'WhatsApp & Social Share',
+            taskTitle: selectedDef?.title || 'WhatsApp & Social Share',
             proofSummary: `${user.whatsappShares} Shares Milestone${waScreenshotName ? ` · ${waScreenshotName}` : ''}`,
             ...(waScreenshotPreview ? { proofImage: waScreenshotPreview } : {}),
             amount: reward,
@@ -355,7 +364,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   const handleGenericSubmit = (task: TaskDefinition) => async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSecureSubmitting) return;
-    const needsImage = task.code === 'image_task' || task.code === 'instagram_video';
+    const needsImage =
+      Boolean(task.requiresScreenshot) ||
+      task.code === 'image_task' ||
+      task.code === 'instagram_video';
     if (needsImage && !genericScreenshot) {
       onToast('Please upload your verification screenshot / image first.');
       return;
@@ -373,6 +385,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       await Promise.all([
         Promise.resolve(
           onSubmitTask({
+            taskId: task.id,
             taskCode: task.code,
             taskTitle: task.title,
             proofSummary: genericProof.trim(),
@@ -390,7 +403,17 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   };
 
   const mySubmissions = submissions.filter((s) => s.userId === user.id);
-  const selectedDef = tasks.find((t) => t.code === activeTask) || tasks[0];
+  const selectedDef = useMemo(
+    () => selectWorkspaceTask(tasks, activeTaskId, initialSelectedTask),
+    [tasks, activeTaskId, initialSelectedTask]
+  );
+  const activeTask = selectedDef?.code;
+
+  useEffect(() => {
+    if (selectedDef && selectedDef.id !== activeTaskId) {
+      setActiveTaskId(selectedDef.id);
+    }
+  }, [selectedDef, activeTaskId]);
 
   const boxCount = user.specialLoginBoxes.length;
   const sharePct = Math.min(100, user.whatsappShares);
@@ -451,16 +474,28 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       </div>
 
       {subView === 'available' && (
+        tasks.length === 0 ? (
+          <div className="oe-theme-card bg-[#060d1b] border border-sky-400/25 rounded-xl p-8 text-center space-y-2">
+            <h2 className="font-display text-lg font-bold text-white">No Active Tasks Available Right Now</h2>
+            <p className="text-xs text-slate-300 max-w-md mx-auto">
+              All campaigns are currently paused or completed by Admin. Check back soon or explore your Referrals, Streak, and Spin &amp; Win rewards.
+            </p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Task Picker List */}
           <div className="xl:col-span-4 space-y-2.5">
             {tasks.map((task) => {
-              const selected = task.code === activeTask;
+              const selected = selectedDef?.id === task.id;
               return (
                 <button
                   key={task.id}
                   type="button"
-                  onClick={() => setActiveTask(task.code)}
+                  onClick={() => {
+                    setActiveTaskId(task.id);
+                    setGenericProof('');
+                    setGenericScreenshot(null);
+                  }}
                   className={`w-full text-left p-4 rounded-lg border transition-colors cursor-pointer ${
                     selected
                       ? 'bg-[#0F172A] dark:bg-sky-900/50 border-[#0F172A] dark:border-sky-400 text-white'
@@ -468,10 +503,15 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs opacity-80">
-                    <span>{task.category}</span>
-                    <span className="font-mono-nums font-bold">{task.rewardLabel}</span>
+                    <span className="truncate">{task.category}</span>
+                    <span className="font-mono-nums font-bold text-emerald-300">{task.rewardLabel}</span>
                   </div>
-                  <p className="font-display font-bold text-sm mt-1">{task.title}</p>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <p className="font-display font-bold text-sm truncate">{task.title}</p>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-bold text-emerald-300 shrink-0">
+                      LIVE
+                    </span>
+                  </div>
                   <p className={`text-xs mt-1 line-clamp-2 ${selected ? 'text-slate-200' : 'text-slate-300 dark:text-slate-400'}`}>
                     {task.shortDesc}
                   </p>
@@ -823,15 +863,21 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
               </div>
             )}
 
-            {(activeTask === 'telegram_join' ||
-              activeTask === 'survey_link' ||
-              activeTask === 'image_task' ||
-              activeTask === 'instagram_video') && (
+            {selectedDef &&
+              (activeTask === 'telegram_join' ||
+                activeTask === 'survey_link' ||
+                activeTask === 'image_task' ||
+                activeTask === 'instagram_video') && (
               <form onSubmit={handleGenericSubmit(selectedDef)} className="space-y-5">
                 <div className="border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
-                  <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
-                    {selectedDef.category} · {selectedDef.rewardLabel}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
+                      {selectedDef.category} · {selectedDef.rewardLabel}
+                    </p>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-bold text-emerald-300 uppercase">
+                      Active Task
+                    </span>
+                  </div>
                   <h2 className="font-display text-xl font-bold text-white dark:text-white mt-0.5">
                     {selectedDef.title}
                   </h2>
@@ -840,24 +886,47 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </p>
                 </div>
 
-                {activeTask === 'telegram_join' && (
+                {selectedDef.instructions && (
+                  <div className="rounded-lg border border-sky-400/25 bg-sky-950/25 p-3.5 text-xs text-slate-200 leading-relaxed whitespace-pre-line">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-sky-300 mb-1">
+                      Task Instructions
+                    </p>
+                    {selectedDef.instructions}
+                  </div>
+                )}
+
+                {(activeTask === 'telegram_join' || selectedDef.actionUrl) && (
                   <div className="flex flex-wrap gap-2">
-                    <a
-                      href={PORTAL_CONFIG.tgChannel}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Join Official Channel
-                    </a>
-                    <a
-                      href={PORTAL_CONFIG.tgSupport}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Open Support Group
-                    </a>
+                    {selectedDef.actionUrl && (
+                      <a
+                        href={selectedDef.actionUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-gradient-to-r from-sky-600 to-indigo-600 hover:opacity-95 text-white text-xs font-bold shadow"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Open Survey / Task Link
+                      </a>
+                    )}
+                    {activeTask === 'telegram_join' && (
+                      <>
+                        <a
+                          href={PORTAL_CONFIG.tgChannel}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Join Official Channel
+                        </a>
+                        <a
+                          href={PORTAL_CONFIG.tgSupport}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 text-xs font-semibold text-white dark:text-white"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Open Support Group
+                        </a>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -868,11 +937,12 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </ol>
                 <label className="block space-y-1.5">
                   <span className="text-xs font-semibold text-slate-200 dark:text-slate-200">
-                    {activeTask === 'telegram_join'
-                      ? 'Your Telegram Username'
-                      : activeTask === 'image_task' || activeTask === 'instagram_video'
+                    {selectedDef.proofLabel?.trim() ||
+                      (activeTask === 'telegram_join'
+                        ? 'Your Telegram Username'
+                        : activeTask === 'image_task' || activeTask === 'instagram_video'
                         ? 'Image Caption / Handle / Reference'
-                        : 'Registered Number / Completion Code'}
+                        : 'Registered Number / Completion Code')}
                   </span>
                   <input
                     required
@@ -883,8 +953,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                       activeTask === 'telegram_join'
                         ? '@yourusername'
                         : activeTask === 'image_task' || activeTask === 'instagram_video'
-                          ? 'Describe screenshot or enter @handle / campaign code'
-                          : 'e.g. 9876543210 / CONF-94821'
+                        ? 'Describe screenshot or enter @handle / campaign code'
+                        : 'e.g. 9876543210 / CONF-94821'
                     }
                     className="w-full h-10 px-3 rounded-md bg-[#030a17] dark:bg-[#030a17] border border-sky-400/25 dark:border-sky-400/25 text-sm font-mono-nums text-white dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                   />
@@ -893,7 +963,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-sky-400/25 dark:border-sky-400/30 bg-[#030a17] dark:bg-[#030a17] text-xs font-semibold text-slate-200 dark:text-slate-200 cursor-pointer hover:bg-[#030a17] dark:hover:bg-[#092646]">
                   <Upload className="w-3.5 h-3.5" />
                   <span>
-                    {activeTask === 'image_task' || activeTask === 'instagram_video'
+                    {selectedDef.requiresScreenshot || activeTask === 'image_task' || activeTask === 'instagram_video'
                       ? 'Upload Required Task Image / Screenshot *'
                       : 'Optional Screenshot Preview'}
                   </span>
@@ -931,6 +1001,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
             )}
           </div>
         </div>
+        )
       )}
 
       {subView === 'tutorial' && (

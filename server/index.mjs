@@ -5,17 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
-import { parseFamNotification } from './parser.mjs';
+import { parseFamEvent } from './parser.mjs';
+import {
+  collectSpinRewards,
+  getOrCreateSpinProfile,
+  hashPrivacySignal,
+  playSpinTurn,
+  recordStreakCheckIn,
+  resolveSpinAppeal,
+  submitSpinAppeal,
+} from './spinEngine.mjs';
 import { parseWithAI } from './aiParser.mjs';
 import {
+  applyFailedForTransaction,
+  applyReversalForTransaction,
+  buildPaymentReceipt,
   claimUtrForOrder,
   expireOldOrders,
   findReusablePendingOrder,
+  getDataDir,
   isUtrAlreadyUsed,
   matchOrderForTransaction,
   normalizeUtr,
   readDb,
   recheckOrderAgainstTransactions,
+  reverseOrderById,
   writeDb,
 } from './store.mjs';
 import {
@@ -33,6 +47,7 @@ const UPI_ID = process.env.UPI_ID || '8544253547@fam';
 const MERCHANT_NAME = process.env.MERCHANT_NAME || 'Sunny121521';
 // Enforce 2-minute strict active gateway window so pending payments don't hang too long
 const ORDER_EXPIRY_MINUTES = Math.min(2, Math.max(1, Number(process.env.ORDER_EXPIRY_MINUTES) || 2));
+const SPIN_SALT = process.env.SPIN_SALT || `${API_KEY}:oe-spin-privacy-v1`;
 
 const rateBuckets = new Map();
 function checkRateLimit(bucketKey, maxHits = 20, windowMs = 60_000) {
@@ -53,11 +68,24 @@ function getClientIp(req) {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function signPaymentReceipt(order, matchedTx = null) {
-  if (!order || order.status !== 'PAID') return null;
+export function signPaymentReceipt(order, matchedTx = null) {
+  if (!order || (order.status !== 'PAID' && order.status !== 'REVERSED')) return null;
   const utr = String(order.claimedUtr || matchedTx?.utr || '');
   const payload = `${order.orderId}|${Number(order.amount || 0).toFixed(2)}|${order.transactionId || ''}|${utr}`;
   return crypto.createHmac('sha256', HMAC_SECRET).update(payload).digest('hex');
+}
+
+export function verifyPaymentReceiptSignature({ orderId, amount, transactionId = '', utr = '', signature = '' }) {
+  if (!orderId || !signature) return false;
+  const payload = `${orderId}|${Number(amount || 0).toFixed(2)}|${transactionId || ''}|${String(utr || '')}`;
+  const expected = crypto.createHmac('sha256', HMAC_SECRET).update(payload).digest('hex');
+  try {
+    const a = Buffer.from(expected, 'hex');
+    const b = Buffer.from(String(signature).trim(), 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
 }
 
 if (!process.env.GMAIL_USER) {
@@ -114,6 +142,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'famapp-gateway',
     unifiedWeb: true,
+    dataDir: getDataDir(),
     time: new Date().toISOString(),
     upiId: UPI_ID,
     merchantName: MERCHANT_NAME,
@@ -360,15 +389,119 @@ app.get('/api/orders/:orderId', (req, res) => {
     sessionId: order.sessionId || order.orderId,
     status: order.status,
     paid: order.status === 'PAID',
+    reversed: order.status === 'REVERSED',
     latePayment: Boolean(order.latePayment),
     baseAmount: order.baseAmount ?? order.amount,
     amount: order.amount,
     expiresAt: order.expiresAt || null,
     paidAt: order.paidAt,
+    reversedAt: order.reversedAt || null,
+    reversalReason: order.reversalReason || null,
+    failureReason: order.failureReason || null,
     transactionId: order.transactionId,
     utr: order.claimedUtr || matchedTx?.utr || null,
     sender: matchedTx?.sender || null,
     paymentSignature: signPaymentReceipt(order, matchedTx),
+  });
+});
+
+// Structured FamPay Payment Receipt Endpoint (also recovers cryptographically signed receipts after restarts)
+app.get('/api/orders/:orderId/receipt', (req, res) => {
+  const db = readDb();
+  expireOldOrders(db, ORDER_EXPIRY_MINUTES);
+  const order = db.orders.find((o) => o.orderId === req.params.orderId);
+
+  if (order) {
+    const matchedTx = order.transactionId
+      ? (db.transactions || []).find((t) => t.txId === order.transactionId)
+      : null;
+    const sig = signPaymentReceipt(order, matchedTx);
+    return res.json({
+      ok: true,
+      receipt: buildPaymentReceipt({
+        order,
+        transaction: matchedTx,
+        upiId: UPI_ID,
+        merchantName: MERCHANT_NAME,
+        paymentSignature: sig,
+      }),
+    });
+  }
+
+  // Cryptographic HMAC recovery if ephemeral Render storage rotated after receipt issuance
+  const qSig = String(req.query.sig || '').trim();
+  const qAmt = Number(req.query.amount || 0);
+  const qTxId = String(req.query.txId || '').trim();
+  const qUtr = String(req.query.utr || '').trim();
+  if (
+    qSig &&
+    qAmt > 0 &&
+    verifyPaymentReceiptSignature({
+      orderId: req.params.orderId,
+      amount: qAmt,
+      transactionId: qTxId,
+      utr: qUtr,
+      signature: qSig,
+    })
+  ) {
+    const syntheticOrder = {
+      orderId: req.params.orderId,
+      sessionId: req.params.orderId,
+      baseAmount: qAmt,
+      amount: qAmt,
+      status: String(req.query.status || '').toUpperCase() === 'REVERSED' ? 'REVERSED' : 'PAID',
+      transactionId: qTxId || null,
+      claimedUtr: qUtr || null,
+      paidAt: req.query.paidAt ? String(req.query.paidAt) : null,
+      note: 'Cryptographically Verified Signed Receipt',
+      metadata: { purpose: String(req.query.purpose || 'payment') },
+    };
+    return res.json({
+      ok: true,
+      receipt: buildPaymentReceipt({
+        order: syntheticOrder,
+        upiId: UPI_ID,
+        merchantName: MERCHANT_NAME,
+        paymentSignature: qSig,
+        recoveredFromSignedRecord: true,
+      }),
+    });
+  }
+
+  return res.status(404).json({ ok: false, error: 'Payment receipt not found on gateway.' });
+});
+
+app.post('/api/orders/:orderId/reverse', requireApiKey, (req, res) => {
+  const reason = String(req.body?.reason || 'Reversed / Refunded by Admin').trim();
+  const utr = String(req.body?.utr || '').trim();
+  const db = readDb();
+  const rev = reverseOrderById(db, req.params.orderId, reason, utr);
+  if (!rev.ok) {
+    return res.status(rev.code || 400).json({ ok: false, error: rev.error });
+  }
+  const revTx = {
+    txId: `REV_${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    eventType: 'REVERSAL',
+    amount: rev.order.amount,
+    utr: utr || rev.order.claimedUtr || null,
+    source: 'admin_reversal',
+    raw: `Reversal ₹${rev.order.amount} for ${rev.order.orderId}: ${reason}`,
+    receivedAt: new Date().toISOString(),
+    matchedOrderId: rev.order.orderId,
+  };
+  db.transactions.unshift(revTx);
+  writeDb(db);
+  return res.json({
+    ok: true,
+    status: rev.order.status,
+    order: rev.order,
+    receipt: buildPaymentReceipt({
+      order: rev.order,
+      transaction: revTx,
+      upiId: UPI_ID,
+      merchantName: MERCHANT_NAME,
+      paymentSignature: signPaymentReceipt(rev.order),
+    }),
   });
 });
 
@@ -582,7 +715,7 @@ app.get('/api/orders', requireApiKey, (_req, res) => {
 app.post('/api/webhook/notification', requireApiKey, async (req, res) => {
   const { title = '', text = '', packageName = '' } = req.body || {};
 
-  let parsed = parseFamNotification({ title, text });
+  let parsed = parseFamEvent({ title, text });
   if (!parsed) {
     parsed = await parseWithAI({ title, text });
   }
@@ -590,19 +723,60 @@ app.post('/api/webhook/notification', requireApiKey, async (req, res) => {
     return res.status(200).json({
       ok: true,
       matched: false,
-      reason: 'Notification ignored (not an incoming credit)',
+      reason: 'Notification ignored (not an incoming credit, reversal, or order failure)',
     });
   }
 
   const db = readDb();
   expireOldOrders(db, ORDER_EXPIRY_MINUTES);
 
+  if (parsed.eventType === 'REVERSAL') {
+    const revOrder = applyReversalForTransaction(db, parsed);
+    const revTx = {
+      txId: `REV_${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+      eventType: 'REVERSAL',
+      amount: parsed.amount,
+      sender: parsed.sender,
+      utr: parsed.utr,
+      altUtrs: parsed.altUtrs || [],
+      packageName,
+      source: 'webhook:android',
+      raw: parsed.raw,
+      receivedAt: new Date().toISOString(),
+      matchedOrderId: revOrder ? revOrder.orderId : null,
+    };
+    db.transactions.unshift(revTx);
+    writeDb(db);
+    return res.json({
+      ok: true,
+      eventType: 'REVERSAL',
+      matched: Boolean(revOrder),
+      orderId: revOrder ? revOrder.orderId : null,
+      status: revOrder ? revOrder.status : 'REVERSAL_LOGGED',
+      transaction: revTx,
+    });
+  }
+
+  if (parsed.eventType === 'FAILED') {
+    const failedOrder = applyFailedForTransaction(db, parsed);
+    writeDb(db);
+    return res.json({
+      ok: true,
+      eventType: 'FAILED',
+      matched: Boolean(failedOrder),
+      orderId: failedOrder ? failedOrder.orderId : null,
+      status: failedOrder ? failedOrder.status : 'FAILED_LOGGED',
+    });
+  }
+
   const txId = `TX_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
   const transaction = {
     txId,
+    eventType: 'CREDIT',
     amount: parsed.amount,
     sender: parsed.sender,
     utr: parsed.utr,
+    altUtrs: Array.isArray(parsed.altUtrs) ? parsed.altUtrs : parsed.utr ? [parsed.utr] : [],
     packageName,
     source: 'webhook:android',
     raw: parsed.raw,
@@ -617,16 +791,128 @@ app.post('/api/webhook/notification', requireApiKey, async (req, res) => {
 
   return res.json({
     ok: true,
+    eventType: 'CREDIT',
     matched: Boolean(matchedOrder),
     latePayment: Boolean(matchedOrder?.latePayment),
     orderId: matchedOrder ? matchedOrder.orderId : null,
     transaction,
+    paymentSignature: matchedOrder ? signPaymentReceipt(matchedOrder, transaction) : null,
   });
 });
 
 app.get('/api/transactions', requireApiKey, (_req, res) => {
   const db = readDb();
   res.json({ ok: true, transactions: db.transactions.slice(0, 50) });
+});
+
+/* ── Spin & Win, 30-Day Streak, & Anti-Abuse Fairness Endpoints ── */
+function extractSpinSignals(req, body = {}) {
+  const clientIp = getClientIp(req);
+  const ipHash = clientIp && clientIp !== 'unknown' ? hashPrivacySignal('ip', clientIp, SPIN_SALT) : null;
+  const rawDev = String(body.deviceId || '').trim();
+  const deviceHash = rawDev ? hashPrivacySignal('dev', rawDev, SPIN_SALT) : null;
+  const consentAccepted = Boolean(body.biometricConsentAccepted);
+  const rawFace = Array.isArray(body.faceSignature) && body.faceSignature.length > 0
+    ? body.faceSignature.slice(0, 32).map((n) => Math.round(Number(n || 0) * 100)).join(',')
+    : String(body.faceHash || '').trim();
+  const faceHash = consentAccepted && rawFace ? hashPrivacySignal('face', rawFace, SPIN_SALT) : null;
+  return { ipHash, deviceHash, faceHash, consentAccepted };
+}
+
+app.post('/api/spin/status', (req, res) => {
+  const uid = String(req.body?.uid || '').trim();
+  if (!uid) return res.status(400).json({ ok: false, error: 'uid is required' });
+  const validReferrals = Number(req.body?.validReferrals || 0);
+  const signals = extractSpinSignals(req, req.body);
+  const db = readDb();
+  const { summary } = getOrCreateSpinProfile(db, { uid, validReferrals, ...signals });
+  writeDb(db);
+  return res.json({ ok: true, summary });
+});
+
+app.post('/api/spin/play', (req, res) => {
+  const uid = String(req.body?.uid || '').trim();
+  if (!uid) return res.status(400).json({ ok: false, error: 'uid is required' });
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`spin:${ip}:${uid}`, 30, 60_000)) {
+    return res.status(429).json({ ok: false, error: 'Slow down a moment before spinning again.' });
+  }
+  const validReferrals = Number(req.body?.validReferrals || 0);
+  const signals = extractSpinSignals(req, req.body);
+  const db = readDb();
+  const result = playSpinTurn(db, { uid, validReferrals, ...signals });
+  writeDb(db);
+  if (!result.ok) {
+    return res.status(result.code || 400).json(result);
+  }
+  return res.json(result);
+});
+
+app.post('/api/spin/collect', (req, res) => {
+  const uid = String(req.body?.uid || '').trim();
+  if (!uid) return res.status(400).json({ ok: false, error: 'uid is required' });
+  const validReferrals = Number(req.body?.validReferrals || 0);
+  const signals = extractSpinSignals(req, req.body);
+  const db = readDb();
+  const result = collectSpinRewards(db, { uid, validReferrals, ...signals });
+  writeDb(db);
+  if (!result.ok) {
+    return res.status(result.code || 400).json(result);
+  }
+  return res.json(result);
+});
+
+app.post('/api/spin/appeal', (req, res) => {
+  const uid = String(req.body?.uid || '').trim();
+  if (!uid) return res.status(400).json({ ok: false, error: 'uid is required' });
+  const { ipHash, deviceHash } = extractSpinSignals(req, req.body);
+  const db = readDb();
+  const result = submitSpinAppeal(db, {
+    uid,
+    reason: req.body?.reason,
+    contactHint: req.body?.contactHint,
+    ipHash,
+    deviceHash,
+  });
+  if (!result.ok) {
+    return res.status(result.code || 400).json(result);
+  }
+  writeDb(db);
+  return res.status(201).json(result);
+});
+
+app.get('/api/admin/spin/appeals', requireApiKey, (_req, res) => {
+  const db = readDb();
+  return res.json({
+    ok: true,
+    appeals: (db.spinAppeals || []).slice(0, 100),
+    flaggedProfiles: (db.spinProfiles || []).filter((p) => p.reviewState && p.reviewState !== 'CLEAN'),
+  });
+});
+
+app.post('/api/admin/spin/appeals/:appealId/resolve', requireApiKey, (req, res) => {
+  const decision = String(req.body?.decision || '').toUpperCase() === 'APPROVE' ? 'APPROVE' : 'REJECT';
+  const adminNote = String(req.body?.adminNote || '').trim();
+  const db = readDb();
+  const resAppeal = resolveSpinAppeal(db, {
+    appealId: req.params.appealId,
+    decision,
+    adminNote,
+  });
+  if (!resAppeal.ok) {
+    return res.status(resAppeal.code || 400).json(resAppeal);
+  }
+  writeDb(db);
+  return res.json(resAppeal);
+});
+
+app.post('/api/streak/checkin', (req, res) => {
+  const uid = String(req.body?.uid || '').trim();
+  if (!uid) return res.status(400).json({ ok: false, error: 'uid is required' });
+  const db = readDb();
+  const result = recordStreakCheckIn(db, { uid, dateKey: req.body?.dateKey });
+  writeDb(db);
+  return res.json(result);
 });
 
 // Serve built Vite React frontend (`dist/`) on Render
@@ -643,7 +929,11 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Online Earning + FamApp Gateway running on http://0.0.0.0:${PORT}`);
-  startEmailPoller({ expiryMinutes: ORDER_EXPIRY_MINUTES });
-});
+export { app as gatewayApp };
+
+if (process.env.OE_NO_LISTEN !== '1') {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Online Earning + FamApp Gateway running on http://0.0.0.0:${PORT}`);
+    startEmailPoller({ expiryMinutes: ORDER_EXPIRY_MINUTES });
+  });
+}

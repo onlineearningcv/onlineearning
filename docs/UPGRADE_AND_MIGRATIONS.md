@@ -1,0 +1,53 @@
+# OnlineEarning Platform Upgrade — Architecture, Configuration & Migrations
+
+## Summary of Documented Changes (Preserving Existing Brand & Data)
+1. **Brand & App Labeling:** Preserved `OnlineEarning` as the primary brand across Web (`v1.4.3`), Gateway Server, and Android, and explicitly labeled the Android User App (`v1.1.4`) as **Official App** across Login and AppBar headers.
+2. **Strict Daily Task Transition (30-Day Streak Primary + Preserved 100-Box Data):**
+   - Replaced the strict daily 100-box schedule with a flexible **30-Day Activity & Streak Tracker** (`DailyStreakSection.tsx` on Web, `DailyStreakScreen` on Android Official App).
+   - Preserved all existing users' `specialLoginBoxes` and `specialTaskRequests` data intact; Admins and existing members can switch into **Special 100-Box (Archived Data)** via a clean toggle without losing history.
+3. **Withdrawal Rules Preserved + Buyer Utilities Added:**
+   - Wallet withdrawals remain **Bank-only (`₹25 / ₹50 / ₹75 / ₹100 / >₹100`) with the 25% Tax reserve**, global 1-account Bank Lock, and live facial check.
+   - **Mobile Recharge & Buyer Experience Feedback** (`BuyerRechargeFeedback.tsx`) live inside **Buyer Store** and **Payments & Disputes**, preserving separation between Store/Utility UPI checkouts and Withdrawal ledger rules.
+
+---
+
+## Configuration & Environment Variables (`.env` / Render)
+See [`.env.example`](../.env.example):
+- `PORT`: Express server port (default `3100`).
+- `UPI_ID`, `MERCHANT_NAME`: FamPay / UPI merchant ID and display payee name (`8544253547@fam`, `Sunny121521`).
+- `API_KEY`: Shared key protecting Admin endpoints (`/api/orders`, `/api/orders/:orderId/reverse`, `/api/admin/spin/appeals`, `/api/webhook/notification`, `/api/config/email`).
+- `PAYMENT_HMAC_SECRET`: HMAC-SHA256 signing secret used to sign & cryptographically verify FamPay payment receipts (`/api/orders/:orderId/receipt`).
+- `SPIN_SALT`: Privacy-preserving HMAC salt used for IP, device identifier, and opt-in facial hash indexing in `server/spinEngine.mjs`.
+- `GATEWAY_DATA_DIR`: Durable storage directory for `db.json`. Defaults automatically to `/var/data/oe-famapp-data` if a Render Persistent Disk is mounted, `.oe-gateway-data` on local hosts, or `os.tmpdir()` if filesystem is read-only.
+- `ORDER_EXPIRY_MINUTES`: Checkout QR active window (clamped `1..2`, default `2`).
+- `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `EMAIL_POLL_SECONDS`: Required for automated FamApp/UPI email verification (`INBOX` & `[Gmail]/Spam`).
+
+---
+
+## Database & Firestore Security Rules Migrations
+1. **Updated [`firestore.rules`](../firestore.rules):**
+   - Added `'spin_collect'` claim validation under `match /bonusClaims/{claimId}` (`request.resource.data.type == 'spin_collect' && request.resource.data.status == 'Pending' && request.resource.data.amount == 100`), while keeping `'signup'` and `'telegram_join'` capped at `<= 50`.
+   - Deploy updated rules before releasing ₹100 Spin Collection into production:
+     ```bash
+     firebase deploy --only firestore:rules
+     ```
+2. **Firestore Subcollection Paths Used (Already Allowed by `users/{uid}/private/{docId}`):**
+   - `users/{uid}/private/activityStreak` — Stores `currentStreak`, `longestStreak`, `lastCheckInDate`, `checkedDates`.
+   - `users/{uid}/private/buyerFeedback` — Stores Buyer ratings & feedback entries (with Admin notification summary in `contactMessages`).
+   - `users/{uid}/private/paymentTxns` — Persists `Paid`, `Pending`, `Failed`, `Expired`, `Cancelled`, `Refunded`, and `Reversed` payment records + `paymentSignature` HMAC hashes.
+3. **Configurable Task Fields (`tasks/{taskId}`):**
+   - Added optional `actionUrl`, `proofLabel`, and `requiresScreenshot` on `TaskDefinition`, and optional `taskId` on `TaskSubmission` for conflict-free multi-survey tracking.
+
+---
+
+## FamPay / FamApp Payment & Receipt Verification Notes
+- **Fixed Reversals & Failures:** `server/parser.mjs` (`parseFamEvent`) now classifies `CREDIT`, `REVERSAL`, and `FAILED` alerts instead of dropping reversed/refunded notifications silently. Reversals transition matching orders to `REVERSED` and log reversal receipts.
+- **Fixed Restart Receipt 404s:** `GET /api/orders/:orderId/receipt` returns structured receipt payloads and performs cryptographic HMAC verification (`verifyPaymentReceiptSignature`) so valid receipts backed by Firestore records still verify cleanly even after ephemeral Render restarts (while rejecting tampered/unsigned payloads with `404`).
+- **Remaining Operational Assumption:** Live bank/FamApp end-to-end auto-credit depends on a Render Persistent Disk mounted at `/var/data` (recommended) plus valid `GMAIL_APP_PASSWORD` or live Android Notification Listener webhooks on the production host. Our automated tests verify the complete HTTP lifecycle cleanly against the Express gateway in isolated local storage.
+
+---
+
+## Spin & Win, Anti-Abuse Fairness & Biometric Privacy
+- **Spin Rules:** 3 Free Spins + 1 extra spin per `Credited` valid referral; rewards stay in Pending Spin Pool until reaching **₹100** AND **20 valid referrals**.
+- **Anti-Abuse Fairness:** Shared IP or single device identifier triggers `REVIEW_REQUIRED` only (never auto-blocking legitimate hostel/campus/family users) and exposes a **Submit Appeal** workflow (`POST /api/spin/appeal`) resolved in Admin (`POST /api/admin/spin/appeals/:id/resolve`). Only repeated multi-signal collisions or biometric duplicate matches pause collection (`HOLD_PENDING_APPEAL`) pending appeal review.
+- **Biometric Privacy:** Opt-in consent (`BiometricConsentBanner`) with purpose disclosure, max 90-day retention after account closure/deletion request, and manual identity review alternative are required before facial capture.

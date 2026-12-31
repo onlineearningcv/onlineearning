@@ -16,6 +16,8 @@ export type AuthMode = 'login' | 'signup' | 'forgot';
 export type DashboardTab =
   | 'home'
   | 'tasks'
+  | 'daily_streak'
+  | 'spin_win'
   | 'special_login'
   | 'wallet'
   | 'history'
@@ -81,6 +83,9 @@ export interface TaskDefinition {
   maxReward: number;
   shortDesc: string;
   instructions?: string;
+  actionUrl?: string;
+  proofLabel?: string;
+  requiresScreenshot?: boolean;
   active: boolean;
   steps: string[];
   createdAt?: string;
@@ -90,6 +95,7 @@ export type SubmissionStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface TaskSubmission {
   id: string;
+  taskId?: string;
   userId: string;
   userName: string;
   userEmail?: string;
@@ -157,13 +163,26 @@ export type PaymentTxnStatus =
   | 'Failed'
   | 'Expired'
   | 'Cancelled'
-  | 'Refunded';
+  | 'Refunded'
+  | 'Reversed';
 
 export type PaymentTxnPurpose =
   | 'buyer_upgrade'
   | 'gmail_order'
+  | 'mobile_recharge'
   | 'gateway_test'
   | 'other';
+
+export interface BuyerFeedbackEntry {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  rating: number;
+  tags: string[];
+  comment: string;
+  createdAt: string;
+}
 
 export interface PaymentTransactionRecord {
   id: string;
@@ -230,7 +249,7 @@ export interface ReferralEntry {
   verifiedAt?: string;
 }
 
-export type BonusClaimType = 'signup' | 'telegram_join' | 'referral' | 'admin_gift';
+export type BonusClaimType = 'signup' | 'telegram_join' | 'spin_collect' | 'referral' | 'admin_gift';
 
 export interface BonusClaimRecord {
   id: string;

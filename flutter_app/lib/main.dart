@@ -14,11 +14,12 @@ import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'indian_banks.dart';
 import 'security_guard.dart';
+import 'spin_streak_screen.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.1.3';
-const int kVersionEpoch = 3;
+const String kAppVersion = 'v1.1.4';
+const int kVersionEpoch = 4;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -46,27 +47,8 @@ Future<void> main() async {
 String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
 
 List<Map<String, dynamic>> ensureImageTaskPresent(List<Map<String, dynamic>> list) {
-  if (list.any((t) => (t['code'] ?? '').toString() == 'image_task')) return list;
-  return [
-    ...list,
-    {
-      'id': 'task_image',
-      'code': 'image_task',
-      'title': 'Image & Screenshot Upload Task',
-      'category': 'Image Upload',
-      'rewardLabel': '₹15–₹50',
-      'minReward': 15,
-      'maxReward': 50,
-      'shortDesc': 'Upload task screenshot or image proof for Admin verification.',
-      'instructions': 'Valid screenshot ya photo proof gallery se choose karke short note ke sath submit karein.',
-      'active': true,
-      'steps': [
-        'Gallery se screenshot ya clear photo choose karein',
-        'Short note / proof summary likhein',
-        'Admin verification ke liye submit karein',
-      ],
-    },
-  ];
+  // Respect admin pause/delete state consistently across Web & Official App (never force-inject paused tasks)
+  return list.where((t) => t['active'] != false && t['deleted'] != true).toList();
 }
 
 // Semantic Version & Multi-Source (GitHub Releases + Firestore + RTDB) Update Checker
@@ -495,7 +477,7 @@ class OnlineEarningUserApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Online Earning',
+      title: 'Online Earning — Official App',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -1096,9 +1078,20 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text('Online Earning', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kGreenDark)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('Online Earning', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kGreenDark)),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(12)),
+                    child: const Text('Official App', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: kGreenDark)),
+                  ),
+                ],
+              ),
               const SizedBox(height: 4),
-              const Text('Member Login • ID & Password', style: TextStyle(fontSize: 13, color: kTextMuted, fontWeight: FontWeight.w600)),
+              const Text('Official Member Workspace • Email & Password', style: TextStyle(fontSize: 12.5, color: kTextMuted, fontWeight: FontWeight.w600)),
               const SizedBox(height: 28),
               TextField(controller: _emailCtrl, keyboardType: TextInputType.emailAddress, decoration: _inputDec('Gmail / Login ID', Icons.mail_outline)),
               const SizedBox(height: 14),
@@ -1123,7 +1116,80 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 12),
                 Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
               ],
-              const SizedBox(height: 22),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () {
+                    final resetCtrl = TextEditingController(text: _emailCtrl.text.trim());
+                    String? resetErr;
+                    bool resetBusy = false;
+                    showDialog(
+                      context: context,
+                      builder: (ctx) => StatefulBuilder(
+                        builder: (ctx, setS) => AlertDialog(
+                          title: const Text('Reset Password', style: TextStyle(fontWeight: FontWeight.w900)),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Enter your registered email address to receive a password reset link.',
+                                style: TextStyle(fontSize: 12.5, color: kTextMuted),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: resetCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: _inputDec('Registered Email ID', Icons.mail_outline),
+                              ),
+                              if (resetErr != null) ...[
+                                const SizedBox(height: 8),
+                                Text(resetErr!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              ],
+                            ],
+                          ),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: kGreenPrimary, foregroundColor: Colors.white),
+                              onPressed: resetBusy
+                                  ? null
+                                  : () async {
+                                      final em = resetCtrl.text.trim();
+                                      if (!em.contains('@')) {
+                                        setS(() => resetErr = 'Enter a valid email address.');
+                                        return;
+                                      }
+                                      setS(() {
+                                        resetBusy = true;
+                                        resetErr = null;
+                                      });
+                                      try {
+                                        await FirebaseAuth.instance.sendPasswordResetEmail(email: em);
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Reset link sent to $em (Check Inbox & Spam).')),
+                                          );
+                                        }
+                                      } on FirebaseAuthException catch (e) {
+                                        setS(() {
+                                          resetBusy = false;
+                                          resetErr = e.message ?? 'Could not send reset email.';
+                                        });
+                                      }
+                                    },
+                              child: Text(resetBusy ? 'Sending...' : 'Send Reset Link'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Forgot Password?', style: TextStyle(color: Color(0xFF0284C7), fontWeight: FontWeight.w800, fontSize: 12.5)),
+                ),
+              ),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -1363,11 +1429,17 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
           .map((t) => <String, dynamic>{
                 'id': t['id'] ?? '',
                 'code': t['code'] ?? '',
+                'category': t['category'] ?? 'Micro-Task',
                 'title': t['title'] ?? '',
                 'shortDesc': t['shortDesc'] ?? '',
+                'instructions': t['instructions'] ?? '',
+                'actionUrl': t['actionUrl'] ?? '',
+                'proofLabel': t['proofLabel'] ?? '',
+                'requiresScreenshot': t['requiresScreenshot'] == true,
                 'rewardLabel': t['rewardLabel'] ?? '₹14',
                 'minReward': t['minReward'] ?? 14,
                 'maxReward': t['maxReward'] ?? 35,
+                'steps': t['steps'] is List ? t['steps'] : [],
                 'active': t['active'] != false,
               })
           .toList();
@@ -1665,6 +1737,9 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             userData: u ?? {},
             onWithdraw: () => _openWithdrawSheet(balance, name, u ?? {}),
             onOpenWallet: () => setState(() => _tab = 2),
+            onOpenSpin: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SpinAndWinScreen(uid: widget.user.uid, userName: name, userEmail: email))),
+            onOpenStreak: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DailyStreakScreen(uid: widget.user.uid, onOpenSpecialLegacy: () { Navigator.pop(context); setState(() => _tab = 1); }))),
+            onOpenPayments: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PaymentReceiptsSupportScreen(uid: widget.user.uid, userName: name, userEmail: email, onOpenComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name)))))),
             onOpenNews: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NewsScreen())),
             onComplaints: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComplaintsScreen(uid: widget.user.uid, userName: name))),
             onCheckUpdate: () => _checkStrictUpdate(manual: true),
@@ -1676,8 +1751,19 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
             title: Row(
               children: [
                 ClipOval(child: Image.asset('assets/logo.png', width: 30, height: 30, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.wallet, size: 22))),
-                const SizedBox(width: 10),
-                const Text('Online Earning', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Online Earning', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(6)),
+                      child: const Text('Official App', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Colors.white)),
+                    ),
+                  ],
+                ),
               ],
             ),
             actions: [
@@ -1733,6 +1819,7 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
     bool useCustomAmt = false;
     bool busy = false;
     bool ifscLoading = false;
+    bool bioConsent = false;
     String? ifscBranchInfo;
     String bankSearch = '';
 
@@ -1953,7 +2040,26 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
                   const SizedBox(height: 4),
                   Text('🏦 $ifscBranchInfo', style: const TextStyle(fontSize: 11.5, color: kGreenDark, fontWeight: FontWeight.w700)),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF86EFAC)),
+                  ),
+                  child: CheckboxListTile(
+                    value: bioConsent,
+                    onChanged: (v) => setS(() => bioConsent = v ?? false),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text(
+                      'Biometric Privacy Opt-In: Verify live facial signature for payout anti-fraud protection (encrypted template retained max 90 days after deletion request).',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kTextDark),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
 
                 SizedBox(
                   height: 50,
@@ -1966,6 +2072,10 @@ class _MainHomeShellState extends State<MainHomeShell> with WidgetsBindingObserv
                     onPressed: busy
                         ? null
                         : () async {
+                            if (!bioConsent) {
+                              _snack('Please accept the Biometric Privacy Opt-In checkbox above, or contact Support for manual review.');
+                              return;
+                            }
                             final payoutAmt = useCustomAmt ? (int.tryParse(customAmtCtrl.text.trim()) ?? 0) : selectedPreset;
                             if (useCustomAmt && payoutAmt <= 100) {
                               _snack('Enter Amount ₹100 se zyada (min ₹101) hona chahiye.');
@@ -2292,17 +2402,25 @@ class _HomeTab extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         GridView.count(
-          crossAxisCount: 4,
+          crossAxisCount: 3,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
-          childAspectRatio: 0.9,
+          childAspectRatio: 1.05,
           children: [
-            _quickIcon(Icons.task_alt, 'Tasks', () => onNavigate(1)),
-            _quickIcon(Icons.account_balance_wallet, 'Wallet', () => onNavigate(2)),
-            _quickIcon(Icons.card_giftcard, 'Invite', () => onNavigate(3)),
-            _quickIcon(Icons.support_agent, 'Complain', onComplaints),
+            _quickIcon(Icons.task_alt, 'Tasks & Surveys', () => onNavigate(1)),
+            _quickIcon(Icons.casino, 'Spin & Win ₹100', () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => SpinAndWinScreen(uid: uid, userName: name, userEmail: userEmail)));
+            }),
+            _quickIcon(Icons.local_fire_department, '30-Day Streak', () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => DailyStreakScreen(uid: uid, onOpenSpecialLegacy: () { Navigator.pop(context); onNavigate(1); })));
+            }),
+            _quickIcon(Icons.account_balance_wallet, 'Withdraw', () => onNavigate(2)),
+            _quickIcon(Icons.receipt_long, 'Receipts & Help', () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => PaymentReceiptsSupportScreen(uid: uid, userName: name, userEmail: userEmail, onOpenComplaints: onComplaints)));
+            }),
+            _quickIcon(Icons.card_giftcard, 'Invite (+1 Spin)', () => onNavigate(3)),
           ],
         ),
         const SizedBox(height: 14),
@@ -3266,17 +3384,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final title = (widget.task['title'] ?? 'Task Details').toString();
+    final taskId = (widget.task['id'] ?? '').toString();
     final code = (widget.task['code'] ?? 'smart_gmail').toString();
     final rewardLabel = (widget.task['rewardLabel'] ?? '₹14').toString();
     final minReward = (widget.task['minReward'] ?? 14) as num;
     final desc = (widget.task['shortDesc'] ?? '').toString();
+    final instructions = (widget.task['instructions'] ?? '').toString();
+    final actionUrl = (widget.task['actionUrl'] ?? '').toString();
+    final customProofLabel = (widget.task['proofLabel'] ?? '').toString();
+    final requiresShot = widget.task['requiresScreenshot'] == true;
     final steps = widget.task['steps'] is List ? List.from(widget.task['steps']).map((e) => e.toString()).toList() : <String>[];
 
     final isGmail = code == 'smart_gmail';
     final isWa = code == 'whatsapp_share';
     final isSpecial = code == 'special_login';
     final isTg = code == 'telegram_join';
-    final isImageTask = code == 'image_task';
+    final isImageTask = code == 'image_task' || requiresShot;
     final isVideoTask = code == 'instagram_video';
 
     final allCopied = _copied.length >= 4;
@@ -3305,6 +3428,24 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ],
                 ),
                 if (desc.isNotEmpty) ...[const SizedBox(height: 6), Text(desc, style: const TextStyle(fontSize: 12.5, color: kTextMuted))],
+                if (instructions.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFF0F9FF), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFBAE6FD))),
+                    child: Text(instructions, style: const TextStyle(fontSize: 12, color: Color(0xFF0C4A6E), fontWeight: FontWeight.w600)),
+                  ),
+                ],
+                if (actionUrl.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                    onPressed: () => launchUrl(Uri.parse(actionUrl), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('Open Survey / Task Link', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
                 if (steps.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   ...steps.asMap().entries.map((e) => Padding(
@@ -3742,13 +3883,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     controller: _proofCtrl,
                     maxLines: 2,
                     decoration: InputDecoration(
-                      labelText: isTg
-                          ? 'Your Telegram Username (@name)'
-                          : isImageTask
-                              ? 'Image Description / Note (Optional)'
-                              : isVideoTask
-                                  ? 'Reels / Video Post URL or Handle'
-                                  : 'Completion Proof / Code',
+                      labelText: customProofLabel.isNotEmpty
+                          ? customProofLabel
+                          : isTg
+                              ? 'Your Telegram Username (@name)'
+                              : isImageTask
+                                  ? 'Image Description / Note (Optional)'
+                                  : isVideoTask
+                                      ? 'Reels / Video Post URL or Handle'
+                                      : 'Completion Proof / Code',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
@@ -3787,6 +3930,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   : 'Uploaded image proof ($_proofImageName)';
                               await FirebaseFirestore.instance.collection('submissions').doc(id).set({
                                 'id': id,
+                                if (taskId.isNotEmpty) 'taskId': taskId,
                                 'userId': widget.uid,
                                 'userName': widget.userName,
                                 'userEmail': widget.userEmail,
@@ -4607,6 +4751,9 @@ class _MyTab extends StatelessWidget {
   final Map<String, dynamic> userData;
   final VoidCallback onWithdraw;
   final VoidCallback onOpenWallet;
+  final VoidCallback onOpenSpin;
+  final VoidCallback onOpenStreak;
+  final VoidCallback onOpenPayments;
   final VoidCallback onOpenNews;
   final VoidCallback onComplaints;
   final VoidCallback onCheckUpdate;
@@ -4621,6 +4768,9 @@ class _MyTab extends StatelessWidget {
     required this.userData,
     required this.onWithdraw,
     required this.onOpenWallet,
+    required this.onOpenSpin,
+    required this.onOpenStreak,
+    required this.onOpenPayments,
     required this.onOpenNews,
     required this.onComplaints,
     required this.onCheckUpdate,
@@ -4800,6 +4950,9 @@ class _MyTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        _tile(Icons.casino, 'Spin & Win (₹100 Collection)', onOpenSpin),
+        _tile(Icons.local_fire_department, '30-Day Activity Streak', onOpenStreak),
+        _tile(Icons.receipt, 'FamPay Payments, Receipts & Help', onOpenPayments),
         _tile(Icons.password, 'Change Account Password', () => _showChangePasswordDialog(context)),
         _tile(Icons.account_balance_wallet, 'Bank Withdraw (${fmtINR(balance)})', onWithdraw),
         _tile(Icons.receipt_long, 'Full Withdrawal History', onOpenWallet),

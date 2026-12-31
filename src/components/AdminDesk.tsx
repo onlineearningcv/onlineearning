@@ -50,6 +50,7 @@ import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../serv
 import { loadAdminSecurityPinState, saveAdmin12DigitPin } from '../services/adminCrypto';
 import { normalizeBankAccountKey } from '../data/indianBanks';
 import { compareFaceVectors } from '../services/userFaceService';
+import { normalizeTaskDefinition } from '../utils/taskSync';
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
@@ -101,6 +102,7 @@ interface AdminDeskProps {
   recycleItems: RecycleItem[];
   onOpenThemeStudio: () => void;
   onOpenPreview: (mode: ScreenPreviewMode, reason?: string) => void;
+  onPreviewUserExperience?: () => void;
   onToggleTheme: () => void;
   onBackToUser: () => void;
   onGoPublic: () => void;
@@ -183,6 +185,7 @@ interface AdminDeskProps {
   onUpdateSettings: (patch: Partial<PortalState['settings']>) => void;
   onSaveTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
+  onPermanentDeleteTask?: (task: TaskDefinition) => void;
   onSaveWorker: (worker: WorkerRecord) => void;
   onDeleteWorker: (worker: WorkerRecord) => void;
   onSaveSpecialConfig: (cfg: SpecialTaskConfig) => void;
@@ -248,6 +251,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     recycleItems,
     onOpenThemeStudio,
     onOpenPreview,
+    onPreviewUserExperience,
     onToggleTheme,
     onBackToUser,
     onGoPublic,
@@ -287,6 +291,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     onUpdateSettings,
     onSaveTask,
     onDeleteTask,
+    onPermanentDeleteTask,
     onSaveWorker,
     onDeleteWorker,
     onSaveSpecialConfig,
@@ -417,6 +422,57 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [bonusAmountStr, setBonusAmountStr] = useState('10');
   const [bonusNote, setBonusNote] = useState('Festival / Performance Bonus');
   const [bonusGrantBusy, setBonusGrantBusy] = useState(false);
+  const [spinAppeals, setSpinAppeals] = useState<Array<{
+    appealId: string;
+    uid: string;
+    reason: string;
+    contactHint?: string;
+    status: string;
+    adminNote?: string;
+    createdAt?: string;
+  }>>([]);
+  const [spinAppealsBusy, setSpinAppealsBusy] = useState(false);
+  const loadSpinAppeals = async () => {
+    setSpinAppealsBusy(true);
+    try {
+      const gwUrl = (state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+      const apiKey = (() => {
+        try { return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026'; } catch { return 'oe-famapp-test-2026'; }
+      })();
+      const res = await fetch(`${gwUrl}/api/admin/spin/appeals`, { headers: { 'x-api-key': apiKey } });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.ok && Array.isArray(json.appeals)) {
+        setSpinAppeals(json.appeals);
+      }
+    } catch {
+      // ignore if gateway unreachable
+    } finally {
+      setSpinAppealsBusy(false);
+    }
+  };
+  const resolveSpinAppealAdmin = async (appealId: string, decision: 'APPROVE' | 'REJECT') => {
+    try {
+      const gwUrl = (state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+      const apiKey = (() => {
+        try { return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026'; } catch { return 'oe-famapp-test-2026'; }
+      })();
+      const res = await fetch(`${gwUrl}/api/admin/spin/appeals/${encodeURIComponent(appealId)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify({
+          decision,
+          adminNote: decision === 'APPROVE' ? 'Verified legitimate account' : 'Confirmed duplicate abuse',
+        }),
+      });
+      if (res.ok) {
+        onToast(`Appeal ${appealId} ${decision === 'APPROVE' ? 'Approved ✅' : 'Rejected'}`);
+        void loadSpinAppeals();
+      }
+    } catch {
+      onToast('Could not reach gateway to resolve appeal.');
+    }
+  };
   const [pin12Configured, setPin12Configured] = useState(false);
   const [pin12New, setPin12New] = useState('');
   const [pin12Confirm, setPin12Confirm] = useState('');
@@ -579,6 +635,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   // Task Editor state
   const [taskDraft, setTaskDraft] = useState<TaskDefinition>({ ...EMPTY_TASK });
   const [stepsText, setStepsText] = useState(EMPTY_TASK.steps.join('\n'));
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [confirmPermDeleteTaskId, setConfirmPermDeleteTaskId] = useState<string | null>(null);
 
   // Worker Create state
   const [workerDraft, setWorkerDraft] = useState<WorkerRecord>({
@@ -954,15 +1012,8 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       onToast('Task title is required');
       return;
     }
-    onSaveTask({
-      ...taskDraft,
-      id: taskDraft.id || `TASK-${Date.now()}`,
-      rewardLabel: taskDraft.rewardLabel.trim() || `₹${taskDraft.minReward}–₹${taskDraft.maxReward}`,
-      steps: stepsText
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    });
+    const normalized = normalizeTaskDefinition(taskDraft, stepsText);
+    onSaveTask(normalized);
     setTaskDraft({ ...EMPTY_TASK });
     setStepsText(EMPTY_TASK.steps.join('\n'));
     setTab('tasks_list');
@@ -1629,6 +1680,29 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       </div>
 
       <div className="pt-3 mt-3 border-t border-sky-400/15 space-y-1.5">
+        {onPreviewUserExperience && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onPreviewUserExperience();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-bold text-indigo-200 bg-indigo-600/20 hover:bg-indigo-600 hover:text-white border border-indigo-400/40 cursor-pointer transition-colors"
+            title="Inspect live User Experience without leaving Admin session"
+          >
+            <Eye className="w-4 h-4 shrink-0" /> Preview User App UI
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            onBackToUser();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded font-semibold text-slate-200 hover:bg-[#030a17] border border-sky-400/20 cursor-pointer transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0" /> Switch to User Desk
+        </button>
         {bioConfig?.enforceOnLogin && onLockAdmin && (
           <button
             type="button"
@@ -1694,6 +1768,17 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
             {showSensitiveData ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             <span>{showSensitiveData ? 'Hide Data' : 'View Data'}</span>
           </button>
+
+          {onPreviewUserExperience && (
+            <button
+              type="button"
+              onClick={onPreviewUserExperience}
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-indigo-400/45 bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 text-xs font-bold cursor-pointer"
+              title="Preview live User Experience without installing user APK"
+            >
+              <Eye className="w-3.5 h-3.5" /> Preview User UI
+            </button>
+          )}
 
           <button
             type="button"
@@ -2030,10 +2115,32 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                       <option value="special_login">Special Login (special_login)</option>
                       <option value="whatsapp_share">WhatsApp (whatsapp_share)</option>
                       <option value="telegram_join">Telegram Join (telegram_join)</option>
-                      <option value="survey_link">Earn More / Link (survey_link)</option>
+                      <option value="survey_link">Survey / Custom Task (survey_link)</option>
                       <option value="image_task">Image / Screenshot Task (image_task)</option>
                       <option value="instagram_video">Instagram / Video (instagram_video)</option>
                     </select>
+                  </label>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">Category Badge Label</span>
+                    <input
+                      value={taskDraft.category}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, category: e.target.value }))}
+                      placeholder="e.g. Daily Survey · Paid Offer"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold">External / Survey URL (Optional)</span>
+                    <input
+                      type="url"
+                      value={taskDraft.actionUrl || ''}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, actionUrl: e.target.value }))}
+                      placeholder="https://example.com/survey"
+                      className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
+                    />
                   </label>
                 </div>
 
@@ -2096,97 +2203,206 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   />
                 </label>
 
-                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                <label className="block space-y-1">
+                  <span className="font-semibold">Proof Input Prompt (Optional)</span>
                   <input
-                    type="checkbox"
-                    checked={taskDraft.active}
-                    onChange={(e) => setTaskDraft((p) => ({ ...p, active: e.target.checked }))}
+                    value={taskDraft.proofLabel || ''}
+                    onChange={(e) => setTaskDraft((p) => ({ ...p, proofLabel: e.target.value }))}
+                    placeholder="e.g. Survey Completion Code or Screenshot Caption"
+                    className="w-full px-3 py-2 rounded border border-sky-400/25 dark:border-slate-700 bg-transparent"
                   />
-                  Active (visible to users)
                 </label>
+
+                <div className="flex flex-wrap items-center gap-5">
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={taskDraft.active}
+                      onChange={(e) => setTaskDraft((p) => ({ ...p, active: e.target.checked }))}
+                    />
+                    Publish Active (visible to users)
+                  </label>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(taskDraft.requiresScreenshot)}
+                      onChange={(e) =>
+                        setTaskDraft((p) => ({ ...p, requiresScreenshot: e.target.checked }))
+                      }
+                    />
+                    Require Screenshot Proof
+                  </label>
+                </div>
 
                 <div className="pt-2 flex gap-2">
                   <button
                     type="submit"
                     className="px-4 py-2 rounded bg-[#0284C7] text-white font-bold cursor-pointer"
                   >
-                    Save Task
+                    {taskDraft.active ? 'Publish / Save Task' : 'Save as Paused'}
                   </button>
                 </div>
               </form>
             </div>
           )}
 
-          {/* 3. TASK MANAGER: ACTIVE & INACTIVE LIST */}
+          {/* 3. TASK MANAGER: ACTIVE & PAUSED LIST */}
           {tab === 'tasks_list' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h1 className="text-lg font-bold flex items-center gap-2">
-                  <ListChecks className="w-5 h-5" /> Active &amp; Inactive Tasks
+                  <ListChecks className="w-5 h-5" /> Active &amp; Paused Tasks ({state.tasks.length})
                 </h1>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTaskDraft({ ...EMPTY_TASK });
-                    setStepsText(EMPTY_TASK.steps.join('\n'));
-                    setTab('tasks_create');
-                  }}
-                  className="px-3 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
-                >
-                  + Create Task
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(['all', 'active', 'paused'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setTaskStatusFilter(f)}
+                      className={`px-2.5 py-1 rounded text-xs font-bold capitalize cursor-pointer border ${
+                        taskStatusFilter === f
+                          ? 'bg-[#0284C7] text-white border-sky-400'
+                          : 'border-sky-400/25 text-slate-300'
+                      }`}
+                    >
+                      {f} (
+                      {f === 'all'
+                        ? state.tasks.length
+                        : f === 'active'
+                        ? state.tasks.filter((x) => x.active).length
+                        : state.tasks.filter((x) => !x.active).length}
+                      )
+                    </button>
+                  ))}
+                  {onPreviewUserExperience && (
+                    <button
+                      type="button"
+                      onClick={onPreviewUserExperience}
+                      className="px-3 py-1.5 rounded border border-indigo-400/45 bg-indigo-600/20 text-indigo-200 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Inspect User View
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTaskDraft({ ...EMPTY_TASK });
+                      setStepsText(EMPTY_TASK.steps.join('\n'));
+                      setTab('tasks_create');
+                    }}
+                    className="px-3 py-1.5 rounded bg-[#0284C7] text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Create Task
+                  </button>
+                </div>
               </div>
               <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {state.tasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-bold text-sm">{t.title}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                {state.tasks
+                  .filter((t) =>
+                    taskStatusFilter === 'all'
+                      ? true
+                      : taskStatusFilter === 'active'
+                      ? t.active
+                      : !t.active
+                  )
+                  .map((t) => (
+                    <div
+                      key={t.id}
+                      className="oe-theme-card rounded border border-sky-400/25 dark:border-sky-400/20 bg-[#060d1b] dark:bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-bold text-sm">{t.title}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              t.active
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : 'bg-amber-900/40 text-amber-200 border border-amber-400/35'
+                            }`}
+                          >
+                            {t.active ? 'Published' : 'Paused'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1">
+                          {t.category} • {t.code} • {t.rewardLabel}
+                        </div>
+                        <p className="text-xs text-slate-300 mt-2">{t.shortDesc}</p>
+                        {t.instructions && (
+                          <p className="text-[11px] text-sky-300/90 mt-1.5 line-clamp-2">
+                            Details: {t.instructions}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-800 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskDraft(t);
+                            setStepsText(t.steps.join('\n'));
+                            setTab('tasks_create');
+                          }}
+                          className="px-2.5 py-1 rounded border border-sky-400/25 font-semibold cursor-pointer hover:bg-sky-950/40"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSaveTask({ ...t, active: !t.active })}
+                          className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
                             t.active
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                              : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                              ? 'border-amber-400/40 text-amber-200 hover:bg-amber-950/40'
+                              : 'border-emerald-400/40 text-emerald-200 hover:bg-emerald-950/40'
                           }`}
                         >
-                          {t.active ? 'Active' : 'Inactive'}
-                        </span>
+                          {t.active ? 'Pause' : 'Publish'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskDraft({
+                              ...t,
+                              id: '',
+                              title: `${t.title} (Copy)`,
+                            });
+                            setStepsText(t.steps.join('\n'));
+                            setTab('tasks_create');
+                          }}
+                          className="px-2.5 py-1 rounded border border-sky-400/25 text-sky-200 font-semibold cursor-pointer hover:bg-sky-950/40"
+                          title="Duplicate this task (useful for multiple surveys)"
+                        >
+                          Copy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTask(t)}
+                          className="px-2.5 py-1 rounded text-amber-300 border border-amber-500/35 font-semibold cursor-pointer ml-auto hover:bg-amber-950/40"
+                        >
+                          Recycle
+                        </button>
+                        {onPermanentDeleteTask &&
+                          (confirmPermDeleteTaskId === t.id ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onPermanentDeleteTask(t);
+                                setConfirmPermDeleteTaskId(null);
+                              }}
+                              className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                            >
+                              Confirm Remove
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmPermDeleteTaskId(t.id)}
+                              className="px-2.5 py-1 rounded text-rose-400 border border-rose-500/35 font-semibold cursor-pointer hover:bg-rose-950/40"
+                            >
+                              Remove
+                            </button>
+                          ))}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">{t.code} • {t.rewardLabel}</div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-2">{t.shortDesc}</p>
                     </div>
-                    <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTaskDraft(t);
-                          setStepsText(t.steps.join('\n'));
-                          setTab('tasks_create');
-                        }}
-                        className="px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSaveTask({ ...t, active: !t.active })}
-                        className="px-2.5 py-1 rounded border border-sky-400/25 dark:border-slate-700 font-semibold cursor-pointer"
-                      >
-                        {t.active ? 'Pause' : 'Activate'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTask(t)}
-                        className="px-2.5 py-1 rounded text-rose-600 border border-rose-200 dark:border-rose-900 font-semibold cursor-pointer ml-auto"
-                      >
-                        Recycle
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
               </div>
             </div>
           )}
@@ -3452,6 +3668,72 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     </tbody>
                   </table>
                 </div>
+              </div>
+
+              {/* Spin & Anti-Abuse False-Positive Appeals Review */}
+              <div className="oe-theme-card rounded-lg border border-indigo-400/35 bg-[#060d1b] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-bold text-sm text-white">
+                      Spin &amp; Win Fairness Appeals ({spinAppeals.length})
+                    </h2>
+                    <p className="text-[11px] text-slate-300">
+                      Review users flagged for shared IP/device signals so false positives are unblocked safely.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={spinAppealsBusy}
+                    onClick={() => void loadSpinAppeals()}
+                    className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${spinAppealsBusy ? 'animate-spin' : ''}`} />
+                    {spinAppealsBusy ? 'Loading...' : 'Refresh Spin Appeals'}
+                  </button>
+                </div>
+
+                {spinAppeals.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3">
+                    No appeals loaded yet. Click &ldquo;Refresh Spin Appeals&rdquo; to sync pending reviews from gateway.
+                  </p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {spinAppeals.map((ap) => (
+                      <div
+                        key={ap.appealId}
+                        className="p-3 rounded-lg bg-[#030a17] border border-indigo-400/25 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-bold text-white">
+                            {ap.appealId} · UID: <span className="font-mono text-sky-300">{ap.uid}</span>
+                            {ap.contactHint ? ` · ${ap.contactHint}` : ''}
+                          </div>
+                          <p className="text-slate-200">{ap.reason}</p>
+                        </div>
+                        {ap.status === 'PENDING' ? (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void resolveSpinAppealAdmin(ap.appealId, 'APPROVE')}
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                            >
+                              Approve &amp; Clear Flag
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void resolveSpinAppealAdmin(ap.appealId, 'REJECT')}
+                              className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold cursor-pointer"
+                            >
+                              Keep Hold
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-bold text-emerald-300">{ap.status}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

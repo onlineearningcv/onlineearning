@@ -37,6 +37,7 @@ import type {
   AffiliateVideo,
   AppSettings,
   BonusClaimRecord,
+  BuyerFeedbackEntry,
   BuyerGmailRecord,
   BuyerOrderRecord,
   BuyerOrderStatus,
@@ -1012,7 +1013,10 @@ export function subscribeTasks(onData: (items: TaskDefinition[]) => void) {
           maxReward: Number(x.maxReward || 0),
           shortDesc: String(x.shortDesc || ''),
           instructions: x.instructions ? String(x.instructions) : undefined,
-          active: Boolean(x.active ?? true),
+          actionUrl: x.actionUrl ? String(x.actionUrl) : undefined,
+          proofLabel: x.proofLabel ? String(x.proofLabel) : undefined,
+          requiresScreenshot: Boolean(x.requiresScreenshot),
+          active: x.active !== false,
           steps: Array.isArray(x.steps) ? x.steps.map(String) : [],
           createdAt: x.createdLabel ? String(x.createdLabel) : undefined,
         };
@@ -1708,6 +1712,7 @@ export function subscribeSettingsPublic(onData: (s: AppSettings) => void) {
 export async function createSubmissionDoc(
   user: UserAccount,
   payload: {
+    taskId?: string;
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
@@ -1734,6 +1739,7 @@ export async function createSubmissionDoc(
   try {
     await setDoc(doc(db, 'submissions', id), {
       id,
+      ...(payload.taskId ? { taskId: clampStr(payload.taskId, 64) } : {}),
       userId: user.id,
       userName: clampStr(user.name, 80),
       userEmail: clampStr(user.email, 160),
@@ -2925,6 +2931,9 @@ export async function adminSaveTaskDoc(task: TaskDefinition) {
       maxReward: Math.max(0, Number(task.maxReward || 0)),
       shortDesc: clampStr(task.shortDesc, 300),
       instructions: clampStr(task.instructions || '', 1500),
+      actionUrl: clampStr(task.actionUrl || '', 400),
+      proofLabel: clampStr(task.proofLabel || '', 120),
+      requiresScreenshot: Boolean(task.requiresScreenshot),
       active: Boolean(task.active),
       steps: task.steps.slice(0, 12).map((s) => clampStr(s, 200)),
       createdLabel: task.createdAt || todayShort(),
@@ -3241,6 +3250,65 @@ export async function submitTelegramJoinBonusClaim(
     createdAtServer: serverTimestamp(),
   });
   return 'submitted';
+}
+
+export async function submitSpinCollectBonusClaim(
+  user: UserAccount,
+  validReferrals: number
+): Promise<string> {
+  const id = sanitizeId(`SPIN-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`);
+  await setDoc(doc(db, 'bonusClaims', id), {
+    userId: user.id,
+    userName: clampStr(user.name, 80),
+    ...(user.email ? { userEmail: clampStr(user.email, 160) } : {}),
+    type: 'spin_collect',
+    amount: 100,
+    note: `Spin & Win ₹100 Threshold Collection (${validReferrals} Valid Referrals)`,
+    status: 'Pending',
+    createdAt: nowLabel(),
+    createdAtServer: serverTimestamp(),
+  });
+  return id;
+}
+
+export async function saveStreakStateDoc(
+  uid: string,
+  streak: { currentStreak: number; longestStreak: number; lastCheckInDate: string; checkedDates: string[] }
+): Promise<void> {
+  await setDoc(
+    doc(db, 'users', uid, 'private', 'activityStreak'),
+    {
+      currentStreak: Number(streak.currentStreak || 0),
+      longestStreak: Number(streak.longestStreak || 0),
+      lastCheckInDate: String(streak.lastCheckInDate || ''),
+      checkedDates: Array.isArray(streak.checkedDates) ? streak.checkedDates.slice(-60) : [],
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  ).catch(() => {});
+}
+
+export function subscribeStreakStateDoc(
+  uid: string,
+  onData: (streak: { currentStreak: number; longestStreak: number; lastCheckInDate: string; checkedDates: string[] }) => void
+) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'private', 'activityStreak'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ currentStreak: 0, longestStreak: 0, lastCheckInDate: '', checkedDates: [] });
+        return;
+      }
+      const x = snap.data() || {};
+      onData({
+        currentStreak: Number(x.currentStreak || 0),
+        longestStreak: Number(x.longestStreak || 0),
+        lastCheckInDate: String(x.lastCheckInDate || ''),
+        checkedDates: Array.isArray(x.checkedDates) ? x.checkedDates.map(String) : [],
+      });
+    },
+    () => {}
+  );
 }
 
 export async function adminVerifyReferralBonusBatch(
@@ -5262,4 +5330,74 @@ export function subscribePaymentTransactions(
     paymentTxnListeners.delete(pullRtdb);
     unsubFs();
   };
+}
+
+export async function submitBuyerFeedbackDoc(
+  user: UserAccount,
+  payload: { rating: number; tags: string[]; comment: string }
+): Promise<BuyerFeedbackEntry> {
+  const id = sanitizeId(`FB-${Date.now()}`);
+  const entry: BuyerFeedbackEntry = {
+    id,
+    userId: user.id,
+    userName: clampStr(user.name, 80),
+    userEmail: clampStr(user.email, 160),
+    rating: Math.max(1, Math.min(5, Math.round(Number(payload.rating) || 5))),
+    tags: Array.isArray(payload.tags) ? payload.tags.slice(0, 8).map((t) => clampStr(t, 40)) : [],
+    comment: clampStr(payload.comment, 500),
+    createdAt: nowLabel(),
+  };
+
+  await setDoc(
+    doc(db, 'users', user.id, 'private', 'buyerFeedback'),
+    {
+      items: { [id]: entry },
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  // Mirror summary into contactMessages so Admin sees Buyer Feedback immediately
+  await setDoc(doc(db, 'contactMessages', id), {
+    id,
+    name: clampStr(user.name, 80),
+    email: clampStr(user.email || `${user.id}@onlineearning.local`, 160),
+    subject: `Buyer Feedback (${entry.rating}/5 Stars)`,
+    message: `${entry.comment}${entry.tags.length ? `\nTags: ${entry.tags.join(', ')}` : ''}`,
+    createdLabel: entry.createdAt,
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+
+  return entry;
+}
+
+export function subscribeBuyerFeedbackForUser(
+  uid: string,
+  onData: (items: BuyerFeedbackEntry[]) => void
+) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'private', 'buyerFeedback'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData([]);
+        return;
+      }
+      const raw = (snap.data()?.items || {}) as Record<string, Partial<BuyerFeedbackEntry>>;
+      const list: BuyerFeedbackEntry[] = Object.values(raw)
+        .filter((x) => x && x.id)
+        .map((x) => ({
+          id: String(x.id),
+          userId: String(x.userId || uid),
+          userName: String(x.userName || 'Buyer'),
+          userEmail: String(x.userEmail || ''),
+          rating: Number(x.rating || 5),
+          tags: Array.isArray(x.tags) ? x.tags.map(String) : [],
+          comment: String(x.comment || ''),
+          createdAt: String(x.createdAt || ''),
+        }))
+        .reverse();
+      onData(list);
+    },
+    () => onData([])
+  );
 }

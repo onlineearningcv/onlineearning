@@ -41,7 +41,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+            className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:bg-[#030a17] dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
             aria-label="Close Theme Studio"
           >
             <X className="h-4 w-4" />

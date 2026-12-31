@@ -1,8 +1,15 @@
 import crypto from 'node:crypto';
 import { ImapFlow } from 'imapflow';
-import { parseFamNotification } from './parser.mjs';
+import { parseFamEvent } from './parser.mjs';
 import { parseWithAI } from './aiParser.mjs';
-import { expireOldOrders, matchOrderForTransaction, readDb, writeDb } from './store.mjs';
+import {
+  applyFailedForTransaction,
+  applyReversalForTransaction,
+  expireOldOrders,
+  matchOrderForTransaction,
+  readDb,
+  writeDb,
+} from './store.mjs';
 
 const FOLDERS_TO_CHECK = ['[Gmail]/Spam', 'INBOX'];
 
@@ -166,11 +173,39 @@ export async function pollGmailOnce({ user, pass, expiryMinutes = 2, forceRescan
             dbChanged = true;
           }
 
-          let parsed = parseFamNotification({ title: subject, text: cleanText });
+          let parsed = parseFamEvent({ title: subject, text: cleanText });
           if (!parsed) {
             parsed = await parseWithAI({ title: subject, text: cleanText });
           }
           if (!parsed) continue;
+
+          if (parsed.eventType === 'REVERSAL') {
+            const revOrder = applyReversalForTransaction(db, parsed);
+            const revTx = {
+              txId: `REV_${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+              emailMsgId: msgId,
+              eventType: 'REVERSAL',
+              amount: parsed.amount,
+              sender: parsed.sender,
+              utr: parsed.utr,
+              altUtrs: parsed.altUtrs || [],
+              source: `email:${folder}`,
+              raw: `${subject} | ${parsed.raw.slice(0, 600)}`,
+              receivedAt: emailIso,
+              emailDateMs,
+              matchedOrderId: revOrder ? revOrder.orderId : null,
+            };
+            existingEmailTxIds.add(msgId);
+            db.transactions.unshift(revTx);
+            dbChanged = true;
+            continue;
+          }
+
+          if (parsed.eventType === 'FAILED') {
+            const failOrder = applyFailedForTransaction(db, parsed);
+            if (failOrder) dbChanged = true;
+            continue;
+          }
 
           const txId = `TX_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
           const transaction = {

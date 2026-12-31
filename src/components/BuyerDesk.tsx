@@ -8,6 +8,7 @@ import {
   ExternalLink,
   IndianRupee,
   KeyRound,
+  LifeBuoy,
   Lock,
   ShieldAlert,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { BuyerRechargeFeedback } from './BuyerRechargeFeedback';
 import { RazorpayCheckoutModal } from './RazorpayCheckoutModal';
 import { PORTAL_CONFIG } from '../store/portalStore';
 import {
@@ -28,6 +30,7 @@ import {
   type PendingGatewaySession,
 } from '../services/gatewayRecovery';
 import type {
+  BuyerFeedbackEntry,
   BuyerGmailRecord,
   BuyerOrderRecord,
   BuyerProfile,
@@ -41,6 +44,8 @@ interface BuyerDeskProps {
   buyerGmails: BuyerGmailRecord[];
   buyerStoreConfig?: BuyerStoreConfig;
   buyerOrders?: BuyerOrderRecord[];
+  buyerFeedbacks?: BuyerFeedbackEntry[];
+  onSubmitBuyerFeedback?: (payload: { rating: number; tags: string[]; comment: string }) => Promise<string | null>;
   onRequestUpgrade: (
     pin12: string,
     note: string,
@@ -76,6 +81,8 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
   buyerProfile,
   buyerStoreConfig,
   buyerOrders = [],
+  buyerFeedbacks = [],
+  onSubmitBuyerFeedback,
   onRequestUpgrade,
   onSetupPinFirstTime,
   onSubmitBuyerOrder,
@@ -1254,6 +1261,38 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 text-white">
+      {/* Top Help & Support Strip near Buyer Checkout & Billing */}
+      <div className="oe-theme-card rounded-2xl border border-sky-400/40 bg-gradient-to-r from-[#07152f] via-[#0b1f44] to-[#07152f] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs">
+          <LifeBuoy className="w-5 h-5 text-sky-300 shrink-0" />
+          <div>
+            <span className="font-extrabold text-white">Help &amp; Support:</span>
+            <span className="text-slate-300 ml-1.5">
+              Need help with FamPay receipts, recharge, or pending orders?
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {onOpenPaymentsTab && (
+            <button
+              type="button"
+              onClick={onOpenPaymentsTab}
+              className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
+            >
+              Receipts &amp; Complaints →
+            </button>
+          )}
+          <a
+            href={PORTAL_CONFIG.tgSupport}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1"
+          >
+            Telegram Support <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+      </div>
+
       {/* A. Official Buyer APK Download + Vault Lock Status */}
       <div className="oe-theme-card rounded-2xl border border-emerald-400/40 bg-[#060d1b] p-6 space-y-4 shadow-2xl">
         <div className="flex items-start gap-3">
@@ -1707,6 +1746,17 @@ export const BuyerDesk: React.FC<BuyerDeskProps> = ({
           </div>
         </div>
       </div>
+
+      {/* B2. Buyer Utilities: Mobile Recharge & Experience Feedback */}
+      <BuyerRechargeFeedback
+        user={user}
+        buyerStoreConfig={buyerStoreConfig}
+        feedbackEntries={buyerFeedbacks}
+        onRecordPaymentTxn={onRecordPaymentTxn}
+        onSubmitFeedback={onSubmitBuyerFeedback}
+        onOpenPaymentsTab={onOpenPaymentsTab}
+        onToast={onToast}
+      />
 
       {/* C. Buyer Purchase Orders Status */}
       <div className="oe-theme-card rounded-2xl border border-sky-400/25 bg-[#060d1b] p-5 space-y-3">

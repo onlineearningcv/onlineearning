@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Copy,
   CreditCard,
+  Flame,
   History,
   Home,
   Lock,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Star,
   Sun,
   Users,
@@ -31,6 +33,7 @@ import type {
   AffiliateVideo,
   AppSettings,
   BonusClaimRecord,
+  BuyerFeedbackEntry,
   BuyerGmailRecord,
   BuyerOrderRecord,
   BuyerProfile,
@@ -52,10 +55,13 @@ import { stripIndianPrefix } from './AuthPortal';
 import { BrandMark } from './BrandMark';
 import { BuyerDesk } from './BuyerDesk';
 import { AffiliateSection, ReferSection, SupportSection } from './CommunitySections';
+import { DailyStreakSection } from './DailyStreakSection';
+import { GameActionCard, GameStatPill } from './GameUiPrimitives';
 import { PaymentUserPortal } from './PaymentUserPortal';
-import { SpecialLoginUserView } from './SpecialLoginUserView';
+import { SpinAndWinSection } from './SpinAndWinSection';
 import { TaskWorkspace } from './TaskWorkspace';
 import { WalletSection, type MethodAvailability } from './WalletSection';
+import type { StreakState } from '../utils/spinAndStreak';
 
 interface DashboardProps {
   user: UserAccount;
@@ -71,10 +77,14 @@ interface DashboardProps {
   buyerGmails?: BuyerGmailRecord[];
   buyerStoreConfig?: BuyerStoreConfig;
   buyerOrders?: BuyerOrderRecord[];
+  buyerFeedbacks?: BuyerFeedbackEntry[];
+  onSubmitBuyerFeedback?: (payload: { rating: number; tags: string[]; comment: string }) => Promise<string | null>;
   paymentTransactions?: PaymentTransactionRecord[];
   specialConfig: SpecialTaskConfig;
   specialRequest: SpecialTaskRequest | null;
   isDark: boolean;
+  isAdminPreview?: boolean;
+  onReturnFromPreview?: () => void;
   methodAvailability: MethodAvailability;
   submitCooldownSec?: number;
   requestedTab?: DashboardTab | null;
@@ -87,6 +97,7 @@ interface DashboardProps {
   onSwitchToAdmin: () => void;
   onLogout: () => void;
   onSubmitTask: (payload: {
+    taskId?: string;
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
@@ -128,6 +139,10 @@ interface DashboardProps {
     views: number;
   }) => void;
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
+  streakState?: StreakState;
+  streakCheckingIn?: boolean;
+  onCheckInStreakToday?: () => Promise<void>;
+  onCollectSpinRewards?: (payload: { validReferrals: number; pendingPool: number }) => Promise<string | null>;
   onRequestBuyerUpgrade?: (
     pin12: string,
     note: string,
@@ -178,8 +193,9 @@ const SIDEBAR_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { key: 'home', label: 'Dashboard', icon: Home },
-  { key: 'tasks', label: 'Micro-Tasks', icon: CheckSquare },
-  { key: 'special_login', label: 'Special Login Task', icon: Star },
+  { key: 'tasks', label: 'Micro-Tasks & Surveys', icon: CheckSquare },
+  { key: 'spin_win', label: 'Spin & Win (₹100)', icon: Sparkles },
+  { key: 'daily_streak', label: '30-Day Activity Streak', icon: Flame },
   { key: 'wallet', label: 'Withdraw Funds', icon: Wallet },
   { key: 'affiliate', label: 'Creator Affiliate', icon: Video },
   { key: 'refer', label: 'Refer & Earn', icon: Users },
@@ -193,15 +209,11 @@ const SIDEBAR_ITEMS: {
 
 export const Dashboard: React.FC<DashboardProps> = (props) => {
   const { user, settings, tasks: rawTasks, submissions, withdrawals, isDark, onToggleTheme, onToast } = props;
-  const tasks = useMemo(() => {
-    const hasImageTask = rawTasks.some((t) => t.code === 'image_task');
-    if (hasImageTask) return rawTasks;
-    const defaultImgTask = createInitialState().tasks.find((t) => t.code === 'image_task');
-    return defaultImgTask ? [...rawTasks, defaultImgTask] : rawTasks;
-  }, [rawTasks]);
+  const tasks = useMemo(() => (rawTasks || []).filter((t) => t.active !== false), [rawTasks]);
   const [tab, setTab] = useState<DashboardTab>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [taskSeed, setTaskSeed] = useState<TaskDefinition['code']>('smart_gmail');
+  const [taskSeedId, setTaskSeedId] = useState<string>('');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'Approved' | 'Pending' | 'Rejected'>(
     'all'
   );
@@ -211,6 +223,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       setTab(props.requestedTab);
       if (props.requestedTaskCode) {
         setTaskSeed(props.requestedTaskCode);
+        setTaskSeedId('');
       }
       props.onClearRequestedRoute?.();
     }
@@ -228,12 +241,13 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   const [pwdErr, setPwdErr] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const openTask = (code: TaskDefinition['code']) => {
+  const openTask = (code: TaskDefinition['code'], id?: string) => {
     if (code === 'special_login') {
       setTab('special_login');
       return;
     }
     setTaskSeed(code);
+    setTaskSeedId(id || '');
     setTab('tasks');
   };
 
@@ -426,6 +440,28 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1200px] w-full mx-auto space-y-6">
+          {props.isAdminPreview && (
+            <div className="rounded-xl border border-indigo-400/50 bg-gradient-to-r from-indigo-950/90 via-sky-950/90 to-indigo-950/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-white shadow-lg">
+              <div className="flex items-center gap-2.5 text-xs">
+                <Shield className="w-4 h-4 text-sky-300 shrink-0" />
+                <div>
+                  <span className="font-extrabold uppercase tracking-wider text-sky-300">
+                    Admin User-Experience Preview Mode
+                  </span>
+                  <span className="text-slate-200 ml-2">
+                    Showing live User UI ({tasks.length} published active task{tasks.length === 1 ? '' : 's'})
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={props.onReturnFromPreview || props.onSwitchToAdmin}
+                className="px-3.5 py-1.5 rounded-lg bg-white text-slate-950 hover:bg-sky-100 text-xs font-extrabold cursor-pointer transition-colors shrink-0"
+              >
+                ← Back to Admin Panel
+              </button>
+            </div>
+          )}
           {user.status === 'suspended' && user.role !== 'admin' && tab !== 'support' && (
             <div className="rounded-lg border border-rose-500/60 bg-rose-950/50 p-6 space-y-4 text-center">
               <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
@@ -501,14 +537,17 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
           {tab === 'home' && (
             <>
-              {/* Wallet Balance Card (5 Ledger Figures) */}
-              <div className="rounded bg-gradient-to-br from-[#09090B] via-[#0f172a] to-[#060d1b] border border-slate-800 dark:border-sky-400/30 p-6 sm:p-7 text-white space-y-5">
+              {/* Gaming Command Wallet Hero + Live Qualification Pills */}
+              <div className="rounded-2xl bg-gradient-to-br from-[#071124] via-[#0e1b38] to-[#060d1b] border border-sky-400/35 p-5 sm:p-7 text-white space-y-5 shadow-2xl">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
-                    <p className="text-xs text-teal-300 font-semibold">
-                      Welcome back, {user.name.split(' ')[0]} · Anti-Double-Withdrawal Ledger
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-extrabold uppercase tracking-wider">
+                      Official Member Workspace · {user.appId}
+                    </div>
+                    <p className="text-xs text-sky-200 font-semibold mt-2">
+                      Welcome back, {user.name.split(' ')[0]} · Anti-Double-Withdrawal Protected Wallet
                     </p>
-                    <p className="font-mono-nums text-4xl font-bold tracking-tight mt-1">
+                    <p className="font-mono-nums text-4xl sm:text-5xl font-black tracking-tight mt-1 text-white">
                       {formatINR(ledger.totalDisplayBalance)}
                     </p>
                     {ledger.pendingReferral > 0 && (
@@ -521,141 +560,175 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                       onClick={handleCopyAppId}
                       className="mt-1.5 inline-flex items-center gap-1 font-mono-nums text-xs text-sky-300 hover:text-white cursor-pointer"
                     >
-                      APP ID: {user.appId} <Copy className="w-3 h-3" />
+                      Copy APP ID: {user.appId} <Copy className="w-3 h-3" />
                     </button>
                   </div>
-                  <div className="flex flex-wrap gap-3 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setTab('wallet')}
-                      className="h-10 px-4 rounded bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      Withdraw Funds
-                    </button>
+                  <div className="flex flex-wrap gap-2.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => setTab('tasks')}
-                      className="h-10 px-4 rounded border border-sky-300/40 bg-[#060d1b]/5 hover:bg-[#060d1b]/10 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      className="h-10 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:brightness-110 text-white text-sm font-extrabold transition-all whitespace-nowrap cursor-pointer shadow-lg"
                     >
-                      Browse Tasks
+                      Tasks &amp; Surveys →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('spin_win')}
+                      className="h-10 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-110 text-slate-950 text-sm font-extrabold transition-all whitespace-nowrap cursor-pointer shadow-lg"
+                    >
+                      Spin &amp; Win
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('wallet')}
+                      className="h-10 px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-bold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Withdraw Funds
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/10 font-mono-nums">
-                  <div>
-                    <p className="text-[11px] text-slate-400 font-sans">Lifetime Earned</p>
-                    <p className="text-base font-bold text-white mt-0.5">
-                      {formatINR(ledger.lifetimeEarned)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-400 font-sans">Pending Verify</p>
-                    <p className="text-base font-bold text-amber-300 mt-0.5">
-                      {formatINR(ledger.pendingVerify)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-400 font-sans">Pending Withdraw</p>
-                    <p className="text-base font-bold text-sky-300 mt-0.5">
-                      {formatINR(ledger.pendingWithdraw)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-400 font-sans">Total Withdrawn</p>
-                    <p className="text-base font-bold text-emerald-300 mt-0.5">
-                      {formatINR(ledger.totalWithdrawn)}
-                    </p>
-                  </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                  <GameStatPill
+                    label="Lifetime Earned"
+                    value={formatINR(ledger.lifetimeEarned)}
+                    tone="emerald"
+                  />
+                  <GameStatPill
+                    label="Pending Review"
+                    value={formatINR(ledger.pendingVerify)}
+                    tone="amber"
+                  />
+                  <GameStatPill
+                    label="30-Day Streak"
+                    value={`${props.streakState?.currentStreak ?? 0} / 30 Days`}
+                    tone="indigo"
+                  />
+                  <GameStatPill
+                    label="Valid Referrals"
+                    value={props.referrals.filter((r) => r.bonusStatus === 'Credited').length}
+                    tone="sky"
+                  />
                 </div>
               </div>
 
-              {/* Glowing Special Login Task Banner */}
-              <button
-                type="button"
-                onClick={() => setTab('special_login')}
-                className="oe-special-banner w-full text-left rounded border border-amber-400/70 bg-gradient-to-r from-[#09090B] via-[#1c1917] to-[#451a03] p-5 text-white flex flex-wrap items-center justify-between gap-4 cursor-pointer"
-              >
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-amber-300 inline-flex items-center gap-1.5">
-                    <Star className="w-3.5 h-3.5" /> Featured Daily Desk
-                  </p>
-                  <h2 className="font-display text-lg sm:text-xl font-extrabold">
-                    Special Login Task — Daily Earning ₹200
-                  </h2>
-                  <p className="text-xs text-slate-300">
-                    Unlock the 100-Box Table (#1 – #100) with shared credentials and copy buttons.
-                  </p>
-                </div>
-                <span className="px-4 py-2 rounded bg-amber-500 text-white text-xs font-bold whitespace-nowrap">
-                  Open 100-Box Desk →
-                </span>
-              </button>
+              {/* Gaming Feature Focus: Spin & Win + 30-Day Streak */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <GameActionCard
+                  badge="Spin & Win"
+                  badgeRight={`${3 + props.referrals.filter((r) => r.bonusStatus === 'Credited').length} Total Spins`}
+                  title="Spin & Win ₹100 Collection Pool"
+                  subtitle="Start with 3 free spins + 1 spin per valid referral. Reach ₹100 pending rewards & 20 valid referrals to collect straight to wallet."
+                  ctaLabel="Play Spin & Win"
+                  accent="indigo"
+                  icon={<Sparkles className="w-3.5 h-3.5" />}
+                  onClick={() => setTab('spin_win')}
+                />
+                <GameActionCard
+                  badge="30-Day Activity"
+                  badgeRight={`${props.streakState?.currentStreak ?? 0}/30 Days`}
+                  title="30-Day Check-In Streak (+ Legacy 100-Box)"
+                  subtitle="Tap daily to advance your 30-day activity milestones at your own pace, or switch anytime to view preserved 100-Box records."
+                  ctaLabel="Open 30-Day Streak"
+                  accent="amber"
+                  icon={<Flame className="w-3.5 h-3.5" />}
+                  onClick={() => setTab('daily_streak')}
+                />
+              </div>
 
-              {/* Buy Gmail / Upgrade to Buyer Quick Launcher */}
-              <button
-                type="button"
-                onClick={() => setTab('buyer_desk')}
-                className="w-full text-left rounded border border-emerald-400/45 bg-gradient-to-r from-[#06121b] via-[#071f1a] to-[#06121b] p-4 text-white flex flex-wrap items-center justify-between gap-3 cursor-pointer"
-              >
-                <div className="space-y-0.5">
-                  <p className="text-[11px] font-bold text-emerald-400 inline-flex items-center gap-1.5">
-                    <ShoppingBag className="w-3.5 h-3.5" /> Web Gmail Buyer System
-                  </p>
-                  <h3 className="font-display text-base font-extrabold">
-                    {props.buyerProfile?.status === 'Approved'
-                      ? `Approved Buyer Vault (${props.buyerGmails?.length ?? 0} Gmails Ready)`
+              {/* Quick Store, Recharge & Help Access */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <GameActionCard
+                  badge="Buyer Store & Recharge"
+                  badgeRight={props.buyerProfile?.status === 'Approved' ? `${props.buyerGmails?.length ?? 0} Vault` : 'Official Store'}
+                  title={
+                    props.buyerProfile?.status === 'Approved'
+                      ? 'Buy Verified Gmails & Mobile Recharge'
                       : props.buyerProfile?.status === 'Pending'
-                      ? 'Buyer Upgrade Request Pending Admin Approval'
-                      : 'Upgrade to Gmail Buyer Account (12-Digit Auth)'}
-                  </h3>
-                </div>
-                <span className="px-3.5 py-1.5 rounded bg-emerald-600 text-white text-xs font-bold whitespace-nowrap">
-                  {props.buyerProfile?.status === 'Approved' ? 'Open Buyer Vault →' : 'Upgrade to Buyer →'}
-                </span>
-              </button>
+                      ? 'Buyer Upgrade Pending Admin Approval'
+                      : 'Upgrade to Gmail Buyer Account & Recharge'
+                  }
+                  subtitle="Instant UPI auto-verification, Prepaid Mobile Recharge plans, buyer feedback ratings, and Official Buyer APK access."
+                  ctaLabel={props.buyerProfile?.status === 'Approved' ? 'Open Buyer Store' : 'Open Store & Info'}
+                  accent="emerald"
+                  icon={<ShoppingBag className="w-3.5 h-3.5" />}
+                  onClick={() => setTab('buyer_desk')}
+                />
+                <GameActionCard
+                  badge="Payments & Support"
+                  badgeRight="FamPay Receipts"
+                  title="Payment History, Receipts & Dispute Help"
+                  subtitle="View verified receipts for Paid, Pending, Failed & Reversed transactions, or file a dispute with full response tracking."
+                  ctaLabel="Open Payments & Help"
+                  accent="sky"
+                  icon={<CreditCard className="w-3.5 h-3.5" />}
+                  onClick={() => setTab('payments')}
+                />
+              </div>
 
-              {/* Quick Task Launchers */}
+              {/* Scannable Active Tasks & Surveys Showcase */}
               <div className="space-y-3">
-                <h2 className="font-display text-lg font-bold text-white dark:text-white">
-                  Available Earning Tasks
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {tasks.slice(0, 3).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => openTask(t.code)}
-                      className="oe-theme-card text-left bg-[#060d1b] dark:bg-slate-900/80 border border-sky-400/25 dark:border-sky-400/25 hover:border-[#0D9488] rounded p-5 flex flex-col justify-between transition-colors cursor-pointer"
-                    >
-                      <div>
-                        <p className="text-xs font-semibold text-[#0D9488] dark:text-teal-400">
-                          {t.category}
-                        </p>
-                        <h3 className="font-display text-base font-bold text-white dark:text-white mt-1">
-                          {t.title}
-                        </h3>
-                        <p className="text-xs text-slate-300 dark:text-slate-300 mt-1.5 leading-relaxed">
-                          {t.shortDesc}
-                        </p>
-                      </div>
-                      <p className="font-mono-nums text-xs font-bold text-[#059669] dark:text-emerald-400 mt-4 pt-3 border-t border-sky-400/20 dark:border-slate-700">
-                        {t.rewardLabel} →
-                      </p>
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-extrabold text-white dark:text-white">
+                    Available Earning Tasks &amp; Surveys ({tasks.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab('tasks')}
+                    className="text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
+                  >
+                    Open Full Workspace →
+                  </button>
                 </div>
+                {tasks.length === 0 ? (
+                  <div className="rounded-xl border border-sky-400/25 bg-[#060d1b] p-6 text-center text-xs text-slate-300">
+                    No tasks are currently published by Admin. Explore Spin &amp; Win, 30-Day Streak, or Referral rewards above!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {tasks.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => openTask(t.code, t.id)}
+                        className="oe-game-card oe-theme-card text-left bg-[#060d1b] border border-sky-400/30 hover:border-teal-400 rounded-2xl p-5 flex flex-col justify-between cursor-pointer"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-400/30 text-[10px] font-bold text-teal-300">
+                              {t.category}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-extrabold text-emerald-300">
+                              LIVE
+                            </span>
+                          </div>
+                          <h3 className="font-display text-base font-extrabold text-white mt-2">
+                            {t.title}
+                          </h3>
+                          <p className="text-xs text-slate-300 mt-1.5 leading-relaxed line-clamp-2">
+                            {t.shortDesc}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-between font-mono-nums text-xs font-extrabold text-emerald-400 mt-4 pt-3 border-t border-sky-400/20">
+                          <span>{t.rewardLabel}</span>
+                          <span className="text-sky-300 font-sans">Start Task →</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}
 
           {tab === 'tasks' && (
             <TaskWorkspace
-              key={taskSeed}
+              key={`${taskSeed}_${taskSeedId}`}
               user={user}
               tasks={tasks}
               submissions={submissions}
               initialSelectedTask={taskSeed}
+              initialSelectedTaskId={taskSeedId}
               submitCooldownSec={props.submitCooldownSec || 0}
               onSubmitTask={props.onSubmitTask}
               onToggleSpecialBox={props.onToggleSpecialBox}
@@ -665,13 +738,37 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             />
           )}
 
-          {tab === 'special_login' && (
-            <SpecialLoginUserView
+          {(tab === 'daily_streak' || tab === 'special_login') && (
+            <DailyStreakSection
               user={user}
-              config={props.specialConfig}
-              request={props.specialRequest}
-              onSubmitRequest={props.onSubmitSpecialRequest}
+              streak={
+                props.streakState || {
+                  currentStreak: 0,
+                  longestStreak: 0,
+                  lastCheckInDate: '',
+                  checkedDates: [],
+                }
+              }
+              checkingIn={Boolean(props.streakCheckingIn)}
+              onCheckInToday={props.onCheckInStreakToday || (async () => {})}
+              specialConfig={props.specialConfig}
+              specialRequest={props.specialRequest}
+              onSubmitSpecialRequest={props.onSubmitSpecialRequest}
               onToggleSpecialBox={props.onToggleSpecialBox}
+              onToast={onToast}
+            />
+          )}
+
+          {tab === 'spin_win' && (
+            <SpinAndWinSection
+              user={user}
+              referrals={props.referrals}
+              bonusClaims={props.bonusClaims}
+              gatewayUrl={props.buyerStoreConfig?.gatewayUrl}
+              onRequestCollectToWallet={
+                props.onCollectSpinRewards || (async () => 'Spin collection service unavailable.')
+              }
+              onGoReferrals={() => setTab('refer')}
               onToast={onToast}
             />
           )}
@@ -1047,6 +1144,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               buyerGmails={props.buyerGmails ?? []}
               buyerStoreConfig={props.buyerStoreConfig}
               buyerOrders={props.buyerOrders ?? []}
+              buyerFeedbacks={props.buyerFeedbacks ?? []}
+              onSubmitBuyerFeedback={props.onSubmitBuyerFeedback}
               onRequestUpgrade={
                 props.onRequestBuyerUpgrade || (async () => 'Upgrade handler not ready')
               }
@@ -1066,8 +1165,12 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               user={user}
               buyerProfile={props.buyerProfile ?? null}
               buyerOrders={props.buyerOrders ?? []}
+              buyerStoreConfig={props.buyerStoreConfig}
+              buyerFeedbacks={props.buyerFeedbacks ?? []}
               paymentTransactions={props.paymentTransactions ?? []}
               complaints={props.complaints}
+              onRecordPaymentTxn={props.onRecordPaymentTxn}
+              onSubmitBuyerFeedback={props.onSubmitBuyerFeedback}
               onSubmitPaymentComplaint={
                 props.onSubmitPaymentComplaint || (async () => {})
               }

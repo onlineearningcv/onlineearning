@@ -2,14 +2,46 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DATA_DIR = path.resolve(process.env.GATEWAY_DATA_DIR || path.join(os.tmpdir(), 'oe-famapp-data'));
-const DB_PATH = path.join(DATA_DIR, 'db.json');
+function resolveDataDir() {
+  if (process.env.GATEWAY_DATA_DIR) {
+    return path.resolve(process.env.GATEWAY_DATA_DIR);
+  }
+  const renderMount = '/var/data/oe-famapp-data';
+  try {
+    if (fs.existsSync('/var/data')) {
+      return renderMount;
+    }
+  } catch {
+    // ignore
+  }
+  const projectDataDir = path.resolve('.oe-gateway-data');
+  try {
+    if (!fs.existsSync(projectDataDir)) {
+      fs.mkdirSync(projectDataDir, { recursive: true });
+    }
+    fs.accessSync(projectDataDir, fs.constants.W_OK);
+    return projectDataDir;
+  } catch {
+    return path.join(os.tmpdir(), 'oe-famapp-data');
+  }
+}
+
+export function getDataDir() {
+  return resolveDataDir();
+}
+
+function getDbPath() {
+  return path.join(getDataDir(), 'db.json');
+}
 
 const DEFAULT_DB = {
   orders: [],
   transactions: [],
   processedEmailIds: [],
   usedUtrs: [],
+  spinProfiles: [],
+  spinAppeals: [],
+  streakProfiles: [],
 };
 
 export function normalizeUtr(raw) {
@@ -17,32 +49,45 @@ export function normalizeUtr(raw) {
 }
 
 function ensureDb() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  const dir = getDataDir();
+  const dbPath = getDbPath();
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
   }
-  if (!fs.existsSync(DB_PATH)) {
-    fs.writeFileSync(DB_PATH, JSON.stringify(DEFAULT_DB, null, 2));
+  if (!fs.existsSync(dbPath)) {
+    fs.writeFileSync(dbPath, JSON.stringify(DEFAULT_DB, null, 2));
   }
 }
 
 export function readDb() {
   ensureDb();
   try {
-    const raw = fs.readFileSync(DB_PATH, 'utf-8');
+    const raw = fs.readFileSync(getDbPath(), 'utf-8');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.orders)) parsed.orders = [];
     if (!Array.isArray(parsed.transactions)) parsed.transactions = [];
     if (!Array.isArray(parsed.processedEmailIds)) parsed.processedEmailIds = [];
     if (!Array.isArray(parsed.usedUtrs)) parsed.usedUtrs = [];
+    if (!Array.isArray(parsed.spinProfiles)) parsed.spinProfiles = [];
+    if (!Array.isArray(parsed.spinAppeals)) parsed.spinAppeals = [];
+    if (!Array.isArray(parsed.streakProfiles)) parsed.streakProfiles = [];
     return parsed;
   } catch {
-    return { orders: [], transactions: [], processedEmailIds: [], usedUtrs: [] };
+    return {
+      orders: [],
+      transactions: [],
+      processedEmailIds: [],
+      usedUtrs: [],
+      spinProfiles: [],
+      spinAppeals: [],
+      streakProfiles: [],
+    };
   }
 }
 
 export function writeDb(db) {
   ensureDb();
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+  fs.writeFileSync(getDbPath(), JSON.stringify(db, null, 2));
 }
 
 export function expireOldOrders(db, expiryMinutes = 2) {
@@ -359,4 +404,96 @@ export function claimUtrForOrder(db, orderId, rawUtr) {
   recordUsedUtrs(db, order, tx, utr);
 
   return { ok: true, paid: true, order, transaction: tx };
+}
+
+export function applyReversalForTransaction(db, event) {
+  const utrNorm = normalizeUtr(event?.utr);
+  const altSet = new Set([utrNorm, ...((event?.altUtrs || []).map(normalizeUtr))].filter(Boolean));
+  const hintOrder = event?.orderIdHint ? String(event.orderIdHint).toUpperCase() : null;
+  const amt = Number(event?.amount || 0);
+
+  const targetOrder = (db.orders || []).find((o) => {
+    if (o.status === 'REVERSED') return false;
+    if (hintOrder && o.orderId.toUpperCase() === hintOrder) return true;
+    const orderUtr = normalizeUtr(o.claimedUtr);
+    if (orderUtr && altSet.has(orderUtr)) return true;
+    if (o.status === 'PAID' && amt > 0 && Math.abs(Number(o.amount) - amt) < 0.01) return true;
+    return false;
+  });
+
+  if (!targetOrder) return null;
+
+  targetOrder.previousStatus = targetOrder.status;
+  targetOrder.status = 'REVERSED';
+  targetOrder.reversedAt = new Date().toISOString();
+  targetOrder.reversalReason = String(event?.reason || 'Payment reversed by bank/FamApp').slice(0, 220);
+  targetOrder.reversalUtr = utrNorm || targetOrder.claimedUtr || null;
+  return targetOrder;
+}
+
+export function reverseOrderById(db, orderId, reason = 'Reversed / Refunded via Admin Gateway', utr = '') {
+  const order = (db.orders || []).find((o) => o.orderId === orderId);
+  if (!order) {
+    return { ok: false, code: 404, error: 'Order not found' };
+  }
+  order.previousStatus = order.status;
+  order.status = 'REVERSED';
+  order.reversedAt = new Date().toISOString();
+  order.reversalReason = String(reason || 'Reversed by Admin').slice(0, 220);
+  if (utr) order.reversalUtr = normalizeUtr(utr);
+  return { ok: true, order };
+}
+
+export function applyFailedForTransaction(db, event) {
+  const hintOrder = event?.orderIdHint ? String(event.orderIdHint).toUpperCase() : null;
+  const amt = Number(event?.amount || 0);
+  const targetOrder = (db.orders || []).find((o) => {
+    if (o.status !== 'PENDING') return false;
+    if (hintOrder && o.orderId.toUpperCase() === hintOrder) return true;
+    if (!hintOrder && amt > 0 && Math.abs(Number(o.amount) - amt) < 0.01) return true;
+    return false;
+  });
+  if (!targetOrder) return null;
+  targetOrder.status = 'FAILED';
+  targetOrder.failedAt = new Date().toISOString();
+  targetOrder.failureReason = String(event?.reason || 'Payment failed / declined').slice(0, 220);
+  return targetOrder;
+}
+
+export function buildPaymentReceipt({ order, transaction = null, upiId = '', merchantName = '', paymentSignature = null, recoveredFromSignedRecord = false }) {
+  if (!order) return null;
+  const baseAmt = Number(order.baseAmount ?? order.amount ?? 0);
+  const paidAmt = Number(order.amount ?? baseAmt);
+  const uniquePaiseAdjustment = Math.round((paidAmt - baseAmt) * 100) / 100;
+  return {
+    receiptId: `RCPT-${order.orderId}`,
+    orderId: order.orderId,
+    sessionId: order.sessionId || order.orderId,
+    transactionId: order.transactionId || transaction?.txId || null,
+    utr: order.claimedUtr || transaction?.utr || null,
+    status: order.status,
+    paid: order.status === 'PAID',
+    reversed: order.status === 'REVERSED',
+    failed: order.status === 'FAILED' || order.status === 'EXPIRED' || order.status === 'CANCELLED',
+    baseAmount: baseAmt,
+    uniquePaiseAdjustment,
+    amount: paidAmt,
+    currency: 'INR',
+    merchantName: merchantName || 'Sunny121521',
+    upiId: upiId || '8544253547@fam',
+    purpose: order.metadata?.purpose || 'payment',
+    note: order.note || '',
+    sender: transaction?.sender || null,
+    latePayment: Boolean(order.latePayment),
+    createdAt: order.createdAt || null,
+    expiresAt: order.expiresAt || null,
+    paidAt: order.paidAt || null,
+    reversedAt: order.reversedAt || null,
+    reversalReason: order.reversalReason || null,
+    failedAt: order.failedAt || null,
+    failureReason: order.failureReason || null,
+    paymentSignature: paymentSignature || null,
+    signatureVerified: Boolean(paymentSignature),
+    recoveredFromSignedRecord: Boolean(recoveredFromSignedRecord),
+  };
 }

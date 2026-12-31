@@ -10,6 +10,7 @@ import {
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -28,6 +29,12 @@ import {
 } from './components/PortalOverlays';
 import { PublicLayout } from './components/PublicLayout';
 import type { MethodAvailability } from './components/WalletSection';
+import {
+  applyLocalStreakCheckIn,
+  formatLocalDateKey,
+  type StreakState,
+} from './utils/spinAndStreak';
+import { getVisibleUserTasks } from './utils/taskSync';
 import { useBackgroundSeo } from './utils/seo';
 
 const AdminDesk = lazy(() =>
@@ -158,9 +165,12 @@ import {
   saveAdminBiometricConfig,
   saveBuyer12DigitPinDoc,
   savePrivatePaymentDoc,
+  saveStreakStateDoc,
   saveUserProfileDoc,
   submitBuyerOrderDoc,
+  submitBuyerFeedbackDoc,
   submitSpecialRequestDoc,
+  submitSpinCollectBonusClaim,
   submitTelegramJoinBonusClaim,
   subscribeAdminBiometricConfig,
   subscribeAffiliateVideos,
@@ -168,6 +178,7 @@ import {
   subscribeAllSpecialRequestsAdmin,
   subscribeAllUsersAdmin,
   subscribeBonusClaims,
+  subscribeBuyerFeedbackForUser,
   subscribeBuyerGmails,
   subscribeBuyerOrders,
   subscribeBuyerProfile,
@@ -178,6 +189,7 @@ import {
   subscribeNoticesPublic,
   subscribePaymentTransactions,
   subscribePrivateInfo,
+  subscribeStreakStateDoc,
   upsertPaymentTransactionDoc,
   subscribeRecycleBinAdmin,
   subscribeReferrals,
@@ -201,6 +213,7 @@ import type {
   AppView,
   AuthMode,
   BonusClaimRecord,
+  BuyerFeedbackEntry,
   BuyerGmailRecord,
   BuyerOrderRecord,
   BuyerProfile,
@@ -333,6 +346,14 @@ export default function App() {
   const [buyerGmails, setBuyerGmails] = useState<BuyerGmailRecord[]>([]);
   const [buyerOrders, setBuyerOrders] = useState<BuyerOrderRecord[]>([]);
   const [buyerStoreConfig, setBuyerStoreConfig] = useState<BuyerStoreConfig>(DEFAULT_BUYER_STORE_CONFIG);
+  const [buyerFeedbacks, setBuyerFeedbacks] = useState<BuyerFeedbackEntry[]>([]);
+  const [streakState, setStreakState] = useState<StreakState>({
+    currentStreak: 0,
+    longestStreak: 0,
+    lastCheckInDate: '',
+    checkedDates: [],
+  });
+  const [streakCheckingIn, setStreakCheckingIn] = useState(false);
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransactionRecord[]>([]);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
@@ -351,10 +372,12 @@ export default function App() {
     }
   });
   const [adminPinUnlocked, setAdminPinUnlocked] = useState(false);
+  const [adminUserPreview, setAdminUserPreview] = useState(false);
   const [forceProfileOpen, setForceProfileOpen] = useState(false);
   const [submitCooldownSec, setSubmitCooldownSec] = useState(0);
   const cooldownStrikesRef = useRef(0);
   const burstTimestampsRef = useRef<number[]>([]);
+  const tasksCloudSyncedRef = useRef(false);
 
   // Refs for popstate auth guard
   const authGuardRef = useRef({ signedIn: false, isAdmin: false });
@@ -507,7 +530,12 @@ export default function App() {
       }
     });
     const unsubTasks = subscribeTasks((cloudTasks) => {
-      if (cloudTasks.length > 0) setTasks(cloudTasks);
+      if (cloudTasks.length > 0) {
+        tasksCloudSyncedRef.current = true;
+        setTasks(cloudTasks);
+      } else if (tasksCloudSyncedRef.current) {
+        setTasks([]);
+      }
     });
     const unsubSpecialCfg = subscribeSpecialConfig(setSpecialConfig);
 
@@ -538,6 +566,8 @@ export default function App() {
         setAllBuyerProfiles([]);
         setBuyerGmails([]);
         setBuyerOrders([]);
+        setBuyerFeedbacks([]);
+        setStreakState({ currentStreak: 0, longestStreak: 0, lastCheckInDate: '', checkedDates: [] });
         setContactMessages([]);
         setWorkers([]);
         setSpecialRequest(null);
@@ -546,6 +576,7 @@ export default function App() {
         setBioConfigLoaded(false);
         setAdminBioUnlocked(false);
         setAdminPinUnlocked(false);
+        setAdminUserPreview(false);
         try {
           sessionStorage.removeItem('oe_admin_l0_unlocked_v1');
         } catch {
@@ -596,6 +627,8 @@ export default function App() {
       subscribeBonusClaims(uid, isAdmin, setBonusClaims),
       subscribeBuyerProfile(uid, setBuyerProfile),
       subscribeBuyerOrders(uid, isAdmin, setBuyerOrders),
+      subscribeBuyerFeedbackForUser(uid, setBuyerFeedbacks),
+      subscribeStreakStateDoc(uid, setStreakState),
       subscribeBuyerStoreConfig(setBuyerStoreConfig),
       subscribePaymentTransactions(uid, isAdmin, setPaymentTransactions),
       subscribeSpecialRequestForUser(uid, setSpecialRequest),
@@ -860,6 +893,8 @@ export default function App() {
     };
   }, [authReady, uid, isAdmin, hydratedUser?.name, hydratedUser?.email, buyerStoreConfig.gatewayUrl, buyerStoreConfig.unitPriceInr]);
 
+  const visibleUserTasks = useMemo(() => getVisibleUserTasks(tasks), [tasks]);
+
   const portalState: PortalState = useMemo(
     () => ({
       users: isAdmin ? allUsers : hydratedUser ? [hydratedUser] : [],
@@ -1030,6 +1065,27 @@ export default function App() {
       return msg.replace('Firebase: ', '');
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string): Promise<string | null> => {
+    const clean = email.trim();
+    if (!clean || !/\S+@\S+\.\S+/.test(clean)) {
+      return 'Please enter a valid email address.';
+    }
+    try {
+      await sendPasswordResetEmail(auth, clean);
+      showToast(`Password reset link sent to ${clean}`);
+      return null;
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Could not send password reset email.';
+      if (raw.includes('user-not-found')) {
+        return 'No email/password account found for this address. Try Continue with Google or Register first.';
+      }
+      if (raw.includes('too-many-requests')) {
+        return 'Too many reset attempts. Please wait a few minutes and try again.';
+      }
+      return raw.replace('Firebase: ', '');
     }
   };
 
@@ -1237,6 +1293,7 @@ export default function App() {
   };
 
   const handleSubmitTask = async (payload: {
+    taskId?: string;
     taskCode: TaskDefinition['code'];
     taskTitle: string;
     proofSummary: string;
@@ -1391,6 +1448,20 @@ export default function App() {
       const msg = err instanceof Error ? err.message : 'Withdrawal failed';
       showToast(msg);
       return msg;
+    }
+  };
+
+  const handleSubmitBuyerFeedback = async (payload: {
+    rating: number;
+    tags: string[];
+    comment: string;
+  }): Promise<string | null> => {
+    if (!hydratedUser) return 'Please sign in first.';
+    try {
+      await submitBuyerFeedbackDoc(hydratedUser, payload);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not save feedback.';
     }
   };
 
@@ -1619,6 +1690,49 @@ export default function App() {
     if (!vid || vid.status !== 'Pending') return;
     await adminApproveAffiliateBatch(vid);
     showToast(`Affiliate video ${id} approved`);
+  };
+
+  const handleCheckInStreakToday = async () => {
+    if (!hydratedUser || streakCheckingIn) return;
+    setStreakCheckingIn(true);
+    try {
+      const todayKey = formatLocalDateKey();
+      const { next, alreadyCheckedToday } = applyLocalStreakCheckIn(streakState, todayKey);
+      if (alreadyCheckedToday) {
+        showToast('Already checked in today!');
+        return;
+      }
+      setStreakState(next);
+      await saveStreakStateDoc(hydratedUser.id, next);
+      const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+      void fetch(`${gwUrl}/api/streak/checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid: hydratedUser.id, dateKey: todayKey }),
+      }).catch(() => {});
+      showToast(`30-Day Streak updated: Day ${next.currentStreak} Complete 🔥`);
+    } finally {
+      setStreakCheckingIn(false);
+    }
+  };
+
+  const handleCollectSpinRewards = async (payload: {
+    validReferrals: number;
+    pendingPool: number;
+  }): Promise<string | null> => {
+    if (!hydratedUser) return 'Not signed in.';
+    if (payload.validReferrals < 20) {
+      return '20 valid referrals required before collecting ₹100 spin rewards.';
+    }
+    if (payload.pendingPool < 100) {
+      return 'Minimum ₹100 pending spin balance required to collect.';
+    }
+    try {
+      await submitSpinCollectBonusClaim(hydratedUser, payload.validReferrals);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not submit spin reward collection.';
+    }
   };
 
   const handleSubmitTelegramBonusClaim = async (telegramHandle: string): Promise<string | null> => {
@@ -2028,11 +2142,13 @@ export default function App() {
   };
 
   const handleSaveTask = async (task: TaskDefinition) => {
+    tasksCloudSyncedRef.current = true;
     await adminSaveTaskDoc(task);
-    showToast(`Task "${task.title}" saved`);
+    showToast(`Task "${task.title}" ${task.active ? 'published' : 'paused & saved'}`);
   };
 
   const handleDeleteTask = async (task: TaskDefinition) => {
+    tasksCloudSyncedRef.current = true;
     const binItem: RecycleItem = {
       id: `BIN-TSK-${task.id}`,
       kind: 'task',
@@ -2042,6 +2158,12 @@ export default function App() {
     };
     await adminMoveItemToRecycleBin(binItem, { col: 'tasks', id: task.id });
     showToast('Task moved to Recycle Bin');
+  };
+
+  const handlePermanentDeleteTask = async (task: TaskDefinition) => {
+    tasksCloudSyncedRef.current = true;
+    await adminDeleteTaskDoc(task.id);
+    showToast(`Task "${task.title}" removed permanently`);
   };
 
   const handleSaveWorker = async (worker: WorkerRecord) => {
@@ -2140,6 +2262,7 @@ export default function App() {
             onToggleTheme={handleToggleDarkLight}
             onGoogleSignIn={handleGoogleSignIn}
             onEmailAuth={handleEmailAuth}
+            onPasswordReset={handlePasswordReset}
             busy={authBusy}
             pendingServiceTitle={findServiceByRoute(pendingRoute)?.title}
           />
@@ -2151,7 +2274,7 @@ export default function App() {
           <Dashboard
             user={hydratedUser}
             settings={settings}
-            tasks={tasks}
+            tasks={visibleUserTasks}
             submissions={submissions}
             withdrawals={withdrawals}
             complaints={complaints}
@@ -2162,10 +2285,17 @@ export default function App() {
             buyerGmails={buyerGmails}
             buyerStoreConfig={buyerStoreConfig}
             buyerOrders={buyerOrders}
+            buyerFeedbacks={buyerFeedbacks}
+            onSubmitBuyerFeedback={handleSubmitBuyerFeedback}
             paymentTransactions={paymentTransactions}
             specialConfig={specialConfig}
             specialRequest={specialRequest}
             isDark={isDark}
+            isAdminPreview={isAdmin && adminUserPreview}
+            onReturnFromPreview={() => {
+              setAdminUserPreview(false);
+              navigateWithHistory('admin');
+            }}
             methodAvailability={methodAvailability}
             submitCooldownSec={submitCooldownSec}
             requestedTab={pendingRoute?.tab || null}
@@ -2177,7 +2307,10 @@ export default function App() {
             onGoPublic={() => navigateWithHistory('landing')}
             onSwitchToAdmin={() => {
               if (isAdmin) {
-                setAdminPinUnlocked(false);
+                if (!adminUserPreview) {
+                  setAdminPinUnlocked(false);
+                }
+                setAdminUserPreview(false);
                 navigateWithHistory('admin');
               }
             }}
@@ -2192,6 +2325,10 @@ export default function App() {
             onSubmitComplaint={handleSubmitComplaint}
             onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
             onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
+            streakState={streakState}
+            streakCheckingIn={streakCheckingIn}
+            onCheckInStreakToday={handleCheckInStreakToday}
+            onCollectSpinRewards={handleCollectSpinRewards}
             onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
             onSetupBuyerPinFirstTime={handleSetupBuyerPinFirstTime}
             onSubmitBuyerOrder={handleSubmitBuyerOrder}
@@ -2290,8 +2427,13 @@ export default function App() {
             recycleItems={recycleItems}
             onOpenThemeStudio={() => setThemeStudioOpen(true)}
             onOpenPreview={(mode, reason) => setPreviewState({ mode, reason })}
+            onPreviewUserExperience={() => {
+              setAdminUserPreview(true);
+              navigateWithHistory('dashboard');
+            }}
             onToggleTheme={handleToggleDarkLight}
             onBackToUser={() => {
+              setAdminUserPreview(false);
               setAdminPinUnlocked(false);
               navigateWithHistory('dashboard');
             }}
@@ -2334,6 +2476,7 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             onSaveTask={handleSaveTask}
             onDeleteTask={handleDeleteTask}
+            onPermanentDeleteTask={handlePermanentDeleteTask}
             onSaveWorker={handleSaveWorker}
             onDeleteWorker={handleDeleteWorker}
             onSaveSpecialConfig={handleSaveSpecialConfig}

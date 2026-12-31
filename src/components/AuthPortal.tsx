@@ -18,6 +18,7 @@ interface AuthPortalProps {
     name: string,
     referralCode: string
   ) => Promise<string | null>;
+  onPasswordReset?: (email: string) => Promise<string | null>;
   busy: boolean;
   pendingServiceTitle?: string;
 }
@@ -36,12 +37,14 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   onToggleTheme,
   onGoogleSignIn,
   onEmailAuth,
+  onPasswordReset,
   busy,
   pendingServiceTitle,
 }) => {
-  const [mode, setMode] = useState<'login' | 'signup'>(
-    initialMode === 'signup' ? 'signup' : 'login'
+  const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>(
+    initialMode === 'signup' ? 'signup' : initialMode === 'forgot' ? 'forgot' : 'login'
   );
+  const [resetBusy, setResetBusy] = useState(false);
   const [method, setMethod] = useState<'google' | 'email' | 'phone'>('google');
   const [referralCode, setReferralCode] = useState('');
   const [name, setName] = useState('');
@@ -80,7 +83,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
 
   useEffect(() => {
-    setMode(initialMode === 'signup' ? 'signup' : 'login');
+    setMode(initialMode === 'signup' ? 'signup' : initialMode === 'forgot' ? 'forgot' : 'login');
   }, [initialMode]);
 
   useEffect(() => {
@@ -104,6 +107,30 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
     e.preventDefault();
     setError(null);
     setInfo(null);
+    if (mode === 'forgot') {
+      if (!email.trim() || !/\S+@\S+\.\S+/.test(email.trim())) {
+        setError('Please enter a valid registered email address.');
+        return;
+      }
+      if (!onPasswordReset) {
+        setError('Password reset service unavailable right now.');
+        return;
+      }
+      setResetBusy(true);
+      try {
+        const err = await onPasswordReset(email.trim());
+        if (err) {
+          setError(err);
+        } else {
+          setInfo(
+            `Password reset link sent to ${email.trim()}. Check Inbox & Spam folder, then log in with your new password.`
+          );
+        }
+      } finally {
+        setResetBusy(false);
+      }
+      return;
+    }
     if (!email.trim() || !password) {
       setError('Please enter both email address and password.');
       return;
@@ -220,76 +247,100 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
 
         <div className="relative z-10 oe-theme-card w-full max-w-md bg-[#060d1b] border border-sky-400/30 rounded-xl p-6 sm:p-7 space-y-5 shadow-[0_20px_50px_-15px_rgba(2,132,199,0.3)]">
           {/* Login / Register Mode Switch */}
-          <div className="grid grid-cols-2 p-1 rounded-lg bg-[#030a17] border border-sky-400/20">
+          {mode !== 'forgot' ? (
+            <div className="grid grid-cols-2 p-1 rounded-lg bg-[#030a17] border border-sky-400/20">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
+                  mode === 'signup'
+                    ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setError(null);
+                setInfo(null);
               }}
-              className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
             >
-              Log In
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Log In
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`py-2 text-xs font-bold rounded-md transition-all cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-gradient-to-r from-[#0284C7] to-[#6366F1] text-white shadow-md'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
+          )}
 
           <div className="space-y-1">
             <h1 className="font-display text-2xl font-extrabold text-white dark:text-white">
-              {mode === 'signup' ? 'Create Your Account' : 'Welcome Back'}
+              {mode === 'signup'
+                ? 'Create Your Account'
+                : mode === 'forgot'
+                ? 'Reset Your Password'
+                : 'Welcome Back'}
             </h1>
             <p className="text-xs text-slate-300 dark:text-slate-400">
-              Sign in with Google or Email &amp; Password to sync your OnlineEarning wallet.
+              {mode === 'forgot'
+                ? 'Enter your registered email address and we will email a secure Firebase password reset link.'
+                : 'Sign in with Google or Email & Password to sync your OnlineEarning wallet.'}
             </p>
           </div>
 
           {/* Auth Method Tabs */}
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                { id: 'google', label: 'Google', icon: KeyRound },
-                { id: 'email', label: 'Email', icon: Mail },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setMethod(item.id);
-                    setError(null);
-                    setInfo(null);
-                  }}
-                  className={`h-9 rounded border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    method === item.id
-                      ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                      : 'bg-[#030a17] border-sky-400/25 text-slate-200'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {mode !== 'forgot' && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'google', label: 'Google', icon: KeyRound },
+                  { id: 'email', label: 'Email', icon: Mail },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMethod(item.id);
+                      setError(null);
+                      setInfo(null);
+                    }}
+                    className={`h-9 rounded border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      method === item.id
+                        ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                        : 'bg-[#030a17] border-sky-400/25 text-slate-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {error && (
             <div className="p-3 rounded bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-700/50 text-xs font-semibold text-rose-700 dark:text-rose-300">
@@ -321,30 +372,46 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
             </label>
           )}
 
-          {method === 'google' && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogleClick}
-              className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-[#060d1b] dark:hover:bg-[#030a17] text-white dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-              </svg>
-              <span>
-                {busy
-                  ? 'Connecting to Google...'
-                  : mode === 'signup'
-                  ? 'Register with Google'
-                  : 'Continue with Google'}
-              </span>
-            </button>
+          {method === 'google' && mode !== 'forgot' && (
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleGoogleClick}
+                className="w-full h-11 px-4 rounded bg-[#09090B] hover:bg-slate-800 dark:bg-[#060d1b] dark:hover:bg-[#030a17] text-white dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-3 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                </svg>
+                <span>
+                  {busy
+                    ? 'Connecting to Google...'
+                    : mode === 'signup'
+                    ? 'Register with Google'
+                    : 'Continue with Google'}
+                </span>
+              </button>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMethod('email');
+                    setMode('forgot');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className="w-full text-center text-xs font-semibold text-sky-400 hover:text-sky-300 cursor-pointer py-1"
+                >
+                  Forgot Email Password? Reset via Email Link →
+                </button>
+              )}
+            </div>
           )}
 
-          {method === 'email' && (
+          {(method === 'email' || mode === 'forgot') && (
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               {mode === 'signup' && (
                 <label className="block space-y-1">
@@ -370,58 +437,81 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({
                   className="w-full h-10 px-3 rounded bg-[#030a17] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 text-sm"
                 />
               </label>
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold">Password</span>
-                <div className="relative">
-                  <input
-                    required
-                    type={showPass ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter password"
-                    className="w-full h-10 pl-3 pr-10 rounded bg-[#030a17] border border-sky-400/25 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    aria-label={showPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
-                  >
-                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </label>
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setRememberMe(checked);
-                    try {
-                      if (checked) {
-                        localStorage.setItem('oe_remember_checked', '1');
-                        localStorage.setItem('oe_remember_email', email);
-                        localStorage.setItem('oe_remember_pass', password);
-                      } else {
-                        localStorage.removeItem('oe_remember_checked');
-                        localStorage.removeItem('oe_remember_email');
-                        localStorage.removeItem('oe_remember_pass');
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className="w-4 h-4 rounded border-sky-400/40 accent-[#0284C7] cursor-pointer"
-                />
-                <span>Remember me (save details for 1-click login)</span>
-              </label>
+              {mode !== 'forgot' && (
+                <>
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">Password</span>
+                      {mode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode('forgot');
+                            setError(null);
+                            setInfo(null);
+                          }}
+                          className="text-xs font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
+                        >
+                          Forgot Password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        required
+                        type={showPass ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter password"
+                        className="w-full h-10 pl-3 pr-10 rounded bg-[#030a17] border border-sky-400/25 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((v) => !v)}
+                        aria-label={showPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setRememberMe(checked);
+                        try {
+                          if (checked) {
+                            localStorage.setItem('oe_remember_checked', '1');
+                            localStorage.setItem('oe_remember_email', email);
+                            localStorage.setItem('oe_remember_pass', password);
+                          } else {
+                            localStorage.removeItem('oe_remember_checked');
+                            localStorage.removeItem('oe_remember_email');
+                            localStorage.removeItem('oe_remember_pass');
+                          }
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-sky-400/40 accent-[#0284C7] cursor-pointer"
+                    />
+                    <span>Remember me (save details for 1-click login)</span>
+                  </label>
+                </>
+              )}
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || resetBusy}
                 className="w-full h-11 rounded-lg bg-gradient-to-r from-[#F43F5E] via-[#EC4899] to-[#8B5CF6] hover:opacity-95 text-white text-sm font-bold cursor-pointer disabled:opacity-60 shadow-lg"
               >
-                {busy
+                {mode === 'forgot'
+                  ? resetBusy
+                    ? 'Sending Reset Link...'
+                    : 'Send Password Reset Link →'
+                  : busy
                   ? 'Please wait...'
                   : mode === 'signup'
                   ? 'Create Account →'
