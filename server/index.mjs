@@ -47,12 +47,18 @@ import {
   verifyUserJoinedBoth,
 } from './telegramBot.mjs';
 import {
+  cancelTelegramEmailTaskSession,
   createBindCodeForUser,
   getActiveBindCodeForUid,
+  getBindingByTelegramId,
   getBindingByUid,
   markTelegramBindBonusCredited,
+  performTelegramDailyCheckIn,
+  startTelegramEmailTaskSession,
+  submitTelegramEmailTask,
   unbindTelegramAccount,
   verifyFirebaseIdToken,
+  verifyTelegramWebAppInitData,
 } from './telegramSecurity.mjs';
 
 const app = express();
@@ -1128,6 +1134,133 @@ app.post('/api/telegram/admin/mark-bonus-credited', requireApiKey, (req, res) =>
   if (!binding) return res.status(404).json({ ok: false, error: 'Binding not found' });
   writeDb(db);
   return res.json({ ok: true, binding });
+});
+
+/* ── Telegram Mini App (`/tg-app`) Verified Bootstrap & Task Endpoints ── */
+async function authenticateMiniAppCaller(req) {
+  const db = readDb();
+  const idToken = String(req.body?.idToken || '').trim();
+  const initData = String(req.body?.initData || '').trim();
+  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || db.telegramConfig?.botToken || '').trim();
+
+  if (idToken) {
+    const fb = await verifyFirebaseIdToken(idToken);
+    if (fb.ok) {
+      return { ok: true, authSource: 'firebase', uid: fb.uid, email: fb.email, binding: getBindingByUid(db, fb.uid), db };
+    }
+  }
+  if (initData && botToken) {
+    const tgAuth = verifyTelegramWebAppInitData(initData, botToken);
+    if (tgAuth.ok) {
+      const binding = getBindingByTelegramId(db, tgAuth.tgUser.id);
+      return {
+        ok: true,
+        authSource: 'telegram_webapp',
+        tgUser: tgAuth.tgUser,
+        uid: binding?.uid || null,
+        binding,
+        db,
+      };
+    }
+    return tgAuth;
+  }
+  return { ok: false, code: 401, error: 'Sign in with OnlineEarning or launch from Telegram Bot Mini App.' };
+}
+
+app.post('/api/tg-app/bootstrap', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) {
+    return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  }
+  const { db, uid, binding, tgUser } = caller;
+  const streak = uid ? (db.streakProfiles || []).find((s) => s.uid === uid) || null : null;
+  const botSubmissions = uid
+    ? (db.telegramEmailSubmissions || []).filter((s) => String(s.uid) === String(uid)).slice(0, 30)
+    : [];
+  const activeEmailSession = uid
+    ? (db.telegramEmailSessions || []).find(
+        (s) => String(s.uid) === String(uid) && !s.submitted && Number(s.expiresAtMs || 0) > Date.now()
+      ) || null
+    : null;
+  const recentOrders = uid
+    ? (db.orders || [])
+        .filter((o) => String(o.metadata?.userId || o.metadata?.buyerUid || '') === String(uid))
+        .slice(0, 12)
+    : [];
+  const snap = await getTelegramStatusSnapshot({ refreshChats: false });
+
+  return res.json({
+    ok: true,
+    authSource: caller.authSource,
+    uid,
+    tgUser: tgUser || null,
+    bound: Boolean(binding),
+    binding,
+    botUsername: snap.bot?.username || 'onlineearning_cv_bot',
+    channelUrl: snap.channelUrl,
+    groupUrl: snap.groupUrl,
+    streak,
+    botSubmissions,
+    activeEmailSession,
+    recentOrders,
+  });
+});
+
+app.post('/api/tg-app/checkin', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  if (!caller.binding?.uid) {
+    return res.status(403).json({ ok: false, error: 'Account binding required first.' });
+  }
+  const chk = performTelegramDailyCheckIn(caller.db, {
+    telegramUserId: caller.binding.telegramUserId,
+    binding: caller.binding,
+    dateKey: req.body?.dateKey,
+  });
+  writeDb(caller.db);
+  return res.json(chk);
+});
+
+app.post('/api/tg-app/gmail/start', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  if (!caller.binding?.uid) {
+    return res.status(403).json({ ok: false, error: 'Bind Telegram Bot first to start Gmail task.' });
+  }
+  const ses = startTelegramEmailTaskSession(caller.db, {
+    telegramUserId: caller.binding.telegramUserId,
+    binding: caller.binding,
+    forceNew: Boolean(req.body?.forceNew),
+  });
+  writeDb(caller.db);
+  return res.status(ses.ok ? 200 : ses.code || 400).json(ses);
+});
+
+app.post('/api/tg-app/gmail/cancel', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  if (!caller.binding?.uid) return res.json({ ok: true, cancelledCount: 0 });
+  const r = cancelTelegramEmailTaskSession(caller.db, {
+    telegramUserId: caller.binding.telegramUserId,
+    uid: caller.binding.uid,
+  });
+  writeDb(caller.db);
+  return res.json(r);
+});
+
+app.post('/api/tg-app/gmail/submit', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  if (!caller.binding?.uid) {
+    return res.status(403).json({ ok: false, error: 'Bind Telegram Bot first to submit Gmail task.' });
+  }
+  const subRes = submitTelegramEmailTask(caller.db, {
+    telegramUserId: caller.binding.telegramUserId,
+    binding: caller.binding,
+    customEmail: req.body?.customEmail,
+  });
+  writeDb(caller.db);
+  return res.status(subRes.ok ? 200 : subRes.code || 400).json(subRes);
 });
 
 app.post('/api/telegram/webhook', async (req, res) => {

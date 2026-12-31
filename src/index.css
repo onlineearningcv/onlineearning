@@ -279,6 +279,61 @@ input::placeholder, textarea::placeholder {
     pointer-events: none;
   }
 
+  /* Vibrant Neon Dark-Glass Pills & Mini App Surfaces (inspired by Telegram Bot UI) */
+  .oe-neon-shell {
+    background:
+      radial-gradient(circle at 15% 12%, rgba(14, 165, 233, 0.24), transparent 42%),
+      radial-gradient(circle at 88% 18%, rgba(139, 92, 246, 0.22), transparent 40%),
+      radial-gradient(circle at 50% 92%, rgba(16, 185, 129, 0.16), transparent 45%),
+      #040b1d;
+  }
+  .oe-neon-panel {
+    background: linear-gradient(160deg, rgba(13, 28, 63, 0.88), rgba(6, 15, 36, 0.94));
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    box-shadow: 0 12px 32px -14px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .oe-neon-pill {
+    transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  .oe-neon-pill:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.08);
+  }
+  .oe-neon-pill:active {
+    transform: translateY(0px) scale(0.99);
+  }
+  .oe-neon-pill-blue {
+    background: linear-gradient(135deg, #0b3a82 0%, #1d4ed8 52%, #0284c7 100%);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    box-shadow: 0 8px 22px -10px rgba(37, 99, 235, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  .oe-neon-pill-cyan {
+    background: linear-gradient(135deg, #0c4a6e 0%, #0284c7 52%, #06b6d4 100%);
+    border: 1px solid rgba(34, 211, 238, 0.55);
+    box-shadow: 0 8px 22px -10px rgba(6, 182, 212, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  .oe-neon-pill-green {
+    background: linear-gradient(135deg, #064e3b 0%, #059669 55%, #10b981 100%);
+    border: 1px solid rgba(52, 211, 153, 0.6);
+    box-shadow: 0 8px 22px -10px rgba(16, 185, 129, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+  .oe-neon-pill-purple {
+    background: linear-gradient(135deg, #4c1d95 0%, #7c3aed 50%, #2563eb 100%);
+    border: 1px solid rgba(167, 139, 250, 0.6);
+    box-shadow: 0 8px 22px -10px rgba(124, 58, 237, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  .oe-neon-pill-amber {
+    background: linear-gradient(135deg, #78350f 0%, #d97706 52%, #f59e0b 100%);
+    border: 1px solid rgba(251, 191, 36, 0.6);
+    box-shadow: 0 8px 22px -10px rgba(245, 158, 11, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+  .oe-neon-pill-rose {
+    background: linear-gradient(135deg, #881337 0%, #e11d48 55%, #f43f5e 100%);
+    border: 1px solid rgba(251, 113, 133, 0.6);
+    box-shadow: 0 8px 22px -10px rgba(225, 29, 72, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;

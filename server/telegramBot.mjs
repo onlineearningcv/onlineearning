@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { readDb, writeDb } from './store.mjs';
 import {
   BOT_BIND_BONUS_INR,
+  cancelTelegramEmailTaskSession,
   getBindingByTelegramId,
   performTelegramDailyCheckIn,
   redeemBindCodeInBot,
@@ -460,24 +461,47 @@ function buildJoinButtons({ channelUrl, groupUrl, hasPendingCode = false }) {
   };
 }
 
-function buildPostVerifyKeyboard(binding) {
+const DEFAULT_MINI_APP_BASE = 'https://onlineearning-portal.onrender.com';
+
+function resolveMiniAppUrl(cfg = null) {
+  const base = String(
+    cfg?.publicUrl || process.env.PUBLIC_GATEWAY_URL || process.env.RENDER_EXTERNAL_URL || DEFAULT_MINI_APP_BASE
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  return `${base}/tg-app`;
+}
+
+function buildPostVerifyKeyboard(binding, cfg = null) {
+  const miniAppUrl = resolveMiniAppUrl(cfg);
   if (!binding) {
     return {
       inline_keyboard: [
         [{ text: '🚀 Join Bot from Website to Claim ₹5', url: 'https://onlineearning.cv/dashboard' }],
+        [{ text: '✨ Open OnlineEarning Mini App', web_app: { url: miniAppUrl } }],
         [{ text: '✅ My Verification Status', callback_data: 'tg_my_status' }],
       ],
     };
   }
   return {
     inline_keyboard: [
+      [{ text: '🚀 Open Mini App (Withdraw & Colorful Hub)', web_app: { url: miniAppUrl } }],
       [
-        { text: '📅 Daily Check-In (Streak)', callback_data: 'tg_daily_checkin' },
-        { text: '📧 Email (Gmail) Task', callback_data: 'tg_email_task' },
+        { text: '📧 Register an Account', callback_data: 'tg_email_task' },
+        { text: '💳 My Accounts', callback_data: 'tg_my_accounts_0' },
       ],
       [
-        { text: '🔒 Account & ₹5 Bonus Status', callback_data: 'tg_my_status' },
-        { text: '🌐 Open Wallet', url: 'https://onlineearning.cv/dashboard' },
+        { text: '💰 Balance & Withdraw', callback_data: 'tg_balance' },
+        { text: '📣 Referrals', callback_data: 'tg_referrals' },
+      ],
+      [{ text: '🎁 Rewards & Daily Check-In (+₹5)', callback_data: 'tg_daily_checkin' }],
+      [
+        { text: '🛍️ Upgrade to Buyer', callback_data: 'tg_buyer_store' },
+        { text: '💳 Receive Payment', callback_data: 'tg_payment_receive' },
+      ],
+      [
+        { text: '⚙️ Settings & Status', callback_data: 'tg_my_status' },
+        { text: '❓ Help & FAQ', callback_data: 'tg_help' },
       ],
     ],
   };
@@ -565,21 +589,27 @@ function formatEmailTaskHtml(session, justCreated = true) {
   const waitLeft = Math.max(0, 60 - Math.floor((Date.now() - Number(session.startedAtMs || 0)) / 1000));
   const waitNote =
     waitLeft > 0
-      ? `⏳ <b>Security Timer (${waitLeft}s left):</b> Gmail account create karne ke baad hi Submit button dabaiye.`
-      : '✅ <b>Security Timer Complete!</b> Ab aap turant niche Submit button daba sakte hain.';
+      ? `⏳ <b>Security Timer (${waitLeft}s left):</b> Upar diya exact data use karke Gmail banayein, fir <b>✅ Done</b> dabayein.`
+      : '✅ <b>Security Timer Complete!</b> Ab aap <b>✅ Done (Submit)</b> button daba sakte hain.';
+
+  const parts = String(session.fullName || 'Member User').trim().split(/\s+/);
+  const firstName = parts[0] || 'Member';
+  const lastName = parts.slice(1).join(' ') || 'Kumar';
 
   return [
-    `<b>📧 Fresh Gmail Task (Telegram Bot)</b>`,
-    justCreated ? 'Naya verified identity profile generated (tap to copy):' : 'Aapka active Gmail profile:',
+    `<b>📧 Register Account (Fresh Gmail Task)</b>`,
+    `💰 <b>Get from ₹14 to ₹35</b> (Pending Admin Review)`,
+    justCreated ? '<blockquote>Tap any field below to copy cleanly:</blockquote>' : '<blockquote>Active Gmail profile:</blockquote>',
     '',
-    `👤 Full Name: <code>${escapeHtml(session.fullName)}</code>`,
-    `🎂 DOB (Year 2000): <code>${escapeHtml(session.dob)}</code>`,
-    `✉️ Gmail ID: <code>${escapeHtml(session.suggestedEmail)}</code>`,
-    `🔑 Password: <code>${escapeHtml(session.password)}</code>`,
-    `💰 Reward: <b>₹${Number(session.rewardAmount || 14)}</b> (Pending Admin Review)`,
+    `👤 First Name : <code>${escapeHtml(firstName)}</code>`,
+    `👥 Last Name  : <code>${escapeHtml(lastName)}</code>`,
+    `✉️ Gmail ID   : <code>${escapeHtml(session.suggestedEmail)}</code>`,
+    `🎂 DOB (2000) : <code>${escapeHtml(session.dob)}</code>`,
+    `🔑 Password   : <code>${escapeHtml(session.password)}</code>`,
     '',
+    `⚠️ <b>Be sure to use the specified data, otherwise the account will not be paid.</b>`,
     waitNote,
-    '<i>Agar aapne koi aur Gmail ID banaya hai toh bhejein: /submit_gmail your@gmail.com</i>',
+    '<i>Custom Gmail? Send /submit_gmail your@gmail.com</i>',
   ].join('\n');
 }
 
@@ -811,10 +841,14 @@ export async function handleTelegramUpdate(
           reply_markup: {
             inline_keyboard: [
               [
-                { text: '📤 Submit This Gmail (After 60s)', callback_data: 'tg_email_submit' },
-                { text: '🔄 New Identity', callback_data: 'tg_email_new' },
+                { text: '✅ Done (Submit After 60s)', callback_data: 'tg_email_submit' },
+                { text: '🚫 Cancel Task', callback_data: 'tg_email_cancel' },
               ],
-              [{ text: '◀️ Back to Bot Menu', callback_data: 'tg_my_status' }],
+              [
+                { text: '🔄 New Identity', callback_data: 'tg_email_new' },
+                { text: '❓ How to Create?', callback_data: 'tg_faq_gmail' },
+              ],
+              [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
             ],
           },
         },
@@ -1161,16 +1195,194 @@ export async function handleTelegramUpdate(
             reply_markup: {
               inline_keyboard: [
                 [
-                  { text: '📤 Submit This Gmail (After 60s)', callback_data: 'tg_email_submit' },
-                  { text: '🔄 New Identity', callback_data: 'tg_email_new' },
+                  { text: '✅ Done (Submit After 60s)', callback_data: 'tg_email_submit' },
+                  { text: '🚫 Cancel Task', callback_data: 'tg_email_cancel' },
                 ],
-                [{ text: '◀️ Back to Bot Menu', callback_data: 'tg_my_status' }],
+                [
+                  { text: '🔄 New Identity', callback_data: 'tg_email_new' },
+                  { text: '❓ How to Create?', callback_data: 'tg_faq_gmail' },
+                ],
+                [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
               ],
             },
           },
           fetchImpl
         );
         return { ok: true, handled: data };
+      }
+
+      if (data === 'tg_email_cancel') {
+        if (binding?.uid) {
+          cancelTelegramEmailTaskSession(activeDb, { telegramUserId: fromUser.id, uid: binding.uid });
+          if (!db) writeDb(activeDb);
+        }
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id, text: 'Task cancelled.' }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: '🚫 <b>Gmail Task Cancelled.</b>\nNiche menu se koi aur option chunein:',
+            reply_markup: buildPostVerifyKeyboard(binding, cfg),
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_email_cancel' };
+      }
+
+      if (data.startsWith('tg_my_accounts_')) {
+        const page = Math.max(0, Number(data.replace('tg_my_accounts_', '')) || 0);
+        const allSubs = (activeDb.telegramEmailSubmissions || []).filter((s) =>
+          binding?.uid ? String(s.uid) === String(binding.uid) : String(s.telegramUserId) === String(fromUser.id)
+        );
+        const perPage = 5;
+        const totalPages = Math.max(1, Math.ceil(allSubs.length / perPage));
+        const safePage = Math.min(page, totalPages - 1);
+        const slice = allSubs.slice(safePage * perPage, safePage * perPage + perPage);
+        const listLines =
+          slice.length === 0
+            ? ['<i>Abhi tak bot se koi Gmail account submit nahi hua hai.</i>']
+            : slice.map((s) => {
+                const dot = s.status === 'Approved' ? '🟢' : s.status === 'Rejected' ? '🔴' : '🟡';
+                return `${dot} <code>${escapeHtml(s.submittedEmail)}</code>\n   <i>${escapeHtml(s.status)} • ₹${s.amount} • ${escapeHtml(String(s.createdAt || '').slice(0, 10))}</i>`;
+              });
+
+        const navRow = [];
+        if (safePage > 0) navRow.push({ text: '⬅️ Prev', callback_data: `tg_my_accounts_${safePage - 1}` });
+        navRow.push({ text: `${safePage + 1}/${totalPages}`, callback_data: 'tg_noop' });
+        if (safePage + 1 < totalPages) navRow.push({ text: 'Next ➡️', callback_data: `tg_my_accounts_${safePage + 1}` });
+
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: [`👥 <b>My Accounts (Submitted Gmails)</b>`, `You have <b>${allSubs.length}</b> bot Gmail submissions:`, '', ...listLines].join('\n'),
+            reply_markup: {
+              inline_keyboard: [navRow, [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }]],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_my_accounts' };
+      }
+
+      if (data === 'tg_balance') {
+        const mySubs = (activeDb.telegramEmailSubmissions || []).filter((s) =>
+          binding?.uid ? String(s.uid) === String(binding.uid) : false
+        );
+        const pendingAmt = mySubs.filter((s) => s.status === 'Pending').reduce((a, b) => a + Number(b.amount || 0), 0);
+        const miniUrl = `${resolveMiniAppUrl(cfg)}?tab=withdraw`;
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: [
+              `💼 <b>Balance &amp; Instant Withdraw Mini App</b>`,
+              '',
+              `<blockquote>🎁 <b>TG Bind Bonus:</b> ₹${BOT_BIND_BONUS_INR} (${binding?.bonusStatus === 'Credited' ? 'Credited ✅' : 'Auto-Sync ⚡'})\n⏳ <b>Bot Gmail On Hold:</b> ₹${pendingAmt} (${mySubs.length} submitted)\nℹ️ Hold balance admin verification ke baad Wallet Available balance me jud jata hai.</blockquote>`,
+              `Bank Withdrawal (` + '₹25 / ₹50 / ₹75 / ₹100 / >₹100' + ` + 25% Tax Shield) ke liye niche colorful Mini App kholein:`,
+            ].join('\n'),
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '💸 Open Withdraw Mini App ↗', web_app: { url: miniUrl } }],
+                [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
+              ],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_balance' };
+      }
+
+      if (data === 'tg_referrals') {
+        const miniUrl = `${resolveMiniAppUrl(cfg)}?tab=referrals`;
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: [
+              `👑 <b>My Referrals &amp; Spin Rewards</b>`,
+              '',
+              `<blockquote>📣 Share your Website Invite Link! Jab friend signup &amp; login karta hai:\n• <b>₹2 Referral Bonus</b> (3-Level Tree verify ke baad withdrawable)\n• <b>+1 Extra Spin</b> (20 valid referrals = <b>₹100 Spin Collection</b> unlock!)</blockquote>`,
+              `🌐 Referral link dekhne aur share karne ke liye niche click karein:`,
+            ].join('\n'),
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '🚀 Open Referrals Mini App ↗', web_app: { url: miniUrl } }],
+                [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
+              ],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_referrals' };
+      }
+
+      if (data === 'tg_buyer_store' || data === 'tg_payment_receive') {
+        const isReceive = data === 'tg_payment_receive';
+        const miniUrl = `${resolveMiniAppUrl(cfg)}?tab=buyer_pay`;
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: isReceive
+              ? `💳 <b>Instant Payment Receive (FamPay UPI QR)</b>\n\nLive QR code banakar payment receive karein aur 2-minute auto-verify + cryptographically signed receipt payein!`
+              : `🛍️ <b>Upgrade to Buyer (₹15) &amp; Gmail Store</b>\n\n12-Digit Security PIN banayein, ₹15 FamPay Auto-Verify payment karein aur ₹25/Gmail par verified Gmails purchase karein!`,
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: isReceive ? '💳 Open Payment Receive Mini App ↗' : '🛍️ Open Buyer Upgrade Mini App ↗', web_app: { url: miniUrl } }],
+                [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
+              ],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_buyer_or_payment' };
+      }
+
+      if (data === 'tg_help' || data.startsWith('tg_faq_')) {
+        const faqAnswers = {
+          tg_faq_hold: '⏳ <b>What is a Hold?</b>\nNayi Gmail submission pehle Pending/Hold me rehti hai. Admin moderation verify hone par balance turant Available wallet me aa jata hai.',
+          tg_faq_sms: '📱 <b>Avoid SMS Verification:</b>\nHar baar diya gaya fresh name, DOB (2000), aur strong password clean IP/network par (bina VPN ke) register karein.',
+          tg_faq_gmail: '✅ <b>How to Register Safely:</b>\n1. Diye gaye First/Last Name & Email use karein\n2. 60 seconds wait karke account properly finish karein\n3. Duplicate Gmail ya VPN bilkul use na karein.',
+          tg_faq_ref: '🎁 <b>Referral &amp; Bonus Program:</b>\n• Per verified friend: ₹2 + 1 Extra Spin\n• 20 valid referrals par ₹100 Spin Rewards collect kar sakte hain\n• Bot Join &amp; Auto-Bind par +₹5 instant bonus milta hai!',
+        };
+        const faqKey = data !== 'tg_help' ? data : '';
+        await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          {
+            chat_id: fromUser.id,
+            parse_mode: 'HTML',
+            text: faqAnswers[faqKey] || '❓ <b>Most Common Questions</b>\nNiche koi bhi sawaal chunein:',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '⏳ What is a hold?', callback_data: 'tg_faq_hold' }],
+                [{ text: '📱 How to avoid SMS confirmation?', callback_data: 'tg_faq_sms' }],
+                [{ text: '📧 How to create account cleanly?', callback_data: 'tg_faq_gmail' }],
+                [{ text: '🎁 How does the referral program work?', callback_data: 'tg_faq_ref' }],
+                [{ text: '🚀 Open Mini App Help & Support ↗', web_app: { url: `${resolveMiniAppUrl(cfg)}?tab=help` } }],
+                [{ text: '⬅️ Back to Menu', callback_data: 'tg_my_status' }],
+              ],
+            },
+          },
+          fetchImpl
+        );
+        return { ok: true, handled: 'callback_help_faq' };
       }
 
       if (data === 'tg_email_submit') {
@@ -1287,21 +1499,37 @@ export async function syncTelegramBotTransport({ fetchImpl = globalThis.fetch } 
   botRuntime.lastSyncAt = new Date().toISOString();
   botRuntime.lastError = null;
 
-  // Register Telegram bottom-left command menu cleanly
+  // Register Telegram bottom-left command menu + WebApp Menu Button cleanly
+  const miniAppUrl = resolveMiniAppUrl(cfg);
   void callTelegramApi(
     cfg.botToken,
     'setMyCommands',
     {
       commands: [
-        { command: 'start', description: '🚀 Bot Menu & Join Verification (+₹5 Bonus)' },
+        { command: 'start', description: '🚀 Colorful Menu & Verification (+₹5 Bonus)' },
         { command: 'checkin', description: '📅 Daily Check-In (30-Day Streak)' },
-        { command: 'gmail', description: '📧 Fresh Email (Gmail) Task' },
+        { command: 'gmail', description: '📧 Register Gmail Task (₹14-₹35)' },
         { command: 'status', description: '🔒 Account Bind & ₹5 Bonus Status' },
         { command: 'id', description: '🆔 Check My Telegram Numeric ID' },
       ],
     },
     fetchImpl
   ).catch(() => {});
+
+  if (miniAppUrl.startsWith('https://')) {
+    void callTelegramApi(
+      cfg.botToken,
+      'setChatMenuButton',
+      {
+        menu_button: {
+          type: 'web_app',
+          text: '🚀 Mini App',
+          web_app: { url: miniAppUrl },
+        },
+      },
+      fetchImpl
+    ).catch(() => {});
+  }
 
   const canUseWebhook =
     Boolean(cfg.publicUrl && cfg.publicUrl.startsWith('https://')) &&

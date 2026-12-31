@@ -9,7 +9,8 @@ export type AppView =
   | 'terms'
   | 'auth'
   | 'dashboard'
-  | 'admin';
+  | 'admin'
+  | 'tg_app';
 
 export type AuthMode = 'login' | 'signup' | 'forgot';
 

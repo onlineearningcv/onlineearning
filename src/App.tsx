@@ -56,6 +56,9 @@ const AuthPortal = lazy(() =>
 const Dashboard = lazy(() =>
   import('./components/Dashboard').then((m) => ({ default: m.Dashboard }))
 );
+const TelegramMiniApp = lazy(() =>
+  import('./components/TelegramMiniApp').then((m) => ({ default: m.TelegramMiniApp }))
+);
 const ProfileCompletionModal = lazy(() =>
   import('./components/ProfileCompletionModal').then((m) => ({ default: m.ProfileCompletionModal }))
 );
@@ -257,6 +260,7 @@ function viewToPath(view: AppView, authMode: AuthMode): string {
   if (view === 'auth') return authMode === 'signup' ? '/register' : '/login';
   if (view === 'dashboard') return '/dashboard';
   if (view === 'admin') return '/admin';
+  if (view === 'tg_app') return '/tg-app';
   if (view === 'landing') return '/';
   return `/${view}`;
 }
@@ -265,6 +269,7 @@ export default function App() {
   const [view, setView] = useState<AppView>(() => {
     try {
       const p = window.location.pathname.toLowerCase();
+      if (p === '/tg-app' || p === '/tg-app/') return 'tg_app';
       if (p === '/admin' || p === '/admin/') return 'admin';
       if (p === '/login' || p === '/register') return 'auth';
     } catch {
@@ -2504,6 +2509,31 @@ export default function App() {
             onSaveProfile={handleSaveProfile}
             onChangePassword={handleChangePasswordOnly}
             onMarkMobileVerified={handleMarkMobileVerified}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {view === 'tg_app' && (
+        <Suspense fallback={<PortalViewFallback />}>
+          <TelegramMiniApp
+            user={hydratedUser}
+            authReady={authReady}
+            submissions={submissions}
+            withdrawals={withdrawals}
+            referrals={referrals}
+            buyerProfile={buyerProfile}
+            buyerStoreConfig={buyerStoreConfig}
+            streakState={streakState}
+            onCheckInStreakToday={handleCheckInStreakToday}
+            onSavePayment={handleSavePayment}
+            onRequestWithdrawal={handleRequestWithdrawal}
+            onRequestBuyerUpgrade={handleRequestBuyerUpgrade}
+            onRecordPaymentTxn={handleRecordPaymentTxn}
+            onBotDataSynced={handleBotDataSynced}
+            onGoWebDashboard={() =>
+              navigateWithHistory(hydratedUser ? 'dashboard' : 'auth', 'login')
+            }
             onToast={showToast}
           />
         </Suspense>

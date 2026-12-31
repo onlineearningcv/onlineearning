@@ -624,3 +624,69 @@ export function performTelegramDailyCheckIn(
     streak: streakRes.streak,
   };
 }
+
+export function cancelTelegramEmailTaskSession(db, { telegramUserId, uid }) {
+  ensureSecurityCollections(db);
+  let cancelledCount = 0;
+  for (const s of db.telegramEmailSessions) {
+    if (String(s.telegramUserId) === String(telegramUserId) && String(s.uid) === String(uid) && !s.submitted) {
+      s.submitted = true;
+      s.cancelled = true;
+      cancelledCount += 1;
+    }
+  }
+  return { ok: true, cancelledCount };
+}
+
+/**
+ * Verifies official Telegram Mini App WebApp.initData using HMAC-SHA256("WebAppData", botToken).
+ */
+export function verifyTelegramWebAppInitData(rawInitData, botToken, nowSec = Math.floor(Date.now() / 1000)) {
+  const cleanInit = String(rawInitData || '').trim();
+  const cleanToken = String(botToken || '').trim();
+  if (!cleanInit || !cleanToken) {
+    return { ok: false, code: 401, error: 'Missing Telegram WebApp initData or bot token.' };
+  }
+
+  try {
+    const params = new URLSearchParams(cleanInit);
+    const receivedHash = params.get('hash');
+    if (!receivedHash) {
+      return { ok: false, code: 401, error: 'Missing Telegram WebApp hash.' };
+    }
+    const authDate = Number(params.get('auth_date') || 0);
+    if (!authDate || nowSec - authDate > 86400) {
+      return { ok: false, code: 401, error: 'Expired Telegram Mini App session. Reopen from Telegram Bot.' };
+    }
+
+    const pairs = [];
+    for (const [k, v] of params.entries()) {
+      if (k !== 'hash') pairs.push(`${k}=${v}`);
+    }
+    pairs.sort();
+    const dataCheckString = pairs.join('\n');
+
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(cleanToken).digest();
+    const computedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+    const a = Buffer.from(computedHash, 'hex');
+    const b = Buffer.from(String(receivedHash).trim().toLowerCase(), 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, code: 403, error: 'Invalid Telegram Mini App signature.' };
+    }
+
+    let tgUser = null;
+    try {
+      const uJson = params.get('user');
+      if (uJson) tgUser = JSON.parse(uJson);
+    } catch {
+      tgUser = null;
+    }
+    if (!tgUser?.id) {
+      return { ok: false, code: 400, error: 'Telegram WebApp user payload missing.' };
+    }
+    return { ok: true, tgUser, authDate };
+  } catch {
+    return { ok: false, code: 400, error: 'Malformed Telegram WebApp initData.' };
+  }
+}

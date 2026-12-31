@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { auth } from '../firebase';
-import type { TaskSubmission, UserAccount } from '../types';
+import type { DashboardTab, TaskSubmission, UserAccount } from '../types';
 import type { StreakState } from '../utils/spinAndStreak';
 
 export interface TelegramBindingInfo {
@@ -60,6 +60,7 @@ interface TelegramBindCardProps {
   user: UserAccount;
   gatewayUrl?: string;
   existingSubmissions?: TaskSubmission[];
+  onNavigateTab?: (tab: DashboardTab) => void;
   onBotDataSynced?: (payload: {
     binding?: TelegramBindingInfo | null;
     streak?: StreakState | null;
@@ -71,6 +72,7 @@ interface TelegramBindCardProps {
 export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
   user,
   gatewayUrl,
+  onNavigateTab,
   onBotDataSynced,
   onToast,
 }) => {
@@ -328,8 +330,42 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
               rel="noopener noreferrer"
               className="oe-tg-btn-shimmer px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#229ED9] via-indigo-500 to-emerald-500 text-white font-extrabold inline-flex items-center gap-2 shadow-lg shadow-emerald-500/20"
             >
-              <Bot className="w-4 h-4" /> Open @{botUsername} Tasks <ExternalLink className="w-3.5 h-3.5" />
+              <Bot className="w-4 h-4" /> Open @{botUsername} <ExternalLink className="w-3.5 h-3.5" />
             </a>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <a
+              href="/tg-app"
+              className="oe-neon-pill oe-neon-pill-blue px-4 py-2 rounded-xl text-white font-extrabold inline-flex items-center gap-1.5"
+            >
+              🚀 Open Withdraw &amp; Task Mini App
+            </a>
+            {onNavigateTab && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('wallet')}
+                  className="oe-neon-pill oe-neon-pill-green px-3.5 py-2 rounded-xl text-white font-bold cursor-pointer"
+                >
+                  💸 Withdraw Bank
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('buyer_desk')}
+                  className="oe-neon-pill oe-neon-pill-amber px-3.5 py-2 rounded-xl text-white font-bold cursor-pointer"
+                >
+                  🛍️ Upgrade to Buyer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('payments')}
+                  className="oe-neon-pill oe-neon-pill-purple px-3.5 py-2 rounded-xl text-white font-bold cursor-pointer"
+                >
+                  💳 Receive Payment QR
+                </button>
+              </>
+            )}
           </div>
 
           <div className="grid sm:grid-cols-2 gap-2.5 pt-2 border-t border-sky-400/15">
@@ -404,6 +440,12 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
                 Open @{botUsername} Directly <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
+            <a
+              href="/tg-app"
+              className="oe-neon-pill oe-neon-pill-purple px-4 py-3 rounded-xl text-white font-extrabold inline-flex items-center gap-1.5"
+            >
+              🚀 Open Mini App (Withdraw / Store / Pay)
+            </a>
           </div>
 
           {awaitingBotReturn && (

@@ -651,9 +651,83 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 user={user}
                 gatewayUrl={props.buyerStoreConfig?.gatewayUrl}
                 existingSubmissions={submissions}
+                onNavigateTab={setTab}
                 onBotDataSynced={props.onBotDataSynced}
                 onToast={onToast}
               />
+
+              {/* Bot-Style Colourful 2x2 Quick Action Hub */}
+              <div className="oe-neon-panel rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-sm sm:text-base font-extrabold text-white">
+                    ⚡ Quick Bot-Style Menu — Choose an Option
+                  </h2>
+                  <a
+                    href="/tg-app"
+                    className="oe-neon-pill oe-neon-pill-blue px-3 py-1 rounded-full text-[11px] font-extrabold text-white"
+                  >
+                    Open Fullscreen Mini App →
+                  </a>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => openTask('smart_gmail')}
+                    className="oe-neon-pill oe-neon-pill-blue rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    📧 Register Gmail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('history')}
+                    className="oe-neon-pill oe-neon-pill-cyan rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    💳 My Accounts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('wallet')}
+                    className="oe-neon-pill oe-neon-pill-green rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    💰 Bank Withdraw
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('refer')}
+                    className="oe-neon-pill oe-neon-pill-purple rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    📣 Referrals (₹2+Spin)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('daily_streak')}
+                    className="oe-neon-pill oe-neon-pill-purple rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    🎁 Rewards &amp; Streak
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('buyer_desk')}
+                    className="oe-neon-pill oe-neon-pill-amber rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    🛍️ Upgrade to Buyer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('payments')}
+                    className="oe-neon-pill oe-neon-pill-green rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    📲 Receive Payments
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('support')}
+                    className="oe-neon-pill oe-neon-pill-cyan rounded-xl px-3 py-2.5 font-extrabold text-white text-left cursor-pointer"
+                  >
+                    ❓ Help &amp; FAQ
+                  </button>
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <GameActionCard

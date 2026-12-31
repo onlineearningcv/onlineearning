@@ -13,6 +13,7 @@ import {
   LifeBuoy,
   MessageSquareWarning,
   Printer,
+  QrCode,
   Receipt,
   RefreshCw,
   Search,
@@ -30,6 +31,7 @@ import {
   validatePaymentComplaintDraft,
 } from '../utils/paymentHelpers';
 import { BuyerRechargeFeedback } from './BuyerRechargeFeedback';
+import { PaymentReceivePanel } from './PaymentReceivePanel';
 import type {
   BuyerFeedbackEntry,
   BuyerOrderRecord,
@@ -95,6 +97,7 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
   const [search, setSearch] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
   const [showUtilities, setShowUtilities] = useState(false);
+  const [showReceiveQr, setShowReceiveQr] = useState(false);
   const [activeReceiptTxn, setActiveReceiptTxn] = useState<PaymentTransactionRecord | null>(null);
   const [gatewayVerifyLoading, setGatewayVerifyLoading] = useState(false);
   const [gatewayReceiptData, setGatewayReceiptData] = useState<Record<string, unknown> | null>(null);
@@ -379,6 +382,14 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setShowReceiveQr((v) => !v)}
+              className="px-3 py-1.5 rounded-lg oe-neon-pill-green text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              {showReceiveQr ? 'Hide Receive QR' : 'Receive Payment (QR)'}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowUtilities((v) => !v)}
               className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
             >
@@ -418,6 +429,18 @@ export const PaymentUserPortal: React.FC<PaymentUserPortalProps> = ({
           </div>
         )}
       </div>
+
+      {showReceiveQr && (
+        <PaymentReceivePanel
+          user={user}
+          buyerStoreConfig={buyerStoreConfig}
+          defaultAmount={25}
+          defaultPurpose="other"
+          defaultNote="OnlineEarning Payment Receive"
+          onRecordPaymentTxn={onRecordPaymentTxn}
+          onToast={onToast}
+        />
+      )}
 
       {showUtilities && (
         <BuyerRechargeFeedback

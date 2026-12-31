@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -20,12 +21,14 @@ const {
   verifyUserJoinedBoth,
 } = await import('../server/telegramBot.mjs');
 const {
+  cancelTelegramEmailTaskSession,
   createBindCodeForUser,
   performTelegramDailyCheckIn,
   redeemBindCodeInBot,
   startTelegramEmailTaskSession,
   submitTelegramEmailTask,
   unbindTelegramAccount,
+  verifyTelegramWebAppInitData,
 } = await import('../server/telegramSecurity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
 
@@ -566,4 +569,52 @@ test('Join Bot auto-bind reserves pending code when unverified, auto-collects â‚
   const unbindRes = unbindTelegramAccount(db, { uid: 'uid_auto_5' });
   assert.equal(unbindRes.removedCount, 1);
   assert.equal((db as Record<string, any>).telegramBindings.length, 0);
+});
+
+test('verifyTelegramWebAppInitData enforces HMAC-SHA256 signature and /api/tg-app endpoints enforce auth', async () => {
+  const token = '9171:SAMPLE_BOT_SECRET';
+  const authDate = Math.floor(Date.now() / 1000);
+  const userJson = JSON.stringify({ id: 7368123191, username: 'sunny_test', first_name: 'Sunny' });
+  const rawParams = new URLSearchParams({ auth_date: String(authDate), query_id: 'AAHx', user: userJson });
+  const pairs: string[] = [];
+  for (const [k, v] of rawParams.entries()) pairs.push(`${k}=${v}`);
+  pairs.sort();
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
+  const validHash = crypto.createHmac('sha256', secretKey).update(pairs.join('\n')).digest('hex');
+  rawParams.set('hash', validHash);
+
+  const okInit = verifyTelegramWebAppInitData(rawParams.toString(), token, authDate + 10);
+  assert.equal(okInit.ok, true);
+  assert.equal(okInit.tgUser?.id, 7368123191);
+
+  rawParams.set('hash', '0'.repeat(64));
+  const badHash = verifyTelegramWebAppInitData(rawParams.toString(), token, authDate + 10);
+  assert.equal(badHash.ok, false);
+  assert.equal(badHash.code, 403);
+
+  const db: MockDb = { telegramTesters: [], telegramVerifyLogs: [], telegramConfig: {} };
+  const ses = {
+    sessionId: 'TGEM-1',
+    telegramUserId: '7368123191',
+    uid: 'u1',
+    submitted: false,
+  };
+  (db as Record<string, any>).telegramEmailSessions = [ses];
+  const cancelRes = cancelTelegramEmailTaskSession(db, { telegramUserId: '7368123191', uid: 'u1' });
+  assert.equal(cancelRes.cancelledCount, 1);
+  assert.equal(ses.submitted, true);
+
+  const server = http.createServer(gatewayApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const bootUnauth = await fetch(`http://127.0.0.1:${port}/api/tg-app/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(bootUnauth.status, 401);
+  } finally {
+    server.close();
+  }
 });
