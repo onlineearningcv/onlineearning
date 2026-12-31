@@ -823,6 +823,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               initialSelectedTask={taskSeed}
               initialSelectedTaskId={taskSeedId}
               submitCooldownSec={props.submitCooldownSec || 0}
+              gatewayUrl={props.buyerStoreConfig?.gatewayUrl}
               onSubmitTask={props.onSubmitTask}
               onToggleSpecialBox={props.onToggleSpecialBox}
               onIncrementShare={props.onIncrementShare}

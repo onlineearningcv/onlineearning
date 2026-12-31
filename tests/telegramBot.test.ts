@@ -32,6 +32,7 @@ const {
   submitTelegramEmailTask,
   unbindTelegramAccount,
   validateAndSubmitTelegramEmailTask,
+  verifyCreatedEmailWithGuard,
   verifyTelegramWebAppInitData,
 } = await import('../server/telegramSecurity.mjs');
 const {
@@ -96,7 +97,24 @@ function makeMockTelegramFetch({
   return async (url: string | URL | Request, init: RequestInit = {}) => {
     const parsedUrl = new URL(typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url);
     const method = parsedUrl.pathname.split('/').pop() || '';
-    const body: Record<string, any> = init.body ? JSON.parse(String(init.body)) : {};
+    let body: Record<string, any> = {};
+    if (init.body) {
+      if (typeof init.body === 'string') {
+        body = JSON.parse(init.body);
+      } else if (init.body instanceof FormData) {
+        for (const [k, v] of init.body.entries()) {
+          if (k === 'reply_markup' && typeof v === 'string') {
+            try {
+              body[k] = JSON.parse(v);
+            } catch {
+              body[k] = v;
+            }
+          } else {
+            body[k] = v;
+          }
+        }
+      }
+    }
     sentCalls.push({ method, body });
 
     const reply = (payload: unknown, status = 200) =>
@@ -672,7 +690,7 @@ test('Telegram Bot keeps main menu, FAQ, referrals, rewards, buyer, and payment 
   const menuButtons = (menuMsg?.body?.reply_markup?.inline_keyboard || []).flat();
   assert.equal(menuButtons.some((b: any) => Boolean(b.web_app)), false);
   assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_balance'), true);
-  assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_buyer_store'), true);
+  assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_buyer_store'), false, 'Buyer button hidden from Bot menu when paused');
   assert.equal(menuButtons.some((b: any) => b.callback_data === 'tg_payment_receive'), true);
 
   // 2. Balance callback exposes ONLY Withdraw web_app Mini App button (/tg-app)
@@ -725,9 +743,12 @@ test('Telegram Bot keeps main menu, FAQ, referrals, rewards, buyer, and payment 
   assert.ok(recRes.order?.orderId);
   assert.equal(db.orders.length, 1);
 
-  const recMsg = sentCalls.filter((c) => c.method === 'sendMessage').at(-1);
+  const recMsg = sentCalls.filter((c) => c.method === 'sendPhoto').at(-1);
+  assert.ok(recMsg, '/receive must send QR image directly via sendPhoto in Telegram chat');
+  assert.ok(recMsg.body?.photo instanceof Blob, 'QR PNG photo attachment must be uploaded');
   const recButtons = (recMsg?.body?.reply_markup?.inline_keyboard || []).flat();
   assert.equal(recButtons.some((b: any) => Boolean(b.web_app)), false);
+  assert.equal(recButtons.some((b: any) => Boolean(b.url)), false, 'No external browser link button for QR');
   assert.equal(recButtons.some((b: any) => b.callback_data === `tg_pay_check_${recRes.order.orderId}`), true);
 
   // Mark order paid via incoming transaction and verify /utr or Check callback catches it in Bot Chat
@@ -1017,4 +1038,53 @@ test('Telegram Bot supports shorthand /bind 67A9-EA72, direct /login permanent a
   assert.equal(validRestore.ok, true);
   assert.equal(validRestore.restored, true);
   assert.equal(freshDb.telegramBindings.length, 1);
+});
+
+test('Shared Web & APK verifyCreatedEmailWithGuard and /api/email-verify/check enforce auth, dotless rule, and 4-try pause', async () => {
+  const db: Record<string, any> = {
+    emailVerifyConfig: { apiUrl: 'https://verify.test/check', apiKey: 'ema_test_shared', strictRequired: true },
+  };
+  const mockApi = (async () =>
+    new Response(JSON.stringify({ state: 'undeliverable', smtp_check: false }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch;
+
+  // Rejects dotted email before wasting API call
+  const dotFail = await verifyCreatedEmailWithGuard(db, { uid: 'uid_web_1', email: 'a.b123456@gmail.com', fetchImpl: mockApi });
+  assert.equal(dotFail.ok, false);
+  assert.equal(dotFail.code, 400);
+
+  // Enforces 4 attempts max across Website & Android APK per UID
+  for (let i = 1; i <= 4; i++) {
+    const r = (await verifyCreatedEmailWithGuard(db, {
+      uid: 'uid_web_1',
+      email: 'kovenati123456@gmail.com',
+      fetchImpl: mockApi,
+    })) as Record<string, any>;
+    assert.equal(r.ok, false);
+    assert.equal(r.attemptsLeft, 4 - i);
+  }
+  const locked = (await verifyCreatedEmailWithGuard(db, {
+    uid: 'uid_web_1',
+    email: 'kovenati123456@gmail.com',
+    fetchImpl: mockApi,
+  })) as Record<string, any>;
+  assert.equal(locked.paused, true);
+  assert.equal(locked.code, 429);
+
+  // HTTP /api/email-verify/check requires Firebase idToken (401 when missing)
+  const server = http.createServer(gatewayApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/email-verify/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kovenati123456@gmail.com' }),
+    });
+    assert.equal(unauth.status, 401);
+  } finally {
+    server.close();
+  }
 });

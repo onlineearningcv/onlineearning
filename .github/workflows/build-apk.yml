@@ -65,13 +65,13 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.4.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v1.1.5.apk
 
       - name: Upload Native OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Native-Flutter-APK
-          path: OnlineEarning_v1.1.4.apk
+          path: OnlineEarning_v1.1.5.apk
           retention-days: 30
 
       - name: Clean obsolete release APKs so Browser Download picks ONLY current User APK
@@ -80,7 +80,7 @@ jobs:
         run: |
           ASSETS=$(gh release view latest-apk --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>/dev/null || true)
           for a in $ASSETS; do
-            if [ "$a" != "OnlineEarning.apk" ] && [ "$a" != "OnlineEarning_v1.1.4.apk" ]; then
+            if [ "$a" != "OnlineEarning.apk" ] && [ "$a" != "OnlineEarning_v1.1.5.apk" ]; then
               gh release delete-asset latest-apk "$a" --repo "${{ github.repository }}" -y || true
             fi
           done
@@ -89,10 +89,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Online Earning Official App APK (v1.1.4)
-          body: Online Earning Official App v1.1.4 — Forgot Password Reset, Consistent Multi-Survey & Active Tasks Sync, Spin & Win (₹100 Collection), 30-Day Activity Streak, FamPay Receipts & Help/Complaints, Biometric Privacy Consent.
+          name: Online Earning Official App APK (v1.1.5)
+          body: Online Earning Official App v1.1.5 — Dotless 6-digit Gmail Generator, Strong Random Passwords, Live Email Verification API Check (4-try guard), Spin & Win, 30-Day Streak & FamPay Receipts.
           files: |
             OnlineEarning.apk
-            OnlineEarning_v1.1.4.apk
+            OnlineEarning_v1.1.5.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

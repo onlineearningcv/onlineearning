@@ -65,6 +65,7 @@ import {
   startTelegramEmailTaskSession,
   unbindTelegramAccount,
   validateAndSubmitTelegramEmailTask,
+  verifyCreatedEmailWithGuard,
   verifyFirebaseIdToken,
   verifyTelegramWebAppInitData,
 } from './telegramSecurity.mjs';
@@ -1107,6 +1108,29 @@ app.post('/api/email-verify/test', requireApiKey, async (req, res) => {
   const db = readDb();
   const result = await verifyEmailExistsViaApi(testEmail, { db });
   return res.status(result.ok ? 200 : result.status || 400).json(result);
+});
+
+/**
+ * Authenticated Website & Android APK Pre-Submission Gmail Verification Endpoint.
+ * Enforces dotless format, canonical duplicate check, strict 4-attempt limit + 15-min pause,
+ * and external emailvalidation.io lookup without ever exposing the API key to clients.
+ */
+app.post('/api/email-verify/check', async (req, res) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`evcheck:${ip}`, 15, 60_000)) {
+    return res.status(429).json({ ok: false, error: 'Too many verification checks. Wait a minute.' });
+  }
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+  const db = readDb();
+  const result = await verifyCreatedEmailWithGuard(db, {
+    uid: authRes.uid,
+    email: req.body?.email,
+  });
+  writeDb(db);
+  return res.status(result.ok ? 200 : result.code || 400).json(result);
 });
 
 app.post('/api/telegram/admin/mark-synced', requireApiKey, (req, res) => {

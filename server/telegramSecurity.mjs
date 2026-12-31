@@ -967,22 +967,38 @@ export function submitTelegramEmailTask(
   };
 }
 
-/**
- * Full Telegram & Mini App pre-submit pipeline:
- * 1. Cheap local/rate/canonical-duplicate validation (preserves API quota)
- * 2. Strict 4-attempt limit + 15-minute cooldown lock
- * 3. External Email Existence API check
- * 4. Post-creation temporary secret cleanup & encrypted retention
- */
-export async function validateAndSubmitTelegramEmailTask(
+export async function verifyCreatedEmailWithGuard(
   db,
-  { telegramUserId, binding, customEmail = '', fetchImpl = globalThis.fetch },
+  { uid, email, fetchImpl = globalThis.fetch },
   nowMs = Date.now()
 ) {
-  const pre = precheckTelegramEmailSubmission(db, { telegramUserId, binding, customEmail }, nowMs);
-  if (!pre.ok) return pre;
+  ensureSecurityCollections(db);
+  const finalEmail = String(email || '').trim().toLowerCase();
+  if (!isValidGmailFormat(finalEmail, { forbidDots: true })) {
+    return {
+      ok: false,
+      code: 400,
+      error: 'Valid dotless @gmail.com address daalein (dots allowed nahi hain, e.g. kovenari482917@gmail.com).',
+    };
+  }
 
-  const guardKey = String(binding?.uid || telegramUserId);
+  const canonical = canonicalizeGmailAddress(finalEmail);
+  const canonicalHash = hashValue(canonical);
+  const dup = db.telegramEmailSubmissions.find((s) => {
+    if (s.status === 'Rejected') return false;
+    const sCanon = canonicalizeGmailAddress(s.canonicalEmail || s.submittedEmail);
+    return sCanon === canonical || (s.canonicalEmailHash && s.canonicalEmailHash === canonicalHash);
+  });
+  if (dup) {
+    return {
+      ok: false,
+      code: 409,
+      duplicate: true,
+      error: `🚫 Duplicate Gmail blocked: ${finalEmail} (ya dot-alias) pehle hi submit ho chuka hai.`,
+    };
+  }
+
+  const guardKey = String(uid || '').trim();
   const guardBefore = getEmailVerifyGuardStatus(db, guardKey, nowMs);
   if (guardBefore.paused) {
     const mins = Math.floor(guardBefore.pauseRemainingSec / 60);
@@ -997,7 +1013,7 @@ export async function validateAndSubmitTelegramEmailTask(
     };
   }
 
-  const apiCheck = await verifyEmailExistsViaApi(pre.finalEmail, { db, fetchImpl });
+  const apiCheck = await verifyEmailExistsViaApi(finalEmail, { db, fetchImpl });
   if (!apiCheck.configured && apiCheck.notConfigured) {
     return {
       ok: false,
@@ -1028,11 +1044,42 @@ export async function validateAndSubmitTelegramEmailTask(
       accountNotCreated: true,
       attemptsLeft: after.attemptsLeft,
       paused: after.paused,
-      error: `🚫 This account isn't created yet. Finish registering it, then tap Done.\n\n${tryText}`,
+      error: `🚫 This account isn't created yet. Finish registering it, then tap Done/Submit.\n\n${tryText}`,
     };
   }
 
   resetEmailVerifyGuard(db, guardKey, nowMs);
+  return {
+    ok: true,
+    exists: true,
+    configured: apiCheck.configured,
+    finalEmail,
+    canonicalEmail: canonical,
+    canonicalHash,
+  };
+}
+
+/**
+ * Full Telegram & Mini App pre-submit pipeline:
+ * 1. Cheap local/rate/canonical-duplicate validation (preserves API quota)
+ * 2. Strict 4-attempt limit + 15-minute cooldown lock + external API check
+ * 3. Post-creation temporary secret cleanup & encrypted retention
+ */
+export async function validateAndSubmitTelegramEmailTask(
+  db,
+  { telegramUserId, binding, customEmail = '', fetchImpl = globalThis.fetch },
+  nowMs = Date.now()
+) {
+  const pre = precheckTelegramEmailSubmission(db, { telegramUserId, binding, customEmail }, nowMs);
+  if (!pre.ok) return pre;
+
+  const verifyCheck = await verifyCreatedEmailWithGuard(
+    db,
+    { uid: String(binding?.uid || telegramUserId), email: pre.finalEmail, fetchImpl },
+    nowMs
+  );
+  if (!verifyCheck.ok) return verifyCheck;
+
   return submitTelegramEmailTask(db, { telegramUserId, binding, customEmail }, nowMs);
 }
 

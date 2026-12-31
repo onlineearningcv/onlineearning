@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 import { createUniqueGatewayOrder, readDb, recheckOrderAgainstTransactions, writeDb } from './store.mjs';
 import { pollGmailOnce } from './emailPoller.mjs';
 import {
@@ -499,9 +500,8 @@ function buildPostVerifyKeyboard(binding, _cfg = null) {
         { text: '💰 Balance', callback_data: 'tg_balance' },
         { text: '📣 Referrals', callback_data: 'tg_referrals' },
       ],
-      [{ text: '🎁 Rewards & Daily Check-In (+₹5)', callback_data: 'tg_rewards' }],
       [
-        { text: '🛍️ Upgrade to Buyer (₹15)', callback_data: 'tg_buyer_store' },
+        { text: '🎁 Rewards & Check-In (+₹5)', callback_data: 'tg_rewards' },
         { text: '📲 Receive Payment QR', callback_data: 'tg_payment_receive' },
       ],
       [
@@ -516,7 +516,7 @@ function buildPaymentPresetKeyboard() {
   return {
     inline_keyboard: [
       [
-        { text: '💳 ₹15 (Upgrade / Receive)', callback_data: 'tg_pay_amt_15' },
+        { text: '💳 ₹15', callback_data: 'tg_pay_amt_15' },
         { text: '💳 ₹25 (1 Gmail)', callback_data: 'tg_pay_amt_25' },
       ],
       [
@@ -529,14 +529,57 @@ function buildPaymentPresetKeyboard() {
 }
 
 function buildBotOrderKeyboard(order) {
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&data=${encodeURIComponent(order.upiLink)}`;
   return {
     inline_keyboard: [
       [{ text: '🔄 Check Payment Status', callback_data: `tg_pay_check_${order.orderId}` }],
-      [{ text: '📷 Open Scannable UPI QR ↗', url: qrUrl }],
       [{ text: '⬅️ Back to Menu', callback_data: 'tg_menu' }],
     ],
   };
+}
+
+async function sendTelegramQrPhoto(token, { chatId, order, title = '📲 FamPay UPI Payment QR', fetchImpl = globalThis.fetch }) {
+  const caption = formatBotOrderHtml(order, title);
+  const replyMarkup = buildBotOrderKeyboard(order);
+  try {
+    const pngBuffer = await QRCode.toBuffer(order.upiLink, {
+      width: 440,
+      margin: 2,
+      color: { dark: '#072654', light: '#ffffff' },
+    });
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('parse_mode', 'HTML');
+    form.append('caption', caption);
+    form.append('reply_markup', JSON.stringify(replyMarkup));
+    form.append('photo', new Blob([pngBuffer], { type: 'image/png' }), `${order.orderId}.png`);
+
+    const cleanToken = String(token || '').trim();
+    const res = await fetchImpl(`${TELEGRAM_API_BASE}/bot${cleanToken}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? { signal: AbortSignal.timeout(15000) }
+        : {}),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok) {
+      return { ok: true, result: data.result, method: 'sendPhoto' };
+    }
+  } catch {
+    // Fallback to sendMessage below if image upload fails transiently
+  }
+  const msgRes = await callTelegramApi(
+    token,
+    'sendMessage',
+    {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: caption,
+      reply_markup: replyMarkup,
+    },
+    fetchImpl
+  );
+  return { ...msgRes, method: 'sendMessage' };
 }
 
 function formatBotOrderHtml(order, title = '📲 FamPay UPI Payment QR') {
@@ -1093,7 +1136,23 @@ export async function handleTelegramUpdate(
       return { ok: true, handled: 'menu_command' };
     }
 
-    if (cmdToken === '/receive' || cmdToken === '/pay' || cmdToken === '/buyer') {
+    if (cmdToken === '/buyer') {
+      if (!db) writeDb(activeDb);
+      await callTelegramApi(
+        activeToken,
+        'sendMessage',
+        {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text: '🛍️ <b>Buyer Option Paused</b>\nTelegram Bot par Buyer option abhi temporary band rakha gaya hai.',
+          reply_markup: verifyRes.bothJoined ? buildPostVerifyKeyboard(binding, cfg) : joinKeyboard,
+        },
+        fetchImpl
+      );
+      return { ok: true, handled: 'buyer_paused' };
+    }
+
+    if (cmdToken === '/receive' || cmdToken === '/pay') {
       if (!verifyRes.bothJoined) {
         if (!db) writeDb(activeDb);
         await callTelegramApi(
@@ -1104,7 +1163,7 @@ export async function handleTelegramUpdate(
         );
         return { ok: true, handled: 'pay_needs_verify' };
       }
-      if (cmdToken !== '/buyer' && !argStr) {
+      if (!argStr) {
         if (!db) writeDb(activeDb);
         await callTelegramApi(
           activeToken,
@@ -1119,7 +1178,7 @@ export async function handleTelegramUpdate(
         );
         return { ok: true, handled: 'receive_presets' };
       }
-      const amt = cmdToken === '/buyer' ? 15 : Number(argStr);
+      const amt = Number(argStr);
       if (!Number.isFinite(amt) || amt < 1 || amt > 50000) {
         if (!db) writeDb(activeDb);
         await callTelegramApi(
@@ -1130,36 +1189,34 @@ export async function handleTelegramUpdate(
         );
         return { ok: true, handled: 'receive_invalid_amount' };
       }
-      const isBuyerUpgrade = cmdToken === '/buyer';
       const orderRes = createUniqueGatewayOrder(activeDb, {
         amount: amt,
-        note: isBuyerUpgrade ? 'Buyer Upgrade Fee' : 'Telegram Bot Payment Receive',
+        note: 'Telegram Bot Payment Receive',
         deviceId: `TG_${fromUser.id}`,
         metadata: {
-          purpose: isBuyerUpgrade ? 'buyer_upgrade' : 'payment_receive',
+          purpose: 'payment_receive',
           channel: 'telegram_bot',
           telegramUserId: String(fromUser.id),
           userId: binding?.uid || '',
         },
       });
       if (!orderRes.error && !db) writeDb(activeDb);
-      await callTelegramApi(
-        activeToken,
-        'sendMessage',
-        {
-          chat_id: chatId,
-          parse_mode: 'HTML',
-          text: orderRes.error
-            ? escapeHtml(orderRes.error)
-            : formatBotOrderHtml(
-                orderRes.order,
-                isBuyerUpgrade ? '🛍️ Buyer Upgrade Fee (₹15) QR' : `📲 Receive ₹${amt} FamPay UPI QR`
-              ),
-          reply_markup: orderRes.error ? buildPostVerifyKeyboard(binding, cfg) : buildBotOrderKeyboard(orderRes.order),
-        },
-        fetchImpl
-      );
-      return { ok: true, handled: isBuyerUpgrade ? 'buyer_order_created' : 'receive_order_created', order: orderRes.order };
+      if (orderRes.error) {
+        await callTelegramApi(
+          activeToken,
+          'sendMessage',
+          { chat_id: chatId, parse_mode: 'HTML', text: escapeHtml(orderRes.error), reply_markup: buildPostVerifyKeyboard(binding, cfg) },
+          fetchImpl
+        );
+      } else {
+        await sendTelegramQrPhoto(activeToken, {
+          chatId,
+          order: orderRes.order,
+          title: `📲 Receive ₹${amt} FamPay UPI QR`,
+          fetchImpl,
+        });
+      }
+      return { ok: true, handled: 'receive_order_created', order: orderRes.order };
     }
 
     if (cmdToken === '/utr') {
@@ -1837,7 +1894,7 @@ export async function handleTelegramUpdate(
         return { ok: true, handled: 'callback_referrals' };
       }
 
-      if (data === 'tg_buyer_store') {
+      if (data === 'tg_buyer_store' || data === 'tg_buyer_create_fee') {
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
         await callTelegramApi(
           activeToken,
@@ -1845,35 +1902,23 @@ export async function handleTelegramUpdate(
           {
             chat_id: fromUser.id,
             parse_mode: 'HTML',
-            text: [
-              `🛍️ <b>Upgrade to Buyer &amp; Gmail Store</b>`,
-              '',
-              `<blockquote>💎 <b>One-Time Upgrade Fee:</b> ₹15 (Auto-Verify UPI)\n🔐 <b>Security Requirement:</b> 12-Digit Buyer PIN required\n📧 <b>Store Rate:</b> ₹25 per verified Gmail (Min Qty: 1)</blockquote>`,
-              `Niche click karke turant <b>₹15 Buyer Upgrade QR</b> generate karein ya 12-Digit PIN setup karein:`,
-            ].join('\n'),
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: '💳 Generate ₹15 Upgrade QR Order', callback_data: 'tg_buyer_create_fee' }],
-                [{ text: '🔐 Set 12-Digit PIN on Website ↗', url: 'https://onlineearning.cv/dashboard' }],
-                [{ text: '⬅️ Back', callback_data: 'tg_menu' }],
-              ],
-            },
+            text: '🛍️ <b>Buyer Option Paused</b>\nTelegram Bot par Buyer option abhi temporary band rakha gaya hai.',
+            reply_markup: buildPostVerifyKeyboard(binding, cfg),
           },
           fetchImpl
         );
-        return { ok: true, handled: 'callback_buyer_store' };
+        return { ok: true, handled: 'callback_buyer_paused' };
       }
 
-      if (data === 'tg_buyer_create_fee' || data.startsWith('tg_pay_amt_')) {
-        const isBuyer = data === 'tg_buyer_create_fee';
-        const rawAmt = isBuyer ? 15 : Number(data.replace('tg_pay_amt_', ''));
+      if (data.startsWith('tg_pay_amt_')) {
+        const rawAmt = Number(data.replace('tg_pay_amt_', ''));
         const amt = Number.isFinite(rawAmt) && rawAmt > 0 ? rawAmt : 25;
         const orderRes = createUniqueGatewayOrder(activeDb, {
           amount: amt,
-          note: isBuyer ? 'Buyer Upgrade Fee' : 'Telegram Bot Payment Receive',
+          note: 'Telegram Bot Payment Receive',
           deviceId: `TG_${fromUser.id}`,
           metadata: {
-            purpose: isBuyer ? 'buyer_upgrade' : 'payment_receive',
+            purpose: 'payment_receive',
             channel: 'telegram_bot',
             telegramUserId: String(fromUser.id),
             userId: binding?.uid || '',
@@ -1881,23 +1926,22 @@ export async function handleTelegramUpdate(
         });
         if (!orderRes.error && !db) writeDb(activeDb);
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
-        await callTelegramApi(
-          activeToken,
-          'sendMessage',
-          {
-            chat_id: fromUser.id,
-            parse_mode: 'HTML',
-            text: orderRes.error
-              ? escapeHtml(orderRes.error)
-              : formatBotOrderHtml(
-                  orderRes.order,
-                  isBuyer ? '🛍️ Buyer Upgrade Fee (₹15) QR' : `📲 Receive ₹${amt} FamPay UPI QR`
-                ),
-            reply_markup: orderRes.error ? buildPostVerifyKeyboard(binding, cfg) : buildBotOrderKeyboard(orderRes.order),
-          },
-          fetchImpl
-        );
-        return { ok: true, handled: isBuyer ? 'callback_buyer_fee_order' : 'callback_receive_order', order: orderRes.order };
+        if (orderRes.error) {
+          await callTelegramApi(
+            activeToken,
+            'sendMessage',
+            { chat_id: fromUser.id, parse_mode: 'HTML', text: escapeHtml(orderRes.error), reply_markup: buildPostVerifyKeyboard(binding, cfg) },
+            fetchImpl
+          );
+        } else {
+          await sendTelegramQrPhoto(activeToken, {
+            chatId: fromUser.id,
+            order: orderRes.order,
+            title: `📲 Receive ₹${amt} FamPay UPI QR`,
+            fetchImpl,
+          });
+        }
+        return { ok: true, handled: 'callback_receive_order', order: orderRes.order };
       }
 
       if (data === 'tg_payment_receive') {
@@ -2155,7 +2199,6 @@ export async function syncTelegramBotTransport({ fetchImpl = globalThis.fetch } 
         { command: 'gmail', description: '📧 Register Gmail Task (₹14-₹35)' },
         { command: 'checkin', description: '📅 Daily Check-In (30-Day Streak)' },
         { command: 'receive', description: '📲 Receive Payment QR (FamPay UPI)' },
-        { command: 'buyer', description: '🛍️ Upgrade to Buyer (₹15 QR)' },
         { command: 'status', description: '🔒 Account Bind & ₹5 Bonus Status' },
         { command: 'id', description: '🆔 Check My Telegram Numeric ID' },
       ],

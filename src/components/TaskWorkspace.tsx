@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
 import { canonicalizeGmailAddress, isValidGmailFormat } from '../../shared/gmailIdentity.mjs';
 import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
@@ -27,6 +28,7 @@ interface TaskWorkspaceProps {
   initialSelectedTask?: TaskDefinition['code'];
   initialSelectedTaskId?: string;
   submitCooldownSec?: number;
+  gatewayUrl?: string;
   onSubmitTask: (payload: {
     taskId?: string;
     taskCode: TaskDefinition['code'];
@@ -77,6 +79,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   initialSelectedTask = 'smart_gmail',
   initialSelectedTaskId,
   submitCooldownSec = 0,
+  gatewayUrl,
   onSubmitTask,
   onToggleSpecialBox,
   onIncrementShare,
@@ -104,6 +107,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   });
   const [firstCopyWaitSec, setFirstCopyWaitSec] = useState<number>(0);
   const [isSecureSubmitting, setIsSecureSubmitting] = useState<boolean>(false);
+  const [checkingApiStage, setCheckingApiStage] = useState<boolean>(false);
+  const [gmailVerifyError, setGmailVerifyError] = useState<string | null>(null);
 
   // WhatsApp Share state + 6-second cooldown for +5 batch
   const [waScreenshotName, setWaScreenshotName] = useState('');
@@ -231,6 +236,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
     }
     const proof = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
     const canonicalProof = canonicalizeGmailAddress(proof);
+    setGmailVerifyError(null);
     if (!isValidGmailFormat(proof, { forbidDots: true })) {
       onToast('Enter a valid dotless @gmail.com address (dots are disabled to prevent Gmail alias duplicates).');
       return;
@@ -240,7 +246,33 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       return;
     }
     setIsSecureSubmitting(true);
+    setCheckingApiStage(true);
     try {
+      // Pre-submission live API existence verification (4 tries max + 15-min pause enforced server-side)
+      try {
+        const cleanGw = (gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+        if (idToken) {
+          const chkRes = await fetch(`${cleanGw}/api/email-verify/check`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken, email: proof }),
+          });
+          const chkJson = await chkRes.json().catch(() => null);
+          if (!chkRes.ok || !chkJson?.ok) {
+            const msg = String(chkJson?.error || 'Could not verify Gmail address with validation API.');
+            setGmailVerifyError(msg);
+            onToast(msg);
+            return;
+          }
+        }
+      } catch (err) {
+        if (err instanceof TypeError) {
+          onToast('Gateway unreachable — retrying shortly.');
+        }
+      }
+
+      setCheckingApiStage(false);
       await Promise.all([
         Promise.resolve(
           onSubmitTask({
@@ -277,8 +309,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       setFirstCopyAtMs(null);
       setFirstCopyWaitSec(0);
       setGmailProof('');
+      setGmailVerifyError(null);
       setCopiedSteps({});
     } finally {
+      setCheckingApiStage(false);
       setIsSecureSubmitting(false);
     }
   };
@@ -432,7 +466,9 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   const boxCount = user.specialLoginBoxes.length;
   const sharePct = Math.min(100, user.whatsappShares);
   const candidateEmail = (gmailProof.trim() || identity.suggestedEmail).toLowerCase();
-  const isCandidateDuplicate = Boolean(candidateEmail && existingEmails.has(candidateEmail));
+  const isCandidateDuplicate = Boolean(
+    candidateEmail && existingEmails.has(canonicalizeGmailAddress(candidateEmail))
+  );
 
   return (
     <div className="space-y-6">
@@ -445,10 +481,12 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
             </div>
             <div>
               <h3 className="font-display text-base font-bold text-white">
-                Secure Submitting...
+                {checkingApiStage ? '🔄 Checking Gmail Creation Status...' : 'Secure Submitting...'}
               </h3>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                Verifying anti-spam check, capturing IP &amp; device security signature, and saving submission safely...
+                {checkingApiStage
+                  ? 'Verifying live with email validation API whether this Gmail has been created on Google...'
+                  : 'Verifying anti-spam check, capturing IP & device security signature, and saving submission safely...'}
               </p>
             </div>
           </div>
@@ -633,6 +671,13 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                     );
                   })}
                 </div>
+
+                {gmailVerifyError && (
+                  <div className="flex items-start gap-2 p-3 rounded-md bg-rose-950/55 border border-rose-500/50 text-xs text-rose-200 whitespace-pre-line font-semibold">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+                    <span>{gmailVerifyError}</span>
+                  </div>
+                )}
 
                 {isCandidateDuplicate && (
                   <div className="flex items-center gap-2 p-3 rounded-md bg-rose-950/40 dark:bg-rose-950/40 border border-rose-500/40 dark:border-rose-500/40 text-xs text-rose-200 dark:text-rose-200">

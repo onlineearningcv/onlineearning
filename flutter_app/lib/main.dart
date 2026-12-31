@@ -18,7 +18,7 @@ import 'spin_streak_screen.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v1.1.4';
+const String kAppVersion = 'v1.1.5';
 const int kVersionEpoch = 4;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
@@ -408,6 +408,70 @@ class GeneratedGmailIdentity {
     return GeneratedGmailIdentity(firstName: fn, lastName: ln, dob: dob, email: em, password: pw);
   }
 
+  static String canonicalizeGmail(String raw) {
+    final clean = raw.trim().toLowerCase();
+    final atIdx = clean.indexOf('@');
+    if (atIdx <= 0) return clean;
+    final local = clean.substring(0, atIdx);
+    final domain = clean.substring(atIdx + 1);
+    if (domain == 'gmail.com' || domain == 'googlemail.com') {
+      final base = local.split('+').first.replaceAll('.', '');
+      return '$base@gmail.com';
+    }
+    return '$local@$domain';
+  }
+
+  static bool isValidDotlessGmail(String raw) {
+    final clean = raw.trim().toLowerCase();
+    final atIdx = clean.indexOf('@');
+    if (atIdx <= 0) return false;
+    final local = clean.substring(0, atIdx);
+    final domain = clean.substring(atIdx + 1);
+    if (domain != 'gmail.com') return false;
+    if (local.contains('.') || local.contains('+')) return false;
+    return RegExp(r'^[a-z0-9]{6,30}$').hasMatch(local);
+  }
+
+  static String _generateDotlessStem(Random rnd, {int syllables = 5}) {
+    const cons = ['b', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'r', 's', 't', 'v', 'w', 'z'];
+    const vowels = ['a', 'e', 'i', 'o', 'u'];
+    final buf = StringBuffer();
+    for (int i = 0; i < syllables; i++) {
+      buf.write(cons[rnd.nextInt(cons.length)]);
+      buf.write(vowels[rnd.nextInt(vowels.length)]);
+    }
+    if (rnd.nextBool()) buf.write(vowels[rnd.nextInt(vowels.length)]);
+    return buf.toString();
+  }
+
+  static String _generateStrongPassword(Random rnd, {int length = 18}) {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const syms = r'!@#$%*-_';
+    const all = '$upper$lower$digits$syms';
+    final chars = <String>[
+      upper[rnd.nextInt(upper.length)],
+      upper[rnd.nextInt(upper.length)],
+      lower[rnd.nextInt(lower.length)],
+      lower[rnd.nextInt(lower.length)],
+      digits[rnd.nextInt(digits.length)],
+      digits[rnd.nextInt(digits.length)],
+      syms[rnd.nextInt(syms.length)],
+      syms[rnd.nextInt(syms.length)],
+    ];
+    while (chars.length < length) {
+      chars.add(all[rnd.nextInt(all.length)]);
+    }
+    for (int i = chars.length - 1; i > 0; i--) {
+      final j = rnd.nextInt(i + 1);
+      final tmp = chars[i];
+      chars[i] = chars[j];
+      chars[j] = tmp;
+    }
+    return chars.join();
+  }
+
   static GeneratedGmailIdentity generate({Set<String> exclude = const {}}) {
     const firstNamesMale = [
       'Aarav', 'Aakash', 'Abhinav', 'Aditya', 'Ajay', 'Alok', 'Aman', 'Amit', 'Anand', 'Anil',
@@ -430,42 +494,34 @@ class GeneratedGmailIdentity {
       'Prasad', 'Sinha', 'Shukla', 'Tiwari', 'Dubey', 'Goswami', 'Tripathi', 'Upadhyay',
       'Sah', 'Mandal', 'Chauhan', 'Malhotra', 'Bansal', 'Kapoor', 'Rathore', 'Maurya',
     ];
-    const passWords = [
-      'Bharat', 'India', 'Smart', 'Secure', 'Lucky', 'Super', 'Master', 'Royal',
-      'Delta', 'Tiger', 'Target', 'Active', 'Bright', 'Shield', 'Falcon', 'Prime',
-    ];
+    final canonExcluded = exclude.map(canonicalizeGmail).toSet();
     final rnd = Random.secure();
-    for (int attempt = 0; attempt < 25; attempt++) {
+    for (int attempt = 0; attempt < 40; attempt++) {
       final isFem = rnd.nextInt(10) < 3;
       final fn = isFem ? firstNamesFemale[rnd.nextInt(firstNamesFemale.length)] : firstNamesMale[rnd.nextInt(firstNamesMale.length)];
       final ln = lastNames[rnd.nextInt(lastNames.length)];
       final day = (1 + rnd.nextInt(28)).toString().padLeft(2, '0');
       final month = (1 + rnd.nextInt(12)).toString().padLeft(2, '0');
-      final sixDigit = 100000 + rnd.nextInt(900000); // 6-digit random unique number
-      final useDot = rnd.nextBool();
-      final email = useDot
-          ? '${fn.toLowerCase()}.${ln.toLowerCase()}$sixDigit@gmail.com'
-          : '${fn.toLowerCase()}${ln.toLowerCase()}$sixDigit@gmail.com';
-      if (exclude.contains(email.toLowerCase()) && attempt < 20) continue;
-      final pwWord = passWords[rnd.nextInt(passWords.length)];
-      final rand4 = 1000 + rnd.nextInt(9000);
-      const syms = ['@', '#', '!', r'$'];
-      final sym = syms[rnd.nextInt(syms.length)];
+      final stem = _generateDotlessStem(rnd, syllables: 5);
+      final sixDigit = 100000 + rnd.nextInt(900000);
+      final email = '$stem$sixDigit@gmail.com';
+      if (canonExcluded.contains(canonicalizeGmail(email))) continue;
       return GeneratedGmailIdentity(
         firstName: fn,
         lastName: ln,
         dob: '$day/$month/2000',
         email: email,
-        password: '$pwWord$sym$rand4',
+        password: _generateStrongPassword(rnd, length: 18),
       );
     }
-    final fallback = 100000 + rnd.nextInt(900000);
+    final fallbackStem = _generateDotlessStem(rnd, syllables: 6);
+    final fallbackNum = 100000 + rnd.nextInt(900000);
     return GeneratedGmailIdentity(
-      firstName: 'Rohan',
-      lastName: 'Sharma',
+      firstName: firstNamesMale[rnd.nextInt(firstNamesMale.length)],
+      lastName: lastNames[rnd.nextInt(lastNames.length)],
       dob: '15/06/2000',
-      email: 'rohansharma$fallback@gmail.com',
-      password: 'Bharat@${1000 + rnd.nextInt(9000)}',
+      email: '$fallbackStem$fallbackNum@gmail.com',
+      password: _generateStrongPassword(rnd, length: 18),
     );
   }
 }
@@ -2922,6 +2978,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Timer? _submitTimer;
   Timer? _firstCopyTimer;
   Set<String> _existingEmails = {};
+  String? _gmailVerifyError;
   String? _proofImageDataUrl;
   String _proofImageName = '';
 
@@ -3112,28 +3169,28 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     };
   }
 
-  void _openSecureSubmittingDialog() {
+  void _openSecureSubmittingDialog({String title = 'Secure Submitting...', String subtitle = 'Verifying Gmail creation status, anti-spam checks, and saving submission...'}) {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
+      builder: (_) => PopScope(
         canPop: false,
         child: AlertDialog(
-          backgroundColor: Color(0xFF060D1B),
+          backgroundColor: const Color(0xFF060D1B),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(height: 8),
-              CircularProgressIndicator(color: kGreenBright),
-              SizedBox(height: 16),
-              Text('Secure Submitting...', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
-              SizedBox(height: 6),
+              const SizedBox(height: 8),
+              const CircularProgressIndicator(color: kGreenBright),
+              const SizedBox(height: 16),
+              Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+              const SizedBox(height: 6),
               Text(
-                'Verifying anti-spam check, capturing IP & device security signature, and saving submission...',
+                subtitle,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white70, fontSize: 12),
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
-              SizedBox(height: 6),
+              const SizedBox(height: 6),
             ],
           ),
         ),
@@ -3304,21 +3361,25 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Future<void> _recordUsedGmail(String em) async {
     final prefs = await SharedPreferences.getInstance();
     final list = prefs.getStringList('oe_used_gmails_v1') ?? [];
-    final clean = em.trim().toLowerCase();
+    final clean = GeneratedGmailIdentity.canonicalizeGmail(em);
     if (!list.contains(clean)) list.add(clean);
-    await prefs.setStringList('oe_used_gmails_v1', list.length > 120 ? list.sublist(list.length - 120) : list);
+    await prefs.setStringList('oe_used_gmails_v1', list.length > 150 ? list.sublist(list.length - 150) : list);
     if (mounted) setState(() => _existingEmails.add(clean));
   }
 
   Future<void> _loadSavedIdentity() async {
     final prefs = await SharedPreferences.getInstance();
     final used = prefs.getStringList('oe_used_gmails_v1') ?? [];
-    _existingEmails.addAll(used.map((e) => e.toLowerCase()));
+    _existingEmails.addAll(used.map(GeneratedGmailIdentity.canonicalizeGmail));
     final raw = prefs.getString('oe_active_gmail_identity');
     if (raw != null) {
       try {
         final parsed = GeneratedGmailIdentity.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-        if (parsed != null && mounted) {
+        if (parsed != null &&
+            GeneratedGmailIdentity.isValidDotlessGmail(parsed.email) &&
+            RegExp(r'[a-z].*[0-9]{6}@gmail\.com$').hasMatch(parsed.email) &&
+            parsed.password.length >= 16 &&
+            mounted) {
           setState(() => _gen = parsed);
           _syncFirstCopyForIdentity(parsed.email);
           return;
@@ -3344,7 +3405,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         final x = d.data();
         if (x['status'] != 'Rejected') {
           final em = (x['submittedEmail'] ?? '').toString().trim().toLowerCase();
-          if (em.isNotEmpty) s.add(em);
+          if (em.isNotEmpty) s.add(GeneratedGmailIdentity.canonicalizeGmail(em));
         }
       }
       if (mounted) setState(() => _existingEmails = s);
@@ -3404,7 +3465,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
     final allCopied = _copied.length >= 4;
     final candidateGmail = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
-    final isDup = isGmail && _existingEmails.contains(candidateGmail);
+    final isDup = isGmail && _existingEmails.contains(GeneratedGmailIdentity.canonicalizeGmail(candidateGmail));
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -3510,6 +3571,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFCA5A5))),
                       child: const Text('Duplicate Gmail detected! Generate new details.', style: TextStyle(fontSize: 12, color: Color(0xFFDC2626), fontWeight: FontWeight.w700)),
                     ),
+                  if (_gmailVerifyError != null)
+                    Container(
+                      margin: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFEF4444))),
+                      child: Text(_gmailVerifyError!, style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C), fontWeight: FontWeight.w700)),
+                    ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _emailCtrl,
@@ -3555,14 +3623,41 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           ? null
                           : () async {
                               final proof = (_emailCtrl.text.trim().isNotEmpty ? _emailCtrl.text.trim() : _gen.email).toLowerCase();
-                              if (!RegExp(r'^[a-z0-9.]{6,30}@gmail\.com$').hasMatch(proof)) {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid @gmail.com address.')));
+                              if (!GeneratedGmailIdentity.isValidDotlessGmail(proof)) {
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid dotless @gmail.com address (dots are disabled).')));
                                 return;
                               }
-                              setState(() => _busy = true);
-                              _openSecureSubmittingDialog();
+                              setState(() {
+                                _busy = true;
+                                _gmailVerifyError = null;
+                              });
+                              _openSecureSubmittingDialog(
+                                title: '🔄 Checking Gmail Creation...',
+                                subtitle: 'Verifying via API whether this Gmail has been created on Google before submitting...',
+                              );
                               var dialogClosed = false;
                               try {
+                                final idToken = await FirebaseAuth.instance.currentUser?.getIdToken() ?? '';
+                                if (idToken.isNotEmpty) {
+                                  final verifyResp = await http
+                                      .post(
+                                        Uri.parse('$kDefaultGatewayUrl/api/email-verify/check'),
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: jsonEncode({'idToken': idToken, 'email': proof}),
+                                      )
+                                      .timeout(const Duration(seconds: 38));
+                                  final vJson = jsonDecode(verifyResp.body) as Map<String, dynamic>?;
+                                  if (verifyResp.statusCode < 200 || verifyResp.statusCode >= 300 || vJson?['ok'] != true) {
+                                    final errMsg = (vJson?['error'] ?? 'Gmail creation check failed.').toString();
+                                    if (mounted) {
+                                      setState(() => _gmailVerifyError = errMsg);
+                                      Navigator.pop(context);
+                                      dialogClosed = true;
+                                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errMsg)));
+                                    }
+                                    return;
+                                  }
+                                }
                                 final ok = await _guardSubmissionSecurity();
                                 if (!ok) {
                                   if (context.mounted) { Navigator.pop(context); dialogClosed = true; }
