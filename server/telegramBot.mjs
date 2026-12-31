@@ -484,8 +484,12 @@ export async function handleTelegramUpdate(
     const msg = update.message;
     const fromUser = msg.from;
     const chatId = msg.chat?.id;
+    const isPrivateChat = msg.chat?.type === 'private';
     const text = String(msg.text || '').trim();
-    if (!chatId || !fromUser) return { ok: true, ignored: true };
+    // Never post verification prompts/receipts inside groups/channels or respond to service events (e.g. new_chat_members)
+    if (!chatId || !fromUser || fromUser.is_bot || !isPrivateChat || !text) {
+      return { ok: true, ignored: true, reason: isPrivateChat ? 'non_text_or_bot' : 'non_private_chat' };
+    }
 
     recordTelegramTester(activeDb, fromUser);
 
@@ -547,7 +551,7 @@ export async function handleTelegramUpdate(
     const cq = update.callback_query;
     const fromUser = cq.from;
     const data = String(cq.data || '').trim();
-    const chatId = cq.message?.chat?.id || fromUser?.id;
+    const isPrivateMsg = cq.message?.chat?.type === 'private';
 
     if (fromUser) recordTelegramTester(activeDb, fromUser);
 
@@ -562,6 +566,12 @@ export async function handleTelegramUpdate(
       });
       if (!db) writeDb(activeDb);
 
+      const needsAdminAlert = Boolean(
+        verifyRes.ok &&
+          !verifyRes.bothJoined &&
+          (verifyRes.channel?.botNeedsAdmin || verifyRes.group?.botNeedsAdmin)
+      );
+
       await callTelegramApi(
         activeToken,
         'answerCallbackQuery',
@@ -570,19 +580,22 @@ export async function handleTelegramUpdate(
           text: verifyRes.ok
             ? verifyRes.bothJoined
               ? '✅ Both Channel & Group Joined!'
-              : '❌ Channel ya Group abhi join nahi hai!'
+              : needsAdminAlert
+                ? '⚠️ Bot ko Channel/Group me Admin banana baaki hai!'
+                : '❌ Channel ya Group abhi join nahi hai!'
             : verifyRes.error || 'Error',
           show_alert: Boolean(verifyRes.ok && !verifyRes.bothJoined),
         },
         fetchImpl
       );
 
-      if (chatId) {
+      // Strictly deliver verification messages ONLY in Private DM (fromUser.id), never into a group
+      if (isPrivateMsg && fromUser.id) {
         const replyText = verifyRes.ok ? formatBotVerifyText(verifyRes, fromUser) : `Error: ${verifyRes.error}`;
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: replyText, reply_markup: keyboard },
+          { chat_id: fromUser.id, text: replyText, reply_markup: keyboard },
           fetchImpl
         );
       }

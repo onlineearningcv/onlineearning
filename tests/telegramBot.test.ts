@@ -218,6 +218,51 @@ test('handleTelegramUpdate processes /start and verify_both callback for Admin t
   );
   assert.equal(cbRes.handled, 'callback_verify_both');
   assert.ok(sentCalls.some((c) => c.method === 'answerCallbackQuery'));
+
+  // Group / supergroup messages and group callbacks must NEVER spam the group chat
+  const groupCallsBefore = sentCalls.filter((c) => c.method === 'sendMessage').length;
+  const grpMsgRes = await handleTelegramUpdate(
+    {
+      update_id: 3,
+      message: {
+        message_id: 50,
+        chat: { id: -1004425841532, type: 'supergroup' },
+        from: { id: 777001, username: 'admin_sunny', first_name: 'Sunny' },
+        text: '/start',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(grpMsgRes.ignored, true);
+
+  const grpServiceRes = await handleTelegramUpdate(
+    {
+      update_id: 4,
+      message: {
+        message_id: 51,
+        chat: { id: -1004425841532, type: 'supergroup' },
+        from: { id: 777001, username: 'admin_sunny', first_name: 'Sunny' },
+        new_chat_members: [{ id: 1112223334, is_bot: true, username: 'oe_test_demo_bot' }],
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(grpServiceRes.ignored, true);
+
+  await handleTelegramUpdate(
+    {
+      update_id: 5,
+      callback_query: {
+        id: 'cb_grp_999',
+        from: { id: 777001, username: 'admin_sunny', first_name: 'Sunny' },
+        message: { chat: { id: -1004425841532, type: 'supergroup' } },
+        data: 'verify_both',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  const groupCallsAfter = sentCalls.filter((c) => c.method === 'sendMessage').length;
+  assert.equal(groupCallsAfter, groupCallsBefore);
 });
 
 test('Telegram gateway HTTP endpoints enforce admin API key and webhook secret', async () => {
