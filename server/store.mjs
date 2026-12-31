@@ -45,6 +45,12 @@ const DEFAULT_DB = {
   telegramConfig: {},
   telegramTesters: [],
   telegramVerifyLogs: [],
+  telegramBindCodes: [],
+  telegramBindings: [],
+  telegramBindFailures: [],
+  telegramEmailSessions: [],
+  telegramEmailSubmissions: [],
+  telegramBotDailyLogs: [],
 };
 
 export function normalizeUtr(raw) {
@@ -77,6 +83,12 @@ export function readDb() {
     if (!parsed.telegramConfig || typeof parsed.telegramConfig !== 'object') parsed.telegramConfig = {};
     if (!Array.isArray(parsed.telegramTesters)) parsed.telegramTesters = [];
     if (!Array.isArray(parsed.telegramVerifyLogs)) parsed.telegramVerifyLogs = [];
+    if (!Array.isArray(parsed.telegramBindCodes)) parsed.telegramBindCodes = [];
+    if (!Array.isArray(parsed.telegramBindings)) parsed.telegramBindings = [];
+    if (!Array.isArray(parsed.telegramBindFailures)) parsed.telegramBindFailures = [];
+    if (!Array.isArray(parsed.telegramEmailSessions)) parsed.telegramEmailSessions = [];
+    if (!Array.isArray(parsed.telegramEmailSubmissions)) parsed.telegramEmailSubmissions = [];
+    if (!Array.isArray(parsed.telegramBotDailyLogs)) parsed.telegramBotDailyLogs = [];
     return parsed;
   } catch {
     return {
@@ -90,6 +102,12 @@ export function readDb() {
       telegramConfig: {},
       telegramTesters: [],
       telegramVerifyLogs: [],
+      telegramBindCodes: [],
+      telegramBindings: [],
+      telegramBindFailures: [],
+      telegramEmailSessions: [],
+      telegramEmailSubmissions: [],
+      telegramBotDailyLogs: [],
     };
   }
 }

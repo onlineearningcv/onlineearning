@@ -35,6 +35,10 @@ import {
   type StreakState,
 } from './utils/spinAndStreak';
 import { getVisibleUserTasks } from './utils/taskSync';
+import type {
+  BotEmailSubmissionDto,
+  TelegramBindingInfo,
+} from './components/TelegramBindCard';
 import { useBackgroundSeo } from './utils/seo';
 
 const AdminDesk = lazy(() =>
@@ -203,7 +207,9 @@ import {
   subscribeWorkersAdmin,
   updateSpecialBoxesDoc,
   updateWhatsappSharesDoc,
+  bindTelegramProfileDoc,
   captureUserDeviceOnce,
+  syncBotGmailSubmissionDoc,
 } from './services/firestoreSync';
 import { createInitialState, nowLabel } from './store/portalStore';
 import type {
@@ -1692,6 +1698,71 @@ export default function App() {
     showToast(`Affiliate video ${id} approved`);
   };
 
+  const handleBotDataSynced = async (payload: {
+    binding?: TelegramBindingInfo | null;
+    streak?: StreakState | null;
+    botSubmissions?: BotEmailSubmissionDto[];
+  }) => {
+    if (!hydratedUser) return;
+    if (payload.binding?.telegramUserId && !hydratedUser.telegramBound) {
+      await bindTelegramProfileDoc(hydratedUser.id, payload.binding);
+    }
+    if (payload.streak?.checkedDates?.length) {
+      const mergedDates = Array.from(
+        new Set([...(streakState.checkedDates || []), ...payload.streak.checkedDates])
+      )
+        .sort()
+        .slice(-60);
+      const nextStreak: StreakState = {
+        currentStreak: Math.max(streakState.currentStreak || 0, payload.streak.currentStreak || 0),
+        longestStreak: Math.max(streakState.longestStreak || 0, payload.streak.longestStreak || 0),
+        lastCheckInDate:
+          [streakState.lastCheckInDate || '', payload.streak.lastCheckInDate || '']
+            .filter(Boolean)
+            .sort()
+            .pop() || '',
+        checkedDates: mergedDates,
+      };
+      const changed =
+        mergedDates.length !== (streakState.checkedDates || []).length ||
+        nextStreak.currentStreak !== streakState.currentStreak;
+      if (changed) {
+        setStreakState(nextStreak);
+        await saveStreakStateDoc(hydratedUser.id, nextStreak);
+      }
+    }
+    const incomingSubs = (payload.botSubmissions || []).filter(
+      (b) => !b.syncedToFirestore && !submissions.some((s) => s.id === b.id)
+    );
+    if (incomingSubs.length > 0) {
+      const syncedIds: string[] = [];
+      for (const item of incomingSubs) {
+        const ok = await syncBotGmailSubmissionDoc({
+          id: item.id,
+          userId: hydratedUser.id,
+          userName: hydratedUser.name,
+          userEmail: hydratedUser.email,
+          submittedEmail: item.submittedEmail,
+          submittedPassword: item.submittedPassword,
+          amount: item.amount,
+          telegramUserId: item.telegramUserId,
+        });
+        if (ok) syncedIds.push(item.id);
+      }
+      if (syncedIds.length > 0 && auth.currentUser) {
+        const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const idToken = await auth.currentUser.getIdToken().catch(() => '');
+        if (idToken) {
+          void fetch(`${gwUrl}/api/telegram/bind/ack-sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken, submissionIds: syncedIds }),
+          }).catch(() => {});
+        }
+      }
+    }
+  };
+
   const handleCheckInStreakToday = async () => {
     if (!hydratedUser || streakCheckingIn) return;
     setStreakCheckingIn(true);
@@ -2325,6 +2396,7 @@ export default function App() {
             onSubmitComplaint={handleSubmitComplaint}
             onSubmitAffiliateVideo={handleSubmitAffiliateVideo}
             onSubmitTelegramBonus={handleSubmitTelegramBonusClaim}
+            onBotDataSynced={handleBotDataSynced}
             streakState={streakState}
             streakCheckingIn={streakCheckingIn}
             onCheckInStreakToday={handleCheckInStreakToday}

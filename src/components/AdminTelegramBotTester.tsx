@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { TelegramSettings } from '../types';
+import type { BotEmailSubmissionDto, TelegramBindingInfo } from './TelegramBindCard';
 
 interface ChatDiag {
   label: string;
@@ -47,6 +48,17 @@ interface TelegramVerifyLog {
   checkedAt: string;
 }
 
+interface BotDailyLogItem {
+  id: string;
+  uid: string;
+  email?: string;
+  telegramUserId: string;
+  dateKey: string;
+  currentStreak: number;
+  longestStreak?: number;
+  checkedAt: string;
+}
+
 interface TelegramBotStatusResponse {
   ok: boolean;
   configured?: boolean;
@@ -61,6 +73,9 @@ interface TelegramBotStatusResponse {
   diagnostics?: { channel: ChatDiag; group: ChatDiag } | null;
   testers?: TelegramTesterRecord[];
   verifyLogs?: TelegramVerifyLog[];
+  bindings?: TelegramBindingInfo[];
+  botEmailSubmissions?: BotEmailSubmissionDto[];
+  botDailyLogs?: BotDailyLogItem[];
   error?: string;
 }
 
@@ -77,6 +92,7 @@ interface VerifyJoinResult {
 interface AdminTelegramBotTesterProps {
   tgDraft: TelegramSettings;
   gatewayUrl: string;
+  onImportBotSubmission?: (sub: BotEmailSubmissionDto) => Promise<boolean>;
   onToast: (msg: string) => void;
 }
 
@@ -91,6 +107,7 @@ function getStoredGatewayKey(): string {
 export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
   tgDraft,
   gatewayUrl,
+  onImportBotSubmission,
   onToast,
 }) => {
   const cleanGw = (gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
@@ -246,6 +263,19 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
   const botUsername = statusData?.bot?.username;
   const chDiag = statusData?.diagnostics?.channel;
   const gpDiag = statusData?.diagnostics?.group;
+
+  const handleImportBotSubmission = async (sub: BotEmailSubmissionDto) => {
+    if (!onImportBotSubmission) return;
+    const ok = await onImportBotSubmission(sub);
+    if (ok) {
+      await fetch(`${cleanGw}/api/telegram/admin/mark-synced`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify({ submissionIds: [sub.id] }),
+      }).catch(() => {});
+      void fetchStatus(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -494,6 +524,93 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
                   <span className={`font-bold ${log.bothJoined ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {log.bothJoined ? 'VERIFIED' : 'INCOMPLETE'}
                   </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Permanent 1-Time Bindings, Bot Gmail Submissions & Daily Check-Ins */}
+      <div className="oe-theme-card rounded-lg border border-sky-400/25 bg-[#060d1b] p-5 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-white">
+            Bound Accounts ({statusData?.bindings?.length ?? 0}) · Bot Email Tasks ({statusData?.botEmailSubmissions?.length ?? 0}) · Daily Check-Ins ({statusData?.botDailyLogs?.length ?? 0})
+          </h3>
+        </div>
+
+        {(statusData?.bindings?.length || 0) > 0 && (
+          <div className="space-y-1.5">
+            <p className="font-semibold text-emerald-300">Permanent 1-to-1 Telegram ↔ Website Bindings</p>
+            <div className="max-h-36 overflow-y-auto space-y-1">
+              {statusData!.bindings!.map((b) => (
+                <div
+                  key={b.uid}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#030a17] border border-emerald-400/25 text-[11px]"
+                >
+                  <span className="text-white font-semibold">
+                    {b.telegramUserId} {b.telegramUsername ? `(@${b.telegramUsername})` : ''}
+                  </span>
+                  <span className="font-mono text-sky-300">{b.uid}</span>
+                  <span className="text-emerald-300 font-bold">LOCKED 1-TIME</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(statusData?.botEmailSubmissions?.length || 0) > 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-sky-400/15">
+            <p className="font-semibold text-sky-300">Email (Gmail) Tasks Submitted via Telegram Bot</p>
+            <div className="max-h-44 overflow-y-auto space-y-1.5">
+              {statusData!.botEmailSubmissions!.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded bg-[#030a17] border border-sky-400/20 text-[11px]"
+                >
+                  <div>
+                    <p className="font-mono text-white font-bold">{sub.submittedEmail}</p>
+                    <p className="text-slate-400">
+                      {sub.id} · TG {sub.telegramUserId} · UID {sub.uid.slice(0, 8)}… · ₹{sub.amount}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold ${
+                        sub.syncedToFirestore
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {sub.syncedToFirestore ? 'Synced to Queue' : 'In Bot Queue'}
+                    </span>
+                    {!sub.syncedToFirestore && onImportBotSubmission && (
+                      <button
+                        type="button"
+                        onClick={() => void handleImportBotSubmission(sub)}
+                        className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
+                      >
+                        Import to Review Queue
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(statusData?.botDailyLogs?.length || 0) > 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-sky-400/15">
+            <p className="font-semibold text-amber-300">Recent Daily Check-Ins via Telegram Bot</p>
+            <div className="max-h-32 overflow-y-auto space-y-1">
+              {statusData!.botDailyLogs!.slice(0, 10).map((d) => (
+                <div
+                  key={d.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#030a17] border border-amber-400/20 text-[11px]"
+                >
+                  <span className="font-mono text-slate-200">{d.dateKey} · TG {d.telegramUserId}</span>
+                  <span className="font-bold text-amber-300">Day {d.currentStreak}/30</span>
                 </div>
               ))}
             </div>

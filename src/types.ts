@@ -311,6 +311,11 @@ export interface UserAccount {
   adminWarning?: string;
   adminWarningDismissed?: boolean;
   isTelegramVerified?: boolean;
+  telegramBound?: boolean;
+  telegramUserId?: string;
+  telegramUsername?: string;
+  telegramBoundAt?: string;
+  telegramBindSignature?: string;
   withdrawalFacePreview?: string;
   withdrawalFaceSig?: number[];
   faceFraudFlag?: string;

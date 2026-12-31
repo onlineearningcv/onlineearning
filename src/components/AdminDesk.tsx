@@ -82,6 +82,8 @@ import type {
 import { AdminBiometricManager } from './AdminBiometricModal';
 import { AdminBuyerPanel } from './AdminBuyerPanel';
 import { AdminTelegramBotTester } from './AdminTelegramBotTester';
+import type { BotEmailSubmissionDto } from './TelegramBindCard';
+import { syncBotGmailSubmissionDoc } from '../services/firestoreSync';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import { FamAppGatewayTester } from './FamAppGatewayTester';
@@ -3965,6 +3967,20 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <AdminTelegramBotTester
                   tgDraft={tgDraft}
                   gatewayUrl={state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com'}
+                  onImportBotSubmission={async (sub: BotEmailSubmissionDto) => {
+                    const ok = await syncBotGmailSubmissionDoc({
+                      id: sub.id,
+                      userId: sub.uid,
+                      userName: sub.userName,
+                      userEmail: sub.userEmail,
+                      submittedEmail: sub.submittedEmail,
+                      submittedPassword: sub.submittedPassword,
+                      amount: sub.amount,
+                      telegramUserId: sub.telegramUserId,
+                    });
+                    onToast(ok ? `Imported ${sub.submittedEmail} to Submissions review queue!` : 'Import failed or already exists');
+                    return ok;
+                  }}
                   onToast={onToast}
                 />
               </div>

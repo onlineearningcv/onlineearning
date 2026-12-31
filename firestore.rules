@@ -47,7 +47,14 @@ service cloud.firestore {
         request.resource.data.get('email', '') == resource.data.get('email', '') &&
         request.resource.data.get('photoURL', '') == resource.data.get('photoURL', '')
       );
+      let curTgBound = resource.data.get('telegramBound', false);
+      let tgBindLockedOk = !curTgBound || (
+        request.resource.data.get('telegramBound', false) == true &&
+        request.resource.data.get('telegramUserId', '') == resource.data.get('telegramUserId', '') &&
+        request.resource.data.get('telegramBoundAt', '') == resource.data.get('telegramBoundAt', '')
+      );
       return identityLockedOk &&
+             tgBindLockedOk &&
              request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
              statusOk &&
              request.resource.data.get('totalEarned', 0) == resource.data.get('totalEarned', 0) &&
@@ -125,7 +132,8 @@ service cloud.firestore {
     // Task submissions — users can ONLY create Pending submissions when account is active and within valid bounds
     match /submissions/{subId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() &&
+      allow create: if isAdmin() || (
+        isSignedIn() &&
         userIsActive() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'Pending' &&
@@ -133,7 +141,8 @@ service cloud.firestore {
         request.resource.data.amount >= 1 &&
         request.resource.data.amount <= 500 &&
         !('creditedAmount' in request.resource.data) &&
-        !('reviewPhoneStatus' in request.resource.data);
+        !('reviewPhoneStatus' in request.resource.data)
+      );
       allow update, delete: if isAdmin();
     }
 

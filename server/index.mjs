@@ -46,6 +46,12 @@ import {
   syncTelegramBotTransport,
   verifyUserJoinedBoth,
 } from './telegramBot.mjs';
+import {
+  createBindCodeForUser,
+  getActiveBindCodeForUid,
+  getBindingByUid,
+  verifyFirebaseIdToken,
+} from './telegramSecurity.mjs';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3100;
@@ -999,6 +1005,98 @@ app.post('/api/telegram/poll-now', requireApiKey, async (_req, res) => {
   const pollRes = await pollTelegramOnce();
   const snapshot = await getTelegramStatusSnapshot({ refreshChats: false });
   return res.status(pollRes.ok ? 200 : 400).json({ ...pollRes, status: snapshot });
+});
+
+/* ── Authenticated Website User Telegram 1-Time Bind & Bot Task Sync Endpoints ── */
+app.post('/api/telegram/bind/status', async (req, res) => {
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+  const db = readDb();
+  const binding = getBindingByUid(db, authRes.uid);
+  const activeCode = binding ? null : getActiveBindCodeForUid(db, authRes.uid);
+  const streak = (db.streakProfiles || []).find((s) => s.uid === authRes.uid) || null;
+  const botSubmissions = (db.telegramEmailSubmissions || [])
+    .filter((s) => String(s.uid) === authRes.uid)
+    .slice(0, 30);
+  const snap = await getTelegramStatusSnapshot({ refreshChats: false });
+
+  return res.json({
+    ok: true,
+    uid: authRes.uid,
+    bound: Boolean(binding),
+    binding,
+    activeCode,
+    botUsername: snap.bot?.username || 'onlineearning_cv_bot',
+    channelUrl: snap.channelUrl,
+    groupUrl: snap.groupUrl,
+    streak,
+    botSubmissions,
+  });
+});
+
+app.post('/api/telegram/bind/request', async (req, res) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`tgbind:${ip}`, 10, 60_000)) {
+    return res.status(429).json({ ok: false, error: 'Too many bind code requests. Please wait a minute.' });
+  }
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+
+  const db = readDb();
+  const created = createBindCodeForUser(db, {
+    uid: authRes.uid,
+    email: authRes.email || req.body?.email || '',
+    name: req.body?.name || authRes.displayName || '',
+    appId: req.body?.appId || '',
+  });
+  writeDb(db);
+  if (!created.ok) {
+    return res.status(created.code || 409).json(created);
+  }
+  const snap = await getTelegramStatusSnapshot({ refreshChats: false });
+  return res.status(201).json({
+    ...created,
+    botUsername: snap.bot?.username || 'onlineearning_cv_bot',
+  });
+});
+
+app.post('/api/telegram/bind/ack-sync', async (req, res) => {
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+  const ids = Array.isArray(req.body?.submissionIds) ? req.body.submissionIds.map(String) : [];
+  if (ids.length === 0) return res.json({ ok: true, updated: 0 });
+  const db = readDb();
+  let updated = 0;
+  for (const sub of db.telegramEmailSubmissions || []) {
+    if (String(sub.uid) === authRes.uid && ids.includes(sub.id) && !sub.syncedToFirestore) {
+      sub.syncedToFirestore = true;
+      sub.syncedAt = new Date().toISOString();
+      updated += 1;
+    }
+  }
+  if (updated > 0) writeDb(db);
+  return res.json({ ok: true, updated });
+});
+
+app.post('/api/telegram/admin/mark-synced', requireApiKey, (req, res) => {
+  const ids = Array.isArray(req.body?.submissionIds) ? req.body.submissionIds.map(String) : [];
+  const db = readDb();
+  let updated = 0;
+  for (const sub of db.telegramEmailSubmissions || []) {
+    if (ids.includes(sub.id) && !sub.syncedToFirestore) {
+      sub.syncedToFirestore = true;
+      sub.syncedAt = new Date().toISOString();
+      updated += 1;
+    }
+  }
+  if (updated > 0) writeDb(db);
+  return res.json({ ok: true, updated });
 });
 
 app.post('/api/telegram/webhook', async (req, res) => {

@@ -558,6 +558,11 @@ export function mapUserDoc(
     adminWarning: data.adminWarning ? String(data.adminWarning) : '',
     adminWarningDismissed: Boolean(data.adminWarningDismissed ?? true),
     isTelegramVerified: Boolean(data.isTelegramVerified),
+    telegramBound: Boolean(data.telegramBound),
+    telegramUserId: data.telegramUserId ? String(data.telegramUserId) : undefined,
+    telegramUsername: data.telegramUsername ? String(data.telegramUsername) : undefined,
+    telegramBoundAt: data.telegramBoundAt ? String(data.telegramBoundAt) : undefined,
+    telegramBindSignature: data.telegramBindSignature ? String(data.telegramBindSignature) : undefined,
     withdrawalFacePreview: data.withdrawalFacePreview ? String(data.withdrawalFacePreview) : undefined,
     withdrawalFaceSig: Array.isArray(data.withdrawalFaceSig) ? data.withdrawalFaceSig.map(Number) : undefined,
     faceFraudFlag: data.faceFraudFlag ? String(data.faceFraudFlag) : undefined,
@@ -882,6 +887,11 @@ export function subscribeCurrentUser(
         adminWarning: d.adminWarning ? String(d.adminWarning) : '',
         adminWarningDismissed: Boolean(d.adminWarningDismissed ?? true),
         isTelegramVerified: Boolean(d.isTelegramVerified),
+        telegramBound: Boolean(d.telegramBound),
+        telegramUserId: d.telegramUserId ? String(d.telegramUserId) : undefined,
+        telegramUsername: d.telegramUsername ? String(d.telegramUsername) : undefined,
+        telegramBoundAt: d.telegramBoundAt ? String(d.telegramBoundAt) : undefined,
+        telegramBindSignature: d.telegramBindSignature ? String(d.telegramBindSignature) : undefined,
         withdrawalFacePreview: d.withdrawalFacePreview ? String(d.withdrawalFacePreview) : undefined,
         withdrawalFaceSig: Array.isArray(d.withdrawalFaceSig) ? d.withdrawalFaceSig.map(Number) : undefined,
         faceFraudFlag: d.faceFraudFlag ? String(d.faceFraudFlag) : undefined,
@@ -3269,6 +3279,66 @@ export async function submitSpinCollectBonusClaim(
     createdAtServer: serverTimestamp(),
   });
   return id;
+}
+
+export async function bindTelegramProfileDoc(
+  uid: string,
+  payload: {
+    telegramUserId: string;
+    telegramUsername?: string;
+    boundAt: string;
+    lockSignature?: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      isTelegramVerified: true,
+      telegramBound: true,
+      telegramUserId: clampStr(payload.telegramUserId, 40),
+      ...(payload.telegramUsername ? { telegramUsername: clampStr(payload.telegramUsername, 80) } : {}),
+      telegramBoundAt: clampStr(payload.boundAt, 60),
+      ...(payload.lockSignature ? { telegramBindSignature: clampStr(payload.lockSignature, 140) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if already locked by immutable rule
+  }
+}
+
+export async function syncBotGmailSubmissionDoc(payload: {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  submittedEmail: string;
+  submittedPassword?: string;
+  amount: number;
+  telegramUserId?: string;
+}): Promise<boolean> {
+  const safeId = sanitizeId(payload.id);
+  const safeAmt = Math.min(500, Math.max(1, Number(payload.amount || 14)));
+  try {
+    await setDoc(doc(db, 'submissions', safeId), {
+      id: safeId,
+      userId: payload.userId,
+      userName: clampStr(payload.userName || 'Member', 80),
+      userEmail: clampStr(payload.userEmail || '', 160),
+      taskCode: 'smart_gmail',
+      taskTitle: 'Fresh Gmail Account Creation (Telegram Bot)',
+      proofSummary: clampStr(`${payload.submittedEmail} (via Telegram Bot)`, 240),
+      submittedEmail: clampStr(payload.submittedEmail, 160),
+      ...(payload.submittedPassword ? { submittedPassword: clampStr(payload.submittedPassword, 120) } : {}),
+      submittedDeviceId: clampStr(`TGBOT-${payload.telegramUserId || 'VERIFIED'}`, 64),
+      amount: safeAmt,
+      status: 'Pending',
+      submittedAt: nowLabel(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function saveStreakStateDoc(

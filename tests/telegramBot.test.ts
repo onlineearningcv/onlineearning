@@ -19,6 +19,13 @@ const {
   normalizeTelegramChatTarget,
   verifyUserJoinedBoth,
 } = await import('../server/telegramBot.mjs');
+const {
+  createBindCodeForUser,
+  performTelegramDailyCheckIn,
+  redeemBindCodeInBot,
+  startTelegramEmailTaskSession,
+  submitTelegramEmailTask,
+} = await import('../server/telegramSecurity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
 
 interface SentCall {
@@ -303,8 +310,187 @@ test('Telegram gateway HTTP endpoints enforce admin API key and webhook secret',
       body: JSON.stringify({ update_id: 100 }),
     });
     assert.equal(okHook.status, 200);
+
+    const badBindReq = await fetch(`${baseUrl}/api/telegram/bind/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: '' }),
+    });
+    assert.equal(badBindReq.status, 401);
   } finally {
     process.env.TELEGRAM_BOT_TOKEN = '';
     server.close();
   }
+});
+
+test('Already Verified removes join buttons and 1-time permanent bind enforces 1:1 security + brute-force lock', async () => {
+  const sentCalls: SentCall[] = [];
+  const fetchImpl = makeMockTelegramFetch({ channelUserStatus: 'member', groupUserStatus: 'member', sentCalls });
+  const db: MockDb = { telegramTesters: [], telegramVerifyLogs: [], telegramConfig: {} };
+  const tgUser = { id: 9178739143, username: 'nayak_test', first_name: 'Nayak' };
+
+  // First verify -> joins confirmed & marks verifiedBoth without stale Join buttons in reply
+  const firstCb = await handleTelegramUpdate(
+    {
+      update_id: 10,
+      callback_query: {
+        id: 'cb_v1',
+        from: tgUser,
+        message: { chat: { id: 9178739143, type: 'private' }, message_id: 500 },
+        data: 'verify_both',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(firstCb.wasAlreadyVerified, false);
+  assert.ok(sentCalls.some((c) => c.method === 'editMessageReplyMarkup'));
+  const firstMsg = sentCalls.filter((c) => c.method === 'sendMessage').pop();
+  const firstButtons = (firstMsg!.body.reply_markup.inline_keyboard as Array<Array<{ url?: string; callback_data?: string }>>).flat();
+  assert.ok(!firstButtons.some((b) => String(b.url || '').includes('onlineearningdesk')));
+  assert.ok(firstButtons.some((b) => b.callback_data === 'tg_bind_help'));
+
+  // Second /start -> responds Already Verified with no Join buttons
+  sentCalls.length = 0;
+  const secondStart = await handleTelegramUpdate(
+    {
+      update_id: 11,
+      message: {
+        message_id: 501,
+        chat: { id: 9178739143, type: 'private' },
+        from: tgUser,
+        text: '/start',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(secondStart.handled, 'start_already_verified');
+  assert.equal(secondStart.wasAlreadyVerified, true);
+  const startMsg = sentCalls.find((c) => c.method === 'sendMessage');
+  assert.match(String(startMsg!.body.text), /Already Verified/i);
+
+  // Brute force guard: 5 invalid codes lock out caller
+  for (let i = 0; i < 5; i++) {
+    const fail = redeemBindCodeInBot(db, { rawCode: `OEBIND-BAD${i}-9999`, fromUser: tgUser, bothJoined: true });
+    assert.equal(fail.ok, false);
+  }
+  const lockedRes = redeemBindCodeInBot(db, { rawCode: 'OEBIND-BADX-0000', fromUser: tgUser, bothJoined: true });
+  assert.equal(lockedRes.code, 429);
+
+  // Generate real bind code for fresh verified TG user & bind 1-to-1
+  const cleanTgUser = { id: 888000111, username: 'clean_tester', first_name: 'Clean' };
+  const codeRes = createBindCodeForUser(db, {
+    uid: 'uid_user_1',
+    email: 'user1@onlineearning.cv',
+    name: 'User One',
+    appId: 'OE-100001',
+  });
+  assert.equal(codeRes.ok, true);
+
+  // Cannot bind without Channel+Group verification
+  const needVerify = redeemBindCodeInBot(db, {
+    rawCode: codeRes.bindCode,
+    fromUser: cleanTgUser,
+    bothJoined: false,
+  });
+  assert.equal(needVerify.ok, false);
+  assert.equal(needVerify.code, 403);
+
+  // Valid bind locks UID <-> TG ID permanently
+  const bindOk = redeemBindCodeInBot(db, {
+    rawCode: codeRes.bindCode,
+    fromUser: cleanTgUser,
+    bothJoined: true,
+  });
+  assert.equal(bindOk.ok, true);
+  assert.equal(bindOk.binding?.uid, 'uid_user_1');
+
+  // Re-generating code for same UID blocked (1 user = 1 bind only)
+  const secondCodeSameUid = createBindCodeForUser(db, {
+    uid: 'uid_user_1',
+    email: 'user1@onlineearning.cv',
+    name: 'User One',
+    appId: 'OE-100001',
+  });
+  assert.equal(secondCodeSameUid.ok, false);
+  assert.equal(secondCodeSameUid.code, 409);
+
+  // Same TG ID attempting to bind a second Website account blocked
+  const codeUser2 = createBindCodeForUser(db, {
+    uid: 'uid_user_2',
+    email: 'user2@onlineearning.cv',
+    name: 'User Two',
+    appId: 'OE-100002',
+  });
+  assert.equal(codeUser2.ok, true);
+  const rebindSameTg = redeemBindCodeInBot(db, {
+    rawCode: codeUser2.bindCode,
+    fromUser: cleanTgUser,
+    bothJoined: true,
+  });
+  assert.equal(rebindSameTg.ok, false);
+  assert.equal(rebindSameTg.code, 409);
+});
+
+test('Bound Telegram Bot permits ONLY Daily Check-In and Email Task with 60s creation timer + duplicate protection', async () => {
+  const sentCalls: SentCall[] = [];
+  const fetchImpl = makeMockTelegramFetch({ channelUserStatus: 'member', groupUserStatus: 'member', sentCalls });
+  const db: MockDb = { telegramTesters: [], telegramVerifyLogs: [], telegramConfig: {} };
+  const tgUser = { id: 777666555, username: 'bound_worker', first_name: 'Worker' };
+
+  const c = createBindCodeForUser(db, { uid: 'uid_worker_9', email: 'w9@onlineearning.cv', name: 'Worker Nine', appId: 'OE-9' });
+  const b = redeemBindCodeInBot(db, { rawCode: c.bindCode, fromUser: tgUser, bothJoined: true });
+  assert.equal(b.ok, true);
+
+  // Disallowed tasks like /spin or /withdraw are blocked in bot
+  const spinAttempt = await handleTelegramUpdate(
+    {
+      update_id: 21,
+      message: { message_id: 600, chat: { id: tgUser.id, type: 'private' }, from: tgUser, text: '/spin' },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(spinAttempt.handled, 'disallowed_task_blocked');
+
+  // Daily Check-In works once per day
+  const chk1 = performTelegramDailyCheckIn(db, {
+    telegramUserId: tgUser.id,
+    binding: b.binding,
+    dateKey: '2026-12-31',
+  });
+  assert.equal(chk1.ok, true);
+  assert.equal(chk1.alreadyCheckedToday, false);
+  assert.equal(chk1.streak?.currentStreak, 1);
+
+  const chk2 = performTelegramDailyCheckIn(db, {
+    telegramUserId: tgUser.id,
+    binding: b.binding,
+    dateKey: '2026-12-31',
+  });
+  assert.equal(chk2.alreadyCheckedToday, true);
+
+  // Guided Email (Gmail) Task enforces 60s creation timer + duplicate protection
+  const sesNow = 1_700_000_000_000;
+  const ses = startTelegramEmailTaskSession(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow);
+  assert.equal(ses.ok, true);
+
+  // Immediate submit (< 60s) is rejected
+  const tooFast = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 15_000);
+  assert.equal(tooFast.ok, false);
+  assert.equal(tooFast.code, 429);
+
+  // Submit after 65s succeeds cleanly
+  const validSub = submitTelegramEmailTask(db, { telegramUserId: tgUser.id, binding: b.binding }, sesNow + 65_000);
+  assert.equal(validSub.ok, true);
+  assert.match(validSub.submission!.id, /^BOTSUB-/);
+
+  // Attempting duplicate email after cooldown triggers duplicate block (409)
+  const ses2 = startTelegramEmailTaskSession(db, { telegramUserId: tgUser.id, binding: b.binding, forceNew: true }, sesNow + 130_000);
+  assert.equal(ses2.ok, true);
+  const dupSub = submitTelegramEmailTask(
+    db,
+    { telegramUserId: tgUser.id, binding: b.binding, customEmail: validSub.submission!.submittedEmail },
+    sesNow + 200_000
+  );
+  assert.equal(dupSub.ok, false);
+  assert.equal(dupSub.code, 409);
 });

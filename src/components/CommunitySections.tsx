@@ -9,6 +9,12 @@ import type {
   ReferralEntry,
   UserAccount,
 } from '../types';
+import {
+  TelegramBindCard,
+  type BotEmailSubmissionDto,
+  type TelegramBindingInfo,
+} from './TelegramBindCard';
+import type { StreakState } from '../utils/spinAndStreak';
 
 /* ── Refer & Earn ── */
 interface ReferSectionProps {
@@ -16,6 +22,12 @@ interface ReferSectionProps {
   settings: AppSettings;
   referrals: ReferralEntry[];
   bonusClaims?: BonusClaimRecord[];
+  gatewayUrl?: string;
+  onBotDataSynced?: (payload: {
+    binding?: TelegramBindingInfo | null;
+    streak?: StreakState | null;
+    botSubmissions?: BotEmailSubmissionDto[];
+  }) => Promise<void> | void;
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
   onToast: (msg: string) => void;
 }
@@ -25,6 +37,8 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
   settings,
   referrals,
   bonusClaims = [],
+  gatewayUrl,
+  onBotDataSynced,
   onSubmitTelegramBonus,
   onToast,
 }) => {
@@ -213,6 +227,13 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
           </form>
         )}
       </div>
+
+      <TelegramBindCard
+        user={user}
+        gatewayUrl={gatewayUrl}
+        onBotDataSynced={onBotDataSynced}
+        onToast={onToast}
+      />
 
       {/* Referred Friends & Contact Details */}
       <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">

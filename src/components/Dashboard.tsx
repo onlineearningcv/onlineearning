@@ -60,6 +60,11 @@ import { GameActionCard, GameStatPill } from './GameUiPrimitives';
 import { PaymentUserPortal } from './PaymentUserPortal';
 import { SpinAndWinSection } from './SpinAndWinSection';
 import { TaskWorkspace } from './TaskWorkspace';
+import {
+  TelegramBindCard,
+  type BotEmailSubmissionDto,
+  type TelegramBindingInfo,
+} from './TelegramBindCard';
 import { WalletSection, type MethodAvailability } from './WalletSection';
 import type { StreakState } from '../utils/spinAndStreak';
 
@@ -139,6 +144,11 @@ interface DashboardProps {
     views: number;
   }) => void;
   onSubmitTelegramBonus?: (telegramHandle: string) => Promise<string | null>;
+  onBotDataSynced?: (payload: {
+    binding?: TelegramBindingInfo | null;
+    streak?: StreakState | null;
+    botSubmissions?: BotEmailSubmissionDto[];
+  }) => Promise<void> | void;
   streakState?: StreakState;
   streakCheckingIn?: boolean;
   onCheckInStreakToday?: () => Promise<void>;
@@ -637,6 +647,14 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               </div>
 
               {/* Quick Store, Recharge & Help Access */}
+              <TelegramBindCard
+                user={user}
+                gatewayUrl={props.buyerStoreConfig?.gatewayUrl}
+                existingSubmissions={submissions}
+                onBotDataSynced={props.onBotDataSynced}
+                onToast={onToast}
+              />
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <GameActionCard
                   badge="Buyer Store & Recharge"
@@ -1184,6 +1202,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               settings={settings}
               referrals={props.referrals}
               bonusClaims={props.bonusClaims}
+              gatewayUrl={props.buyerStoreConfig?.gatewayUrl}
+              onBotDataSynced={props.onBotDataSynced}
               onSubmitTelegramBonus={props.onSubmitTelegramBonus}
               onToast={onToast}
             />
