@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -563,6 +564,7 @@ export function mapUserDoc(
     telegramUsername: data.telegramUsername ? String(data.telegramUsername) : undefined,
     telegramBoundAt: data.telegramBoundAt ? String(data.telegramBoundAt) : undefined,
     telegramBindSignature: data.telegramBindSignature ? String(data.telegramBindSignature) : undefined,
+    telegramBonusCredited: Boolean(data.telegramBonusCredited),
     withdrawalFacePreview: data.withdrawalFacePreview ? String(data.withdrawalFacePreview) : undefined,
     withdrawalFaceSig: Array.isArray(data.withdrawalFaceSig) ? data.withdrawalFaceSig.map(Number) : undefined,
     faceFraudFlag: data.faceFraudFlag ? String(data.faceFraudFlag) : undefined,
@@ -892,6 +894,7 @@ export function subscribeCurrentUser(
         telegramUsername: d.telegramUsername ? String(d.telegramUsername) : undefined,
         telegramBoundAt: d.telegramBoundAt ? String(d.telegramBoundAt) : undefined,
         telegramBindSignature: d.telegramBindSignature ? String(d.telegramBindSignature) : undefined,
+        telegramBonusCredited: Boolean(d.telegramBonusCredited),
         withdrawalFacePreview: d.withdrawalFacePreview ? String(d.withdrawalFacePreview) : undefined,
         withdrawalFaceSig: Array.isArray(d.withdrawalFaceSig) ? d.withdrawalFaceSig.map(Number) : undefined,
         faceFraudFlag: d.faceFraudFlag ? String(d.faceFraudFlag) : undefined,
@@ -3279,6 +3282,193 @@ export async function submitSpinCollectBonusClaim(
     createdAtServer: serverTimestamp(),
   });
   return id;
+}
+
+export async function creditTelegramBindBonusDoc(
+  user: UserAccount,
+  payload: {
+    telegramUserId: string;
+    telegramUsername?: string;
+    boundAt: string;
+    lockSignature?: string;
+  },
+  bonusAmount = 5
+): Promise<'credited' | 'already_credited' | 'pending_admin'> {
+  const safeBonus = Math.max(1, Math.min(10, Number(bonusAmount || 5)));
+  const claimId = sanitizeId(`TGBIND_${user.id}`);
+  const userRef = doc(db, 'users', user.id);
+  const claimRef = doc(db, 'bonusClaims', claimId);
+  const label = nowLabel();
+
+  try {
+    let outcome: 'credited' | 'already_credited' = 'credited';
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      const uData = snap.exists() ? snap.data() || {} : {};
+      if (uData.telegramBonusCredited === true) {
+        outcome = 'already_credited';
+        return;
+      }
+      const curBal = Number(uData.balance || 0);
+      const curTot = Number(uData.totalEarned || 0);
+      tx.set(
+        userRef,
+        {
+          isTelegramVerified: true,
+          telegramBound: true,
+          telegramBonusCredited: true,
+          telegramUserId: clampStr(payload.telegramUserId, 40),
+          ...(payload.telegramUsername ? { telegramUsername: clampStr(payload.telegramUsername, 80) } : {}),
+          telegramBoundAt: clampStr(payload.boundAt || new Date().toISOString(), 60),
+          ...(payload.lockSignature ? { telegramBindSignature: clampStr(payload.lockSignature, 140) } : {}),
+          balance: Number((curBal + safeBonus).toFixed(2)),
+          totalEarned: Number((curTot + safeBonus).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      tx.set(claimRef, {
+        id: claimId,
+        userId: user.id,
+        userName: clampStr(user.name, 80),
+        ...(user.email ? { userEmail: clampStr(user.email, 160) } : {}),
+        type: 'telegram_join',
+        amount: safeBonus,
+        telegramHandle: clampStr(
+          payload.telegramUsername ? `@${payload.telegramUsername}` : payload.telegramUserId,
+          80
+        ),
+        note: `Auto-Collected ₹${safeBonus} Telegram Bot Bind Bonus`,
+        status: 'Credited',
+        createdAt: label,
+        reviewedAt: label,
+        createdAtServer: serverTimestamp(),
+      });
+    });
+    return outcome;
+  } catch {
+    // Fallback if live Firestore rules haven't deployed 1-time self-credit yet -> lock bind + create Pending claim for instant Admin auto-credit
+    try {
+      await updateDoc(userRef, {
+        isTelegramVerified: true,
+        telegramBound: true,
+        telegramUserId: clampStr(payload.telegramUserId, 40),
+        ...(payload.telegramUsername ? { telegramUsername: clampStr(payload.telegramUsername, 80) } : {}),
+        telegramBoundAt: clampStr(payload.boundAt || new Date().toISOString(), 60),
+        ...(payload.lockSignature ? { telegramBindSignature: clampStr(payload.lockSignature, 140) } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore if already locked
+    }
+    try {
+      const existingClaim = await getDoc(claimRef);
+      if (!existingClaim.exists()) {
+        await setDoc(claimRef, {
+          id: claimId,
+          userId: user.id,
+          userName: clampStr(user.name, 80),
+          ...(user.email ? { userEmail: clampStr(user.email, 160) } : {}),
+          type: 'telegram_join',
+          amount: safeBonus,
+          telegramHandle: clampStr(
+            payload.telegramUsername ? `@${payload.telegramUsername}` : payload.telegramUserId,
+            80
+          ),
+          note: `Telegram Bot Auto-Bind Bonus (₹${safeBonus})`,
+          status: 'Pending',
+          createdAt: label,
+          createdAtServer: serverTimestamp(),
+        });
+      }
+    } catch {
+      // ignore
+    }
+    return 'pending_admin';
+  }
+}
+
+export async function adminCreditTelegramBindBonusDoc(
+  uid: string,
+  payload: {
+    userName?: string;
+    userEmail?: string;
+    telegramUserId: string;
+    telegramUsername?: string;
+    boundAt?: string;
+    lockSignature?: string;
+  },
+  bonusAmount = 5
+): Promise<boolean> {
+  const safeBonus = Math.max(1, Math.min(10, Number(bonusAmount || 5)));
+  const claimId = sanitizeId(`TGBIND_${uid}`);
+  const userRef = doc(db, 'users', uid);
+  const claimRef = doc(db, 'bonusClaims', claimId);
+  const label = nowLabel();
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) return;
+      const uData = snap.data() || {};
+      if (uData.telegramBonusCredited === true) return;
+      tx.update(userRef, {
+        isTelegramVerified: true,
+        telegramBound: true,
+        telegramBonusCredited: true,
+        telegramUserId: clampStr(payload.telegramUserId, 40),
+        ...(payload.telegramUsername ? { telegramUsername: clampStr(payload.telegramUsername, 80) } : {}),
+        ...(payload.boundAt ? { telegramBoundAt: clampStr(payload.boundAt, 60) } : {}),
+        ...(payload.lockSignature ? { telegramBindSignature: clampStr(payload.lockSignature, 140) } : {}),
+        balance: increment(safeBonus),
+        totalEarned: increment(safeBonus),
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(
+        claimRef,
+        {
+          id: claimId,
+          userId: uid,
+          userName: clampStr(payload.userName || String(uData.name || 'Member'), 80),
+          ...(payload.userEmail || uData.email
+            ? { userEmail: clampStr(payload.userEmail || String(uData.email || ''), 160) }
+            : {}),
+          type: 'telegram_join',
+          amount: safeBonus,
+          telegramHandle: clampStr(
+            payload.telegramUsername ? `@${payload.telegramUsername}` : payload.telegramUserId,
+            80
+          ),
+          note: `Auto-Collected ₹${safeBonus} Telegram Bot Bind Bonus`,
+          status: 'Credited',
+          createdAt: label,
+          reviewedAt: label,
+          createdAtServer: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function adminResetTelegramBindDoc(uid: string): Promise<boolean> {
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      isTelegramVerified: false,
+      telegramBound: false,
+      telegramBonusCredited: false,
+      telegramUserId: deleteField(),
+      telegramUsername: deleteField(),
+      telegramBoundAt: deleteField(),
+      telegramBindSignature: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function bindTelegramProfileDoc(

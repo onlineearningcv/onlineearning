@@ -93,6 +93,7 @@ interface AdminTelegramBotTesterProps {
   tgDraft: TelegramSettings;
   gatewayUrl: string;
   onImportBotSubmission?: (sub: BotEmailSubmissionDto) => Promise<boolean>;
+  onAdminResetUserBind?: (uid: string) => Promise<boolean>;
   onToast: (msg: string) => void;
 }
 
@@ -108,6 +109,7 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
   tgDraft,
   gatewayUrl,
   onImportBotSubmission,
+  onAdminResetUserBind,
   onToast,
 }) => {
   const cleanGw = (gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
@@ -263,6 +265,27 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
   const botUsername = statusData?.bot?.username;
   const chDiag = statusData?.diagnostics?.channel;
   const gpDiag = statusData?.diagnostics?.group;
+
+  const handleAdminRemoveBind = async (b: TelegramBindingInfo) => {
+    try {
+      const res = await fetch(`${cleanGw}/api/telegram/admin/unbind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify({ uid: b.uid, telegramUserId: b.telegramUserId }),
+      });
+      if (!res.ok) {
+        onToast('Render unbind failed');
+        return;
+      }
+      if (onAdminResetUserBind) {
+        await onAdminResetUserBind(b.uid);
+      }
+      onToast(`Removed Telegram binding for ${b.telegramUserId}`);
+      void fetchStatus(false);
+    } catch {
+      onToast('Failed to remove binding');
+    }
+  };
 
   const handleImportBotSubmission = async (sub: BotEmailSubmissionDto) => {
     if (!onImportBotSubmission) return;
@@ -552,7 +575,18 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
                     {b.telegramUserId} {b.telegramUsername ? `(@${b.telegramUsername})` : ''}
                   </span>
                   <span className="font-mono text-sky-300">{b.uid}</span>
-                  <span className="text-emerald-300 font-bold">LOCKED 1-TIME</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-300 font-bold">
+                      {b.bonusStatus === 'Credited' ? '₹5 Credited' : 'LOCKED'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleAdminRemoveBind(b)}
+                      className="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                    >
+                      Remove Bind
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

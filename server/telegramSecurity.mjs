@@ -10,6 +10,7 @@ export const BOT_GMAIL_MIN_WAIT_SEC = 60;
 export const BOT_GMAIL_COOLDOWN_SEC = 60;
 export const BOT_GMAIL_BURST_LIMIT = 8;
 export const BOT_GMAIL_DEFAULT_REWARD = 14;
+export const BOT_BIND_BONUS_INR = 5;
 
 const FIRST_NAMES = [
   'Aarav', 'Aakash', 'Aditya', 'Aman', 'Ankit', 'Arjun', 'Ayush', 'Deepak',
@@ -322,6 +323,9 @@ export function redeemBindCodeInBot(
     telegramUsername: fromUser?.username ? String(fromUser.username) : '',
     telegramFirstName: fromUser?.first_name ? String(fromUser.first_name) : '',
     boundAt,
+    bonusAmount: BOT_BIND_BONUS_INR,
+    bonusStatus: 'PendingSync',
+    bonusCreditedAt: null,
     lockVersion: 1,
     lockSignature: signTelegramRecord([matchEntry.uid, tgId, boundAt, 'PERMANENT_LOCK']),
   };
@@ -331,6 +335,49 @@ export function redeemBindCodeInBot(
   db.telegramBindFailures = db.telegramBindFailures.filter((f) => String(f.telegramUserId) !== tgId);
 
   return { ok: true, binding };
+}
+
+/**
+ * Admin-only removal of an existing Telegram <-> Website 1:1 binding for testing/reset.
+ */
+export function unbindTelegramAccount(db, { uid = '', telegramUserId = '' } = {}) {
+  ensureSecurityCollections(db);
+  const targetUid = String(uid || '').trim();
+  const targetTg = String(telegramUserId || '').trim();
+  const removed = db.telegramBindings.filter(
+    (b) => (targetUid && String(b.uid) === targetUid) || (targetTg && String(b.telegramUserId) === targetTg)
+  );
+  if (removed.length === 0) {
+    return { ok: true, removedCount: 0, removed: [] };
+  }
+  const removedUids = new Set(removed.map((r) => String(r.uid)));
+  const removedTgs = new Set(removed.map((r) => String(r.telegramUserId)));
+
+  db.telegramBindings = db.telegramBindings.filter(
+    (b) => !removedUids.has(String(b.uid)) && !removedTgs.has(String(b.telegramUserId))
+  );
+  db.telegramBindCodes = db.telegramBindCodes.filter((c) => !removedUids.has(String(c.uid)));
+  db.telegramBindFailures = db.telegramBindFailures.filter((f) => !removedTgs.has(String(f.telegramUserId)));
+
+  for (const tester of db.telegramTesters) {
+    if (removedTgs.has(String(tester.userId))) {
+      tester.verifiedBoth = false;
+      tester.pendingBindCode = null;
+      tester.pendingBindSetAtMs = null;
+    }
+  }
+
+  return { ok: true, removedCount: removed.length, removed };
+}
+
+export function markTelegramBindBonusCredited(db, uid) {
+  ensureSecurityCollections(db);
+  const binding = db.telegramBindings.find((b) => String(b.uid) === String(uid));
+  if (!binding) return null;
+  binding.bonusAmount = Number(binding.bonusAmount || BOT_BIND_BONUS_INR);
+  binding.bonusStatus = 'Credited';
+  binding.bonusCreditedAt = binding.bonusCreditedAt || new Date().toISOString();
+  return binding;
 }
 
 export function generateTelegramGmailIdentity(excludeEmails = new Set()) {

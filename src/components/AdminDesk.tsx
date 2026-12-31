@@ -83,7 +83,10 @@ import { AdminBiometricManager } from './AdminBiometricModal';
 import { AdminBuyerPanel } from './AdminBuyerPanel';
 import { AdminTelegramBotTester } from './AdminTelegramBotTester';
 import type { BotEmailSubmissionDto } from './TelegramBindCard';
-import { syncBotGmailSubmissionDoc } from '../services/firestoreSync';
+import {
+  adminResetTelegramBindDoc,
+  syncBotGmailSubmissionDoc,
+} from '../services/firestoreSync';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import { FamAppGatewayTester } from './FamAppGatewayTester';
@@ -3980,6 +3983,9 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                     });
                     onToast(ok ? `Imported ${sub.submittedEmail} to Submissions review queue!` : 'Import failed or already exists');
                     return ok;
+                  }}
+                  onAdminResetUserBind={async (targetUid: string) => {
+                    return adminResetTelegramBindDoc(targetUid);
                   }}
                   onToast={onToast}
                 />

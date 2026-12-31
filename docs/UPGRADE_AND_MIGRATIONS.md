@@ -1,7 +1,7 @@
 # OnlineEarning Platform Upgrade — Architecture, Configuration & Migrations
 
 ## Summary of Documented Changes (Preserving Existing Brand & Data)
-1. **Brand & App Labeling:** Preserved `OnlineEarning` as the primary brand across Web (`v1.5.0`), Gateway Server, and Android, and explicitly labeled the Android User App (`v1.1.4`) as **Official App** across Login and AppBar headers.
+1. **Brand & App Labeling:** Preserved `OnlineEarning` as the primary brand across Web (`v1.5.1`), Gateway Server, and Android, and explicitly labeled the Android User App (`v1.1.4`) as **Official App** across Login and AppBar headers.
 2. **Strict Daily Task Transition (30-Day Streak Primary + Preserved 100-Box Data):**
    - Replaced the strict daily 100-box schedule with a flexible **30-Day Activity & Streak Tracker** (`DailyStreakSection.tsx` on Web, `DailyStreakScreen` on Android Official App).
    - Preserved all existing users' `specialLoginBoxes` and `specialTaskRequests` data intact; Admins and existing members can switch into **Special 100-Box (Archived Data)** via a clean toggle without losing history.

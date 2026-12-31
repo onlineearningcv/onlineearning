@@ -25,6 +25,7 @@ const {
   redeemBindCodeInBot,
   startTelegramEmailTaskSession,
   submitTelegramEmailTask,
+  unbindTelegramAccount,
 } = await import('../server/telegramSecurity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
 
@@ -347,7 +348,8 @@ test('Already Verified removes join buttons and 1-time permanent bind enforces 1
   const firstMsg = sentCalls.filter((c) => c.method === 'sendMessage').pop();
   const firstButtons = (firstMsg!.body.reply_markup.inline_keyboard as Array<Array<{ url?: string; callback_data?: string }>>).flat();
   assert.ok(!firstButtons.some((b) => String(b.url || '').includes('onlineearningdesk')));
-  assert.ok(firstButtons.some((b) => b.callback_data === 'tg_bind_help'));
+  assert.ok(firstButtons.some((b) => b.callback_data === 'tg_my_status'));
+  assert.ok(firstButtons.some((b) => String(b.url || '').includes('onlineearning.cv/dashboard')));
 
   // Second /start -> responds Already Verified with no Join buttons
   sentCalls.length = 0;
@@ -493,4 +495,75 @@ test('Bound Telegram Bot permits ONLY Daily Check-In and Email Task with 60s cre
   );
   assert.equal(dupSub.ok, false);
   assert.equal(dupSub.code, 409);
+});
+
+test('Join Bot auto-bind reserves pending code when unverified, auto-collects ₹5 on verify, and supports Admin unbind', async () => {
+  let channelStatus = 'left';
+  let groupStatus = 'left';
+  const sentCalls: SentCall[] = [];
+  const fetchImpl = (async (url: string | URL | Request, init: RequestInit = {}) => {
+    const u = String(url);
+    if (u.endsWith('/getChatMember')) {
+      const b = JSON.parse(String(init.body || '{}'));
+      const cid = String(b.chat_id || '');
+      const uid = Number(b.user_id || 0);
+      if (uid === 1112223334) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator' } }), { status: 200 });
+      }
+      const st = cid.includes('desk') || cid === '-1003904760461' ? channelStatus : groupStatus;
+      return new Response(JSON.stringify({ ok: true, result: { status: st } }), { status: 200 });
+    }
+    return makeMockTelegramFetch({ sentCalls })(url, init);
+  }) as typeof fetch;
+
+  const db: MockDb = { telegramTesters: [], telegramVerifyLogs: [], telegramConfig: {} };
+  const tgUser = { id: 999888777, username: 'auto_joiner', first_name: 'AutoUser' };
+  const code = createBindCodeForUser(db, {
+    uid: 'uid_auto_5',
+    email: 'auto5@onlineearning.cv',
+    name: 'Auto Five',
+    appId: 'OE-555555',
+  });
+  assert.equal(code.ok, true);
+
+  // 1. User clicks Join Bot (/start CODE) BEFORE joining Channel+Group -> saves pendingBindCode
+  const preJoinStart = await handleTelegramUpdate(
+    {
+      update_id: 30,
+      message: {
+        message_id: 700,
+        chat: { id: tgUser.id, type: 'private' },
+        from: tgUser,
+        text: `/start ${code.bindCode}`,
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(preJoinStart.handled, 'bind_needs_verify');
+  assert.equal(db.telegramTesters[0].pendingBindCode, code.bindCode);
+
+  // 2. User joins both Channel & Group, then taps Verify button -> Auto-Binds & unlocks ₹5!
+  channelStatus = 'member';
+  groupStatus = 'member';
+  const autoVerifyCb = await handleTelegramUpdate(
+    {
+      update_id: 31,
+      callback_query: {
+        id: 'cb_auto_5',
+        from: tgUser,
+        message: { chat: { id: tgUser.id, type: 'private' }, message_id: 701 },
+        data: 'verify_both',
+      },
+    },
+    { db, token: '999:TEST_TOKEN', fetchImpl }
+  );
+  assert.equal(autoVerifyCb.handled, 'callback_verify_auto_bind');
+  assert.equal(autoVerifyCb.binding?.uid, 'uid_auto_5');
+  assert.equal(autoVerifyCb.binding?.bonusAmount, 5);
+  assert.equal(autoVerifyCb.binding?.bonusStatus, 'PendingSync');
+
+  // 3. Admin unbind cleanly removes the binding and lets user test again
+  const unbindRes = unbindTelegramAccount(db, { uid: 'uid_auto_5' });
+  assert.equal(unbindRes.removedCount, 1);
+  assert.equal((db as Record<string, any>).telegramBindings.length, 0);
 });

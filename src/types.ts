@@ -316,6 +316,7 @@ export interface UserAccount {
   telegramUsername?: string;
   telegramBoundAt?: string;
   telegramBindSignature?: string;
+  telegramBonusCredited?: boolean;
   withdrawalFacePreview?: string;
   withdrawalFaceSig?: number[];
   faceFraudFlag?: string;

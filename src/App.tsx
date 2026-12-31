@@ -134,7 +134,9 @@ import {
   adminRejectBuyerOrderDoc,
   adminRejectSubmission,
   adminRejectWithdrawalBatch,
+  adminResetTelegramBindDoc,
   adminResolveComplaint,
+  adminCreditTelegramBindBonusDoc,
   adminRestoreRecycleItemDoc,
   adminReviewBonusClaimBatch,
   adminReviewOrPromoteBuyerDoc,
@@ -209,6 +211,7 @@ import {
   updateWhatsappSharesDoc,
   bindTelegramProfileDoc,
   captureUserDeviceOnce,
+  creditTelegramBindBonusDoc,
   syncBotGmailSubmissionDoc,
 } from './services/firestoreSync';
 import { createInitialState, nowLabel } from './store/portalStore';
@@ -781,8 +784,71 @@ export default function App() {
       }
     };
 
+    const reconcileTelegramBindings = async () => {
+      try {
+        // 1. Auto-clean specific removed test binding (requested removal on 31 Dec 2026)
+        const staleTestUser = allUsers.find(
+          (u) =>
+            u.id === 'uKJWjNBWeQX5Xs9cSQYYH77yh7g1' &&
+            u.telegramBound &&
+            u.telegramUserId === '7368123191' &&
+            String(u.telegramBoundAt || '').startsWith('2026-12-31T15:43:38')
+        );
+        if (staleTestUser) {
+          await adminResetTelegramBindDoc(staleTestUser.id);
+        }
+
+        // 2. Auto-credit any bound user whose ₹5 Telegram Bind Bonus hasn't settled yet
+        const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+        const apiKey = (() => {
+          try {
+            return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+          } catch {
+            return 'oe-famapp-test-2026';
+          }
+        })();
+        const res = await fetch(`${gwUrl}/api/telegram/status?refresh=0`, { headers: { 'x-api-key': apiKey } });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const bindingsList = Array.isArray(json?.bindings) ? json.bindings : [];
+        for (const b of bindingsList) {
+          if (!b?.uid || b.bonusStatus === 'Credited') continue;
+          const target = allUsers.find((u) => u.id === b.uid);
+          if (target?.telegramBonusCredited) {
+            void fetch(`${gwUrl}/api/telegram/admin/mark-bonus-credited`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+              body: JSON.stringify({ uid: b.uid }),
+            }).catch(() => {});
+            continue;
+          }
+          const creditedOk = await adminCreditTelegramBindBonusDoc(b.uid, {
+            userName: target?.name || b.name,
+            userEmail: target?.email || b.email,
+            telegramUserId: b.telegramUserId,
+            telegramUsername: b.telegramUsername,
+            boundAt: b.boundAt,
+            lockSignature: b.lockSignature,
+          }, Number(b.bonusAmount || 5));
+          if (creditedOk) {
+            void fetch(`${gwUrl}/api/telegram/admin/mark-bonus-credited`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+              body: JSON.stringify({ uid: b.uid }),
+            }).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+
     void pullGatewayPaidUpgrades();
-    const timer = window.setInterval(pullGatewayPaidUpgrades, 25000);
+    void reconcileTelegramBindings();
+    const timer = window.setInterval(() => {
+      void pullGatewayPaidUpgrades();
+      void reconcileTelegramBindings();
+    }, 25000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1698,14 +1764,42 @@ export default function App() {
     showToast(`Affiliate video ${id} approved`);
   };
 
+  const tgBonusSyncingRef = useRef<Set<string>>(new Set());
+
   const handleBotDataSynced = async (payload: {
     binding?: TelegramBindingInfo | null;
     streak?: StreakState | null;
     botSubmissions?: BotEmailSubmissionDto[];
   }) => {
     if (!hydratedUser) return;
-    if (payload.binding?.telegramUserId && !hydratedUser.telegramBound) {
-      await bindTelegramProfileDoc(hydratedUser.id, payload.binding);
+    if (payload.binding?.telegramUserId) {
+      if (!hydratedUser.telegramBound) {
+        await bindTelegramProfileDoc(hydratedUser.id, payload.binding);
+      }
+      if (!hydratedUser.telegramBonusCredited && !tgBonusSyncingRef.current.has(hydratedUser.id)) {
+        tgBonusSyncingRef.current.add(hydratedUser.id);
+        const bonusOutcome = await creditTelegramBindBonusDoc(
+          hydratedUser,
+          payload.binding,
+          Number(payload.binding.bonusAmount || 5)
+        );
+        if (bonusOutcome === 'credited') {
+          showToast('🎉 Telegram Bot Linked & +₹5 Auto-Collected to Wallet!');
+          if (auth.currentUser) {
+            const gwUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+            const idToken = await auth.currentUser.getIdToken().catch(() => '');
+            if (idToken) {
+              void fetch(`${gwUrl}/api/telegram/bind/ack-bonus`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ idToken }),
+              }).catch(() => {});
+            }
+          }
+        } else if (bonusOutcome === 'pending_admin') {
+          showToast('🎉 Telegram Bot Linked! ₹5 bonus queued & auto-credits shortly.');
+        }
+      }
     }
     if (payload.streak?.checkedDates?.length) {
       const mergedDates = Array.from(

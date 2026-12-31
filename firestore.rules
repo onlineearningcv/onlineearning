@@ -47,22 +47,44 @@ service cloud.firestore {
         request.resource.data.get('email', '') == resource.data.get('email', '') &&
         request.resource.data.get('photoURL', '') == resource.data.get('photoURL', '')
       );
+      let oldBal = resource.data.get('balance', 0);
+      let newBal = request.resource.data.get('balance', 0);
+      let oldTot = resource.data.get('totalEarned', 0);
+      let newTot = request.resource.data.get('totalEarned', 0);
+      let isOneTimeTgBonus =
+        resource.data.get('telegramBonusCredited', false) == false &&
+        request.resource.data.get('telegramBonusCredited', false) == true &&
+        resource.data.get('telegramBound', false) == false &&
+        request.resource.data.get('telegramBound', false) == true &&
+        request.resource.data.get('telegramUserId', '').size() >= 4 &&
+        request.resource.data.get('telegramBindSignature', '').size() >= 32 &&
+        oldBal is number && newBal is number && newBal == (oldBal + 5) &&
+        oldTot is number && newTot is number && newTot == (oldTot + 5);
+      let balanceDeltaOk = isOneTimeTgBonus || validBalanceChange();
+      let totalEarnedOk = isOneTimeTgBonus || (newTot == oldTot);
       let curTgBound = resource.data.get('telegramBound', false);
       let tgBindLockedOk = !curTgBound || (
         request.resource.data.get('telegramBound', false) == true &&
         request.resource.data.get('telegramUserId', '') == resource.data.get('telegramUserId', '') &&
-        request.resource.data.get('telegramBoundAt', '') == resource.data.get('telegramBoundAt', '')
+        request.resource.data.get('telegramBoundAt', '') == resource.data.get('telegramBoundAt', '') &&
+        (resource.data.get('telegramBonusCredited', false) == false || request.resource.data.get('telegramBonusCredited', false) == true)
       );
       return identityLockedOk &&
              tgBindLockedOk &&
+             balanceDeltaOk &&
              request.resource.data.get('role', 'user') == resource.data.get('role', 'user') &&
              statusOk &&
-             request.resource.data.get('totalEarned', 0) == resource.data.get('totalEarned', 0) &&
+             totalEarnedOk &&
              request.resource.data.get('pendingHold', 0) == resource.data.get('pendingHold', 0) &&
              request.resource.data.get('verifiedGmails', 0) == resource.data.get('verifiedGmails', 0) &&
              request.resource.data.get('activeReferrals', 0) == resource.data.get('activeReferrals', 0) &&
              request.resource.data.get('adminWarning', '') == resource.data.get('adminWarning', '') &&
              (curSt == 'suspended' ? request.resource.data.get('suspendedAt', '') == resource.data.get('suspendedAt', '') : true);
+    }
+
+    // Updated users update rule combines protectedUserFieldsUnchanged with one-time bind bonus
+    function canUserSelfUpdate() {
+      return protectedUserFieldsUnchanged();
     }
 
     function userIsActive() {
@@ -98,8 +120,7 @@ service cloud.firestore {
       );
       allow update: if isAdmin() || (
         isOwner(uid) &&
-        protectedUserFieldsUnchanged() &&
-        validBalanceChange()
+        canUserSelfUpdate()
       );
       allow delete: if isAdmin();
 
@@ -216,6 +237,7 @@ service cloud.firestore {
         request.resource.data.amount >= 0 &&
         (
           (request.resource.data.type == 'signup' && request.resource.data.status == 'Credited' && request.resource.data.amount <= 50) ||
+          (request.resource.data.type == 'telegram_join' && request.resource.data.status in ['Pending', 'Credited'] && request.resource.data.amount == 5) ||
           (request.resource.data.type == 'telegram_join' && request.resource.data.status == 'Pending' && request.resource.data.amount <= 50) ||
           (request.resource.data.type == 'spin_collect' && request.resource.data.status == 'Pending' && request.resource.data.amount == 100)
         );

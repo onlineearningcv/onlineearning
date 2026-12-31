@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bot,
+  CalendarCheck2,
   CheckCircle2,
   Copy,
   ExternalLink,
-  KeyRound,
+  Gift,
   Lock,
+  MailCheck,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -19,6 +22,9 @@ export interface TelegramBindingInfo {
   telegramUsername?: string;
   telegramFirstName?: string;
   boundAt: string;
+  bonusAmount?: number;
+  bonusStatus?: 'PendingSync' | 'Credited' | string;
+  bonusCreditedAt?: string | null;
   lockSignature?: string;
 }
 
@@ -70,7 +76,9 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
 }) => {
   const cleanGw = (gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
   const [loading, setLoading] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [joiningBot, setJoiningBot] = useState(false);
+  const [awaitingBotReturn, setAwaitingBotReturn] = useState(false);
+  const [showManualFallback, setShowManualFallback] = useState(false);
   const [botUsername, setBotUsername] = useState('onlineearning_cv_bot');
   const [binding, setBinding] = useState<TelegramBindingInfo | null>(() =>
     user.telegramBound && user.telegramUserId
@@ -79,6 +87,8 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
           telegramUserId: user.telegramUserId,
           telegramUsername: user.telegramUsername,
           boundAt: user.telegramBoundAt || '',
+          bonusAmount: 5,
+          bonusStatus: user.telegramBonusCredited ? 'Credited' : 'PendingSync',
           lockSignature: user.telegramBindSignature,
         }
       : null
@@ -86,10 +96,12 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
   const [bindCode, setBindCode] = useState<string>('');
   const [expiresInSec, setExpiresInSec] = useState<number>(0);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const onSyncedRef = useRef(onBotDataSynced);
+  onSyncedRef.current = onBotDataSynced;
 
-  const fetchStatus = async (silent = false) => {
+  const fetchStatus = async (silent = false): Promise<BindStatusResponse | null> => {
     const fbUser = auth.currentUser;
-    if (!fbUser) return;
+    if (!fbUser) return null;
     if (!silent) setLoading(true);
     setErrMsg(null);
     try {
@@ -101,19 +113,23 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
       });
       const json = (await res.json()) as BindStatusResponse;
       if (!res.ok || !json.ok) {
-        if (!silent) setErrMsg(json.error || 'Could not fetch Telegram bind status.');
-        return;
+        if (!silent) setErrMsg(json.error || 'Could not check Telegram Bot status.');
+        return null;
       }
       if (json.botUsername) setBotUsername(json.botUsername);
       if (json.binding) {
         setBinding(json.binding);
         setBindCode('');
-      } else if (json.activeCode?.code) {
-        setBindCode(json.activeCode.code);
-        setExpiresInSec(json.activeCode.expiresInSec || 0);
+        setAwaitingBotReturn(false);
+      } else {
+        setBinding(null);
+        if (json.activeCode?.code) {
+          setBindCode(json.activeCode.code);
+          setExpiresInSec(json.activeCode.expiresInSec || 0);
+        }
       }
-      if (onBotDataSynced) {
-        await onBotDataSynced({
+      if (onSyncedRef.current) {
+        await onSyncedRef.current({
           binding: json.binding || null,
           streak: json.streak || null,
           botSubmissions: json.botSubmissions || [],
@@ -122,12 +138,14 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
       if (!silent) {
         onToast(
           json.bound
-            ? 'Telegram Bind Verified & Synced!'
-            : 'Status checked. Bot me /bind CODE bhejein.'
+            ? 'Telegram Bot Connected & ₹5 Bonus Synced!'
+            : 'Status checked. Join Bot par click karke verify complete karein.'
         );
       }
+      return json;
     } catch (err) {
       if (!silent) setErrMsg(err instanceof Error ? err.message : 'Network error');
+      return null;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -146,13 +164,34 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
     return () => window.clearInterval(t);
   }, [expiresInSec]);
 
-  const handleGenerateCode = async () => {
+  // Automatic polling while user is in Telegram clicking Start + Verify -> auto-collect ₹5 on return!
+  useEffect(() => {
+    if (!awaitingBotReturn || binding?.telegramUserId) return;
+    let cancelled = false;
+    let ticks = 0;
+    const iv = window.setInterval(async () => {
+      if (cancelled) return;
+      ticks += 1;
+      const res = await fetchStatus(true);
+      if (res?.bound || ticks >= 30) {
+        setAwaitingBotReturn(false);
+        window.clearInterval(iv);
+      }
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(iv);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingBotReturn, binding?.telegramUserId]);
+
+  const handleJoinBotAutoBind = async () => {
     const fbUser = auth.currentUser;
     if (!fbUser) {
       onToast('Please sign in first.');
       return;
     }
-    setGenerating(true);
+    setJoiningBot(true);
     setErrMsg(null);
     try {
       const idToken = await fbUser.getIdToken();
@@ -170,21 +209,28 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
       if (!res.ok || !json.ok) {
         if (json.alreadyBound && json.binding) {
           setBinding(json.binding);
+          await onSyncedRef.current?.({ binding: json.binding });
         }
-        setErrMsg(json.error || 'Could not generate bind code.');
-        onToast(json.error || 'Bind code failed');
+        setErrMsg(json.error || 'Could not launch Join Bot.');
+        onToast(json.error || 'Could not start Join Bot');
         return;
       }
-      if (json.botUsername) setBotUsername(json.botUsername);
-      setBindCode(String(json.bindCode || ''));
+      const nextBotUser = String(json.botUsername || botUsername || 'onlineearning_cv_bot');
+      const code = String(json.bindCode || '');
+      setBotUsername(nextBotUser);
+      setBindCode(code);
       setExpiresInSec(Number(json.ttlSeconds || 600));
-      onToast('1-Time Bind Code generated! Copy karke bot me bhejein.');
+      setAwaitingBotReturn(true);
+
+      const deepLink = `https://t.me/${nextBotUser}?start=${encodeURIComponent(code)}`;
+      window.open(deepLink, '_blank', 'noopener,noreferrer');
+      onToast('Telegram Bot open ho raha hai — START & Verify dabate hi ₹5 auto-collect ho jayega!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gateway unavailable';
       setErrMsg(msg);
       onToast(msg);
     } finally {
-      setGenerating(false);
+      setJoiningBot(false);
     }
   };
 
@@ -197,133 +243,211 @@ export const TelegramBindCard: React.FC<TelegramBindCardProps> = ({
     onToast(`${label} copied`);
   };
 
-  const isLockedBound = Boolean(binding?.telegramUserId || user.telegramBound);
-  const displayTgId = binding?.telegramUserId || user.telegramUserId || '';
-  const displayTgUser = binding?.telegramUsername || user.telegramUsername || '';
+  const isLockedBound = Boolean(binding?.telegramUserId);
+  const displayTgId = binding?.telegramUserId || '';
+  const displayTgUser = binding?.telegramUsername || '';
+  const bonusCredited = Boolean(user.telegramBonusCredited || binding?.bonusStatus === 'Credited');
+  const deepLinkHref = bindCode
+    ? `https://t.me/${botUsername}?start=${encodeURIComponent(bindCode)}`
+    : `https://t.me/${botUsername}`;
 
   return (
-    <div className="bg-[#060d1b] border border-sky-400/30 rounded-xl p-5 space-y-4 text-xs shadow-lg">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10.5px] font-bold uppercase tracking-wider">
-            <ShieldCheck className="w-3.5 h-3.5" /> Telegram Account Bind • 1-Time Security Lock
+    <div className="oe-tg-hero-card rounded-2xl border border-sky-400/40 p-5 sm:p-6 space-y-5 text-xs relative overflow-hidden">
+      {/* Top Hero Row */}
+      <div className="flex flex-wrap items-start justify-between gap-4 relative z-10">
+        <div className="flex items-start gap-3.5 max-w-2xl">
+          <div className="oe-bot-float w-12 h-12 rounded-2xl bg-gradient-to-br from-[#229ED9] via-indigo-500 to-emerald-500 text-white flex items-center justify-center shadow-lg shadow-sky-500/30 shrink-0 border border-white/25">
+            <Bot className="w-6 h-6" />
           </div>
-          <h3 className="font-display text-base font-extrabold text-white">
-            {isLockedBound
-              ? 'Telegram Bot Permanently Linked'
-              : 'Bind Your Telegram Bot (Channel + Group Verified Required)'}
-          </h3>
-          <p className="text-slate-300 leading-relaxed max-w-2xl">
-            {isLockedBound
-              ? 'Aapka account permanently 1-to-1 Telegram Bot se bind hai. Bot ke zariye sirf Daily Check-In aur Fresh Gmail Email Task perform kar sakte hain.'
-              : 'Pehle @' +
-                botUsername +
-                ' par Channel + Group join verify karein. Uske baad yahan se 1-Time Bind Code lekar bot me bhejein. Security rule: 1 account sirf 1 baar bind hota hai.'}
-          </p>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#229ED9]/20 border border-[#229ED9]/45 text-sky-200 text-[10.5px] font-extrabold uppercase tracking-wider">
+                <Sparkles className="w-3 h-3 text-amber-300" /> Telegram Official Bot
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500/25 to-emerald-500/25 border border-amber-400/45 text-amber-200 text-[10.5px] font-extrabold">
+                <Gift className="w-3 h-3 text-amber-300" /> +₹5 Instant Auto-Bonus
+              </span>
+            </div>
+            <h3 className="font-display text-lg sm:text-xl font-extrabold text-white tracking-tight">
+              {isLockedBound
+                ? '🎉 Telegram Bot Linked & +₹5 Bonus Unlocked!'
+                : 'Join Official Telegram Bot — Instant Auto-Bind & ₹5 Free'}
+            </h3>
+            <p className="text-slate-200 leading-relaxed">
+              {isLockedBound
+                ? 'Aapka Telegram Bot permanently 1-to-1 connected hai. Bot ke zariye sirf Daily Check-In (Streak) aur Fresh Gmail Email Tasks perform karein!'
+                : 'Niche "Join Bot" par click karein, Telegram me Channel + Group join karke Verify dabayein — automatic bind ke saath turant ₹5 wallet me collect ho jayega!'}
+            </p>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => void fetchStatus(false)}
           disabled={loading}
-          className="px-3 py-1.5 rounded-lg border border-sky-400/30 hover:bg-sky-500/10 text-sky-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          className="px-3.5 py-2 rounded-xl bg-[#030a17]/80 hover:bg-[#030a17] border border-sky-400/35 text-sky-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          {loading ? 'Syncing...' : 'Sync Bot'}
+          {loading ? 'Syncing...' : 'Sync Status'}
         </button>
       </div>
 
       {errMsg && (
-        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-400/40 text-rose-200">
+        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/45 text-rose-100 font-medium">
           {errMsg}
         </div>
       )}
 
       {isLockedBound ? (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-emerald-300 font-extrabold flex items-center gap-1.5 text-sm">
-              <Lock className="w-4 h-4" /> Bound &amp; Locked Permanently
-            </p>
-            <p className="font-mono text-slate-200">
-              Telegram ID: <strong className="text-white">{displayTgId}</strong>
-              {displayTgUser ? ` (@${displayTgUser})` : ''}
-            </p>
-            <p className="text-[11px] text-slate-400">
-              Allowed inside Bot: <strong className="text-sky-300">Daily Check-In</strong> &amp;{' '}
-              <strong className="text-sky-300">Fresh Email (Gmail) Task</strong> only.
-            </p>
-          </div>
-
-          <a
-            href={`https://t.me/${botUsername}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5"
-          >
-            Open @{botUsername} <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={`https://t.me/${botUsername}?start=verify`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold inline-flex items-center gap-1.5"
-            >
-              1. Verify Channel &amp; Group in Bot <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <button
-              type="button"
-              onClick={() => void handleGenerateCode()}
-              disabled={generating}
-              className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              {generating ? 'Generating...' : bindCode ? 'Regenerate 1-Time Code' : '2. Generate 1-Time Bind Code'}
-            </button>
-          </div>
-
-          {bindCode && (
-            <div className="p-4 rounded-xl bg-[#030a17] border border-indigo-400/40 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-indigo-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" /> Single-Use Bind Command (Valid {Math.floor(expiresInSec / 60)}m {expiresInSec % 60}s)
-                </span>
-                <span className="text-[11px] text-amber-300 font-semibold">
-                  🔒 1 Account = 1 Permanent Link Only
-                </span>
-              </div>
-
+        <div className="rounded-xl bg-[#030a17]/85 border border-emerald-400/40 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-slate-950 border border-sky-400/30 font-mono text-sm font-extrabold text-emerald-300 tracking-wide">
-                  /bind {bindCode}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyCommand(`/bind ${bindCode}`, 'Bind Command')}
-                  className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-extrabold text-sm">
+                  <Lock className="w-4 h-4" /> Permanently Connected (1 User = 1 Link)
+                </span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                    bonusCredited
+                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300'
+                      : 'bg-amber-500/20 border border-amber-400/40 text-amber-300'
+                  }`}
                 >
-                  <Copy className="w-3.5 h-3.5" /> Copy `/bind`
-                </button>
-                <a
-                  href={`https://t.me/${botUsername}?start=${encodeURIComponent(bindCode)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5"
-                >
-                  Open Bot &amp; Auto-Bind <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                  {bonusCredited ? '💰 ₹5 Bonus Credited ✅' : '⚡ Auto-Collecting ₹5 Bonus...'}
+                </span>
               </div>
-
-              <p className="text-[11px] text-slate-400">
-                Bot me code bhejne ke baad upar <strong className="text-sky-300">Sync Bot</strong> par click karein — turant{' '}
-                <CheckCircle2 className="w-3 h-3 inline text-emerald-400" /> Permanently Linked dikhega.
+              <p className="font-mono text-slate-200">
+                Telegram ID: <strong className="text-white">{displayTgId}</strong>
+                {displayTgUser ? ` (@${displayTgUser})` : ''}
               </p>
             </div>
+
+            <a
+              href={`https://t.me/${botUsername}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="oe-tg-btn-shimmer px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#229ED9] via-indigo-500 to-emerald-500 text-white font-extrabold inline-flex items-center gap-2 shadow-lg shadow-emerald-500/20"
+            >
+              <Bot className="w-4 h-4" /> Open @{botUsername} Tasks <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-2.5 pt-2 border-t border-sky-400/15">
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-indigo-500/10 border border-indigo-400/30">
+              <CalendarCheck2 className="w-4 h-4 text-amber-300 shrink-0" />
+              <div>
+                <p className="font-bold text-white">Daily Check-In in Bot</p>
+                <p className="text-[11px] text-slate-300">Send `/checkin` or tap Daily Check-In button</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/30">
+              <MailCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+              <div>
+                <p className="font-bold text-white">Email (Gmail) Task in Bot</p>
+                <p className="text-[11px] text-slate-300">Send `/gmail` for guided ₹14 Gmail task</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Colorful 3-Step Animated Pipeline */}
+          <div className="grid sm:grid-cols-3 gap-2.5">
+            <div className="p-3 rounded-xl bg-[#030a17]/75 border border-[#229ED9]/35 flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-[#229ED9]/20 text-sky-300 font-extrabold flex items-center justify-center shrink-0">
+                1
+              </span>
+              <div>
+                <p className="font-bold text-white">Click Join Bot</p>
+                <p className="text-[10.5px] text-slate-300">Auto-bind code sath open hoga</p>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#030a17]/75 border border-indigo-400/35 flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-300 font-extrabold flex items-center justify-center shrink-0">
+                2
+              </span>
+              <div>
+                <p className="font-bold text-white">Join Channel &amp; Group</p>
+                <p className="text-[10.5px] text-slate-300">Bot me Verify button dabayein</p>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#030a17]/75 border border-emerald-400/35 flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-300 font-extrabold flex items-center justify-center shrink-0">
+                ₹5
+              </span>
+              <div>
+                <p className="font-bold text-white">Automatic ₹5 Collect</p>
+                <p className="text-[10.5px] text-slate-300">Seedha aapke Wallet me credit!</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void handleJoinBotAutoBind()}
+              disabled={joiningBot}
+              className="oe-tg-btn-shimmer px-6 py-3 rounded-xl bg-gradient-to-r from-[#229ED9] via-indigo-500 to-emerald-500 hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-xl shadow-indigo-500/25 cursor-pointer disabled:opacity-60"
+            >
+              <Bot className="w-5 h-5" />
+              {joiningBot ? 'Opening Bot...' : 'Join Bot & Auto-Collect ₹5'}
+              <ExternalLink className="w-4 h-4" />
+            </button>
+
+            {bindCode && (
+              <a
+                href={deepLinkHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-3 rounded-xl bg-[#030a17]/90 hover:bg-slate-900 border border-emerald-400/45 text-emerald-300 font-bold inline-flex items-center gap-1.5"
+              >
+                Open @{botUsername} Directly <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+
+          {awaitingBotReturn && (
+            <div className="p-3 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-indigo-100 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+                Waiting for Telegram verification… Bot me <strong>START</strong> aur <strong>Verify</strong> dabate hi ₹5 auto-collect ho jayega!
+              </span>
+              <span className="font-mono text-[11px] text-amber-300">
+                Active Code: {bindCode} ({Math.floor(expiresInSec / 60)}m {expiresInSec % 60}s)
+              </span>
+            </div>
           )}
+
+          {bindCode && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowManualFallback((v) => !v)}
+                className="text-[11px] text-sky-300 hover:text-sky-200 underline cursor-pointer"
+              >
+                {showManualFallback ? 'Hide manual code option' : 'Agar automatic open na ho? Manual command dekhein'}
+              </button>
+              {showManualFallback && (
+                <div className="mt-2 p-3 rounded-xl bg-[#030a17] border border-sky-400/25 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-emerald-300 font-bold">/bind {bindCode}</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyCommand(`/bind ${bindCode}`, 'Bot Command')}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Copy
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-300 flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>
+              Security: 1 user sirf 1 baar permanently link ho sakta hai (<CheckCircle2 className="w-3 h-3 inline text-emerald-400" /> Verified Channel + Group required).
+            </span>
+          </p>
         </div>
       )}
     </div>

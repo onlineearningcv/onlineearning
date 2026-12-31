@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { readDb, writeDb } from './store.mjs';
 import {
+  BOT_BIND_BONUS_INR,
   getBindingByTelegramId,
   performTelegramDailyCheckIn,
   redeemBindCodeInBot,
@@ -422,6 +423,12 @@ export function recordTelegramTester(db, fromUser, verifyState = null) {
       ? { verifiedBoth: true, verifiedAt: prev.verifiedAt || nowIso }
       : {}),
     ...(verifyState && verifyState.bothJoined === false ? { verifiedBoth: false } : {}),
+    ...(verifyState && 'pendingBindCode' in verifyState
+      ? {
+          pendingBindCode: verifyState.pendingBindCode || null,
+          pendingBindSetAtMs: verifyState.pendingBindCode ? Date.now() : null,
+        }
+      : {}),
   };
   if (idx >= 0) {
     db.telegramTesters[idx] = entry;
@@ -434,14 +441,21 @@ export function recordTelegramTester(db, fromUser, verifyState = null) {
   return entry;
 }
 
-function buildJoinButtons({ channelUrl, groupUrl }) {
+function buildJoinButtons({ channelUrl, groupUrl, hasPendingCode = false }) {
   const row1 = [];
   if (channelUrl) row1.push({ text: '📢 Join Channel', url: channelUrl });
   if (groupUrl) row1.push({ text: '👥 Join Group', url: groupUrl });
   return {
     inline_keyboard: [
       ...(row1.length > 0 ? [row1] : []),
-      [{ text: '✅ Verify Joined (Channel + Group)', callback_data: 'verify_both' }],
+      [
+        {
+          text: hasPendingCode
+            ? '✅ Verify & Auto-Claim ₹5 Bonus'
+            : '✅ Verify Joined (Channel + Group)',
+          callback_data: 'verify_both',
+        },
+      ],
     ],
   };
 }
@@ -450,7 +464,7 @@ function buildPostVerifyKeyboard(binding) {
   if (!binding) {
     return {
       inline_keyboard: [
-        [{ text: '🔗 How to Bind Account (/bind CODE)', callback_data: 'tg_bind_help' }],
+        [{ text: '🚀 Join Bot from Website to Claim ₹5', url: 'https://onlineearning.cv/dashboard' }],
         [{ text: '✅ My Verification Status', callback_data: 'tg_my_status' }],
       ],
     };
@@ -461,49 +475,78 @@ function buildPostVerifyKeyboard(binding) {
         { text: '📅 Daily Check-In (Streak)', callback_data: 'tg_daily_checkin' },
         { text: '📧 Email (Gmail) Task', callback_data: 'tg_email_task' },
       ],
-      [{ text: '🔒 Account & Bot Status', callback_data: 'tg_my_status' }],
+      [
+        { text: '🔒 Account & ₹5 Bonus Status', callback_data: 'tg_my_status' },
+        { text: '🌐 Open Wallet', url: 'https://onlineearning.cv/dashboard' },
+      ],
     ],
   };
 }
 
+function buildStreakBar(days) {
+  const total = 10;
+  const filled = Math.min(total, Math.max(0, Math.round((Number(days || 0) / 30) * total)));
+  return '🟦'.repeat(filled) + '⬜'.repeat(total - filled);
+}
+
+function formatBindSuccessHtml(binding) {
+  const bonus = Number(binding?.bonusAmount || BOT_BIND_BONUS_INR);
+  return [
+    `🎊✨ <b>CONGRATULATIONS! ACCOUNT BOUND + ₹${bonus} UNLOCKED!</b> ✨🎊`,
+    '',
+    '<blockquote>💎 <b>Auto-Bind &amp; ₹5 Instant Collection Complete</b>\nWebsite Wallet me aapka <b>₹' +
+      bonus +
+      '.00</b> bonus automatic credit/sync ho jayega!</blockquote>',
+    '',
+    `👤 <b>Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code>`,
+    `🆔 <b>App ID:</b> <code>${escapeHtml(binding.appId || 'OE')}</code>`,
+    `🤖 <b>Telegram ID:</b> <code>${escapeHtml(binding.telegramUserId)}</code>`,
+    `🛡️ <b>Security Lock:</b> Permanent 1-to-1 Lock (1 User = 1 Bind)`,
+    '',
+    '🔥 <b>Bot Menu Unlocked (2 Exclusive Tasks):</b>',
+    '• 📅 <b>Daily Check-In</b> — 30-Day Streak badhayein',
+    '• 📧 <b>Email (Gmail) Task</b> — Guided profile se ₹14+ earn karein',
+  ].join('\n');
+}
+
 function formatBotVerifyText(res, fromUser, { wasAlreadyVerified = false, binding = null } = {}) {
-  const name = fromUser?.first_name || 'Tester';
-  const handle = fromUser?.username ? `@${fromUser.username}` : 'No username';
+  const name = escapeHtml(fromUser?.first_name || 'Member');
+  const handle = fromUser?.username ? `@${escapeHtml(fromUser.username)}` : 'No username';
   const chLine = res.channel?.joined
-    ? `✅ Channel (${res.channel?.title || 'Official'}): Joined (${res.channel?.memberStatus})`
+    ? `✅ <b>Channel (${escapeHtml(res.channel?.title || 'Official')}):</b> Joined (${escapeHtml(res.channel?.memberStatus)})`
     : res.channel?.botNeedsAdmin
-      ? `⚠️ Channel: ${res.channel?.error}`
-      : `❌ Channel (${res.channel?.title || 'Official'}): Not Joined (${res.channel?.memberStatus})`;
+      ? `⚠️ <b>Channel:</b> ${escapeHtml(res.channel?.error)}`
+      : `❌ <b>Channel (${escapeHtml(res.channel?.title || 'Official')}):</b> Not Joined (${escapeHtml(res.channel?.memberStatus)})`;
   const gpLine = res.group?.joined
-    ? `✅ Group (${res.group?.title || 'Support'}): Joined (${res.group?.memberStatus})`
+    ? `✅ <b>Group (${escapeHtml(res.group?.title || 'Support')}):</b> Joined (${escapeHtml(res.group?.memberStatus)})`
     : res.group?.botNeedsAdmin
-      ? `⚠️ Group: ${res.group?.error}`
-      : `❌ Group (${res.group?.title || 'Support'}): Not Joined (${res.group?.memberStatus})`;
+      ? `⚠️ <b>Group:</b> ${escapeHtml(res.group?.error)}`
+      : `❌ <b>Group (${escapeHtml(res.group?.title || 'Support')}):</b> Not Joined (${escapeHtml(res.group?.memberStatus)})`;
 
   if (!res.bothJoined) {
     return [
-      `OnlineEarning Join Verification`,
-      `Tester: ${name} (${handle})`,
-      `Telegram User ID: ${res.telegramUserId}`,
+      `🛡️ <b>OnlineEarning Join Verification</b>`,
+      `👤 <b>Member:</b> ${name} (${handle})`,
+      `🆔 <b>Telegram ID:</b> <code>${escapeHtml(res.telegramUserId)}</code>`,
       '',
       chLine,
       gpLine,
       '',
-      '⏳ INCOMPLETE! Dono (Channel + Group) join karke dubara Verify dabaiye.',
+      '⏳ <b>INCOMPLETE!</b> Dono (Channel + Group) join karke dubara Verify dabaiye — <b>+₹5 Bonus</b> wait kar raha hai!',
     ].join('\n');
   }
 
   const head = wasAlreadyVerified
-    ? '✅ Already Verified! Aap Channel aur Group dono pehle hi join & verify kar chuke hain.'
-    : '🎉 VERIFIED! Aapne Channel aur Group DONO join kar liye hain.';
+    ? '🌟 <b>✅ Already Verified!</b> Aap Channel aur Group dono pehle hi join &amp; verify kar chuke hain.'
+    : '🎉 <b>VERIFIED!</b> Channel aur Group DONO join confirmed!';
 
   const nextStep = binding
-    ? `🔒 Bound Account: ${binding.email || binding.uid} (${binding.appId || 'OE'}) — Permanent 1-Time Link Active!\nAb aap niche se sirf 📅 Daily Check-In aur 📧 Email Task kar sakte hain.`
-    : '🔗 Next Step (Website Account Bind — 1-Time Only):\nWebsite Dashboard par "Telegram Bind Code" generate karein aur yahan bhejein:\n/bind OEBIND-XXXX-XXXX';
+    ? `<blockquote>🔒 <b>Bound Account:</b> <code>${escapeHtml(binding.email || binding.uid)}</code> (${escapeHtml(binding.appId || 'OE')})\n💰 <b>₹${Number(binding.bonusAmount || BOT_BIND_BONUS_INR)} Bind Bonus:</b> ${binding.bonusStatus === 'Credited' ? 'Credited to Wallet ✅' : 'Auto-Collecting to Wallet ⚡'}</blockquote>\nNiche buttons se <b>📅 Daily Check-In</b> ya <b>📧 Email Task</b> shuru karein!`
+    : `<blockquote>🎁 <b>Get ₹${BOT_BIND_BONUS_INR} Instant Bonus!</b>\nOnlineEarning Website Dashboard par <b>"🚀 Join Bot &amp; Claim ₹5"</b> button dabaiye — automatic bind &amp; ₹${BOT_BIND_BONUS_INR} collect ho jayega!</blockquote>`;
 
   return [
     head,
-    `Telegram User ID: ${res.telegramUserId} (${handle})`,
+    `🆔 <b>Telegram ID:</b> <code>${escapeHtml(res.telegramUserId)}</code> (${handle})`,
     chLine,
     gpLine,
     '',
@@ -638,12 +681,35 @@ export async function handleTelegramUpdate(
     // Handle /bind OEBIND-... or deep-link /start OEBIND-...
     const possibleCode = cmdToken === '/bind' ? argStr : cmdToken === '/start' && /^OEBIND-/i.test(argStr) ? argStr : '';
     if (cmdToken === '/bind' || possibleCode) {
-      if (!verifyRes.bothJoined && !possibleCode) {
+      if (!verifyRes.bothJoined) {
+        if (possibleCode && /^OEBIND-/i.test(possibleCode)) {
+          recordTelegramTester(activeDb, fromUser, { pendingBindCode: possibleCode.trim().toUpperCase() });
+        }
         if (!db) writeDb(activeDb);
+        const pendingWelcome = [
+          `🚀✨ <b>Welcome to OnlineEarning Bot (+₹${BOT_BIND_BONUS_INR} Bonus)!</b>`,
+          '',
+          possibleCode
+            ? `🔐 <b>Auto-Bind Code Reserved:</b> <code>${escapeHtml(possibleCode.toUpperCase())}</code>`
+            : '',
+          `<blockquote>1️⃣ Niche <b>📢 Join Channel</b> dabakar Channel join karein\n2️⃣ Niche <b>👥 Join Group</b> dabakar Group join karein\n3️⃣ Fir <b>✅ Verify &amp; Auto-Claim ₹${BOT_BIND_BONUS_INR} Bonus</b> dabaiye!</blockquote>`,
+          `🆔 Your Telegram ID: <code>${fromUser.id}</code>`,
+        ]
+          .filter(Boolean)
+          .join('\n');
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          {
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: pendingWelcome,
+            reply_markup: buildJoinButtons({
+              channelUrl: chTarget.joinUrl || DEFAULT_CHANNEL_URL,
+              groupUrl: gpTarget.joinUrl || DEFAULT_GROUP_URL,
+              hasPendingCode: Boolean(possibleCode),
+            }),
+          },
           fetchImpl
         );
         return { ok: true, handled: 'bind_needs_verify' };
@@ -653,6 +719,9 @@ export async function handleTelegramUpdate(
         fromUser,
         bothJoined: Boolean(verifyRes.ok && verifyRes.bothJoined),
       });
+      if (bindRes.ok) {
+        recordTelegramTester(activeDb, fromUser, { pendingBindCode: null });
+      }
       if (!db) writeDb(activeDb);
       if (bindRes.ok) {
         const b = bindRes.binding;
@@ -661,7 +730,8 @@ export async function handleTelegramUpdate(
           'sendMessage',
           {
             chat_id: chatId,
-            text: `🔒 BIND SUCCESSFUL (Permanent 1-Time Lock)!\nWebsite Account: ${b.email || b.uid} (${b.appId || 'OE'})\nTelegram ID: ${b.telegramUserId}\n\nNote: Yeh Telegram aur Website account ab hamesha ke liye locked link hain (1 user = 1 link).\nAb aap niche se Daily Check-In aur Email Task kar sakte hain!`,
+            parse_mode: 'HTML',
+            text: formatBindSuccessHtml(b),
             reply_markup: buildPostVerifyKeyboard(b),
           },
           fetchImpl
@@ -673,7 +743,8 @@ export async function handleTelegramUpdate(
         'sendMessage',
         {
           chat_id: chatId,
-          text: bindRes.error || 'Bind fail hua.',
+          parse_mode: 'HTML',
+          text: escapeHtml(bindRes.error || 'Bind fail hua.'),
           reply_markup: verifyRes.bothJoined ? buildPostVerifyKeyboard(binding) : joinKeyboard,
         },
         fetchImpl
@@ -687,7 +758,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          { chat_id: chatId, parse_mode: 'HTML', text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
           fetchImpl
         );
         return { ok: true, handled: 'checkin_needs_verify' };
@@ -695,14 +766,14 @@ export async function handleTelegramUpdate(
       const chk = performTelegramDailyCheckIn(activeDb, { telegramUserId: fromUser.id, binding });
       if (!db) writeDb(activeDb);
       const replyTxt = !chk.ok
-        ? chk.error
+        ? escapeHtml(chk.error)
         : chk.alreadyCheckedToday
-          ? `✅ Aaj ka Daily Check-In pehle hi complete ho chuka hai!\n🔥 Current 30-Day Streak: Day ${chk.streak.currentStreak}/30 (Best: ${chk.streak.longestStreak})`
-          : `🎉 Daily Check-In Complete via Bot!\n🔥 Streak: Day ${chk.streak.currentStreak}/30 (Best: ${chk.streak.longestStreak})\nWebsite Dashboard par automatically sync ho jayega.`;
+          ? `✅ <b>Aaj ka Daily Check-In pehle hi complete hai!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}`
+          : `🎉🔥 <b>Daily Check-In Complete via Bot!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}\n<i>Website Dashboard par automatically sync ho gaya hai!</i>`;
       await callTelegramApi(
         activeToken,
         'sendMessage',
-        { chat_id: chatId, text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding) },
+        { chat_id: chatId, parse_mode: 'HTML', text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding) },
         fetchImpl
       );
       return { ok: true, handled: 'checkin_command', checkIn: chk };
@@ -714,7 +785,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          { chat_id: chatId, parse_mode: 'HTML', text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
           fetchImpl
         );
         return { ok: true, handled: 'gmail_needs_verify' };
@@ -725,7 +796,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: ses.error, reply_markup: buildPostVerifyKeyboard(binding) },
+          { chat_id: chatId, parse_mode: 'HTML', text: escapeHtml(ses.error), reply_markup: buildPostVerifyKeyboard(binding) },
           fetchImpl
         );
         return { ok: true, handled: 'gmail_needs_bind' };
@@ -758,7 +829,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: chatId, text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          { chat_id: chatId, parse_mode: 'HTML', text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
           fetchImpl
         );
         return { ok: true, handled: 'submit_gmail_needs_verify' };
@@ -770,27 +841,53 @@ export async function handleTelegramUpdate(
       });
       if (!db) writeDb(activeDb);
       const replyTxt = subRes.ok
-        ? `✅ Email Task Submitted Successfully!\n🆔 ID: ${subRes.submission.id}\n✉️ Gmail: ${subRes.submission.submittedEmail}\n💰 Reward: ₹${subRes.submission.amount} (Pending Admin Verification)`
-        : subRes.error;
+        ? `✅ <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)`
+        : escapeHtml(subRes.error);
       await callTelegramApi(
         activeToken,
         'sendMessage',
-        { chat_id: chatId, text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding) },
+        { chat_id: chatId, parse_mode: 'HTML', text: replyTxt, reply_markup: buildPostVerifyKeyboard(binding) },
         fetchImpl
       );
       return { ok: true, handled: 'submit_gmail_command', subRes };
     }
 
-    if (cmdToken === '/verify' || cmdToken === '/check') {
+    if (cmdToken === '/verify' || cmdToken === '/check' || cmdToken === '/status') {
+      // Auto-redeem reserved pending bind code if user just joined both chats!
+      const freshTester = (activeDb.telegramTesters || []).find((t) => String(t.userId) === String(fromUser.id));
+      if (verifyRes.ok && verifyRes.bothJoined && !binding && freshTester?.pendingBindCode) {
+        const autoBind = redeemBindCodeInBot(activeDb, {
+          rawCode: freshTester.pendingBindCode,
+          fromUser,
+          bothJoined: true,
+        });
+        if (autoBind.ok) {
+          recordTelegramTester(activeDb, fromUser, { pendingBindCode: null });
+          if (!db) writeDb(activeDb);
+          await callTelegramApi(
+            activeToken,
+            'sendMessage',
+            {
+              chat_id: chatId,
+              parse_mode: 'HTML',
+              text: formatBindSuccessHtml(autoBind.binding),
+              reply_markup: buildPostVerifyKeyboard(autoBind.binding),
+            },
+            fetchImpl
+          );
+          return { ok: true, handled: 'auto_bind_on_verify', binding: autoBind.binding };
+        }
+      }
       if (!db) writeDb(activeDb);
       const replyText = verifyRes.ok
         ? formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified, binding })
-        : `Error: ${verifyRes.error}`;
+        : `Error: ${escapeHtml(verifyRes.error)}`;
       await callTelegramApi(
         activeToken,
         'sendMessage',
         {
           chat_id: chatId,
+          parse_mode: 'HTML',
           text: replyText,
           reply_markup: verifyRes.bothJoined ? buildPostVerifyKeyboard(binding) : joinKeyboard,
         },
@@ -807,6 +904,7 @@ export async function handleTelegramUpdate(
         'sendMessage',
         {
           chat_id: chatId,
+          parse_mode: 'HTML',
           text: formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified, binding }),
           reply_markup: buildPostVerifyKeyboard(binding),
         },
@@ -816,18 +914,16 @@ export async function handleTelegramUpdate(
     }
 
     const welcomeText = [
-      `👋 OnlineEarning Verification Bot`,
-      `Your Telegram ID: ${fromUser.id}${fromUser.username ? ` (@${fromUser.username})` : ''}`,
+      `🚀 <b>OnlineEarning Official Bot (+₹${BOT_BIND_BONUS_INR} Instant Bonus)</b>`,
+      `🆔 <b>Your Telegram ID:</b> <code>${fromUser.id}</code>${fromUser.username ? ` (@${escapeHtml(fromUser.username)})` : ''}`,
       '',
-      `1️⃣ Niche "Join Channel" par click karke Channel join karein`,
-      `2️⃣ Niche "Join Group" par click karke Group join karein`,
-      `3️⃣ Fir "✅ Verify Joined (Channel + Group)" button dabaiye!`,
+      `<blockquote>1️⃣ Niche <b>📢 Join Channel</b> par click karke Channel join karein\n2️⃣ Niche <b>👥 Join Group</b> par click karke Group join karein\n3️⃣ Fir <b>✅ Verify Joined (Channel + Group)</b> button dabaiye!</blockquote>`,
     ].join('\n');
 
     await callTelegramApi(
       activeToken,
       'sendMessage',
-      { chat_id: chatId, text: welcomeText, reply_markup: joinKeyboard },
+      { chat_id: chatId, parse_mode: 'HTML', text: welcomeText, reply_markup: joinKeyboard },
       fetchImpl
     );
     return { ok: true, handled: 'start_or_message' };
@@ -855,7 +951,22 @@ export async function handleTelegramUpdate(
         fetchImpl,
       });
       recordTelegramTester(activeDb, fromUser, { bothJoined: Boolean(verifyRes.ok && verifyRes.bothJoined) });
-      const binding = getBindingByTelegramId(activeDb, fromUser.id);
+      let binding = getBindingByTelegramId(activeDb, fromUser.id);
+
+      // Auto-redeem reserved pending bind code from Join Bot deep link + unlock ₹5!
+      let autoBoundRes = null;
+      const testerAfter = (activeDb.telegramTesters || []).find((t) => String(t.userId) === String(fromUser.id));
+      if (verifyRes.ok && verifyRes.bothJoined && !binding && testerAfter?.pendingBindCode) {
+        autoBoundRes = redeemBindCodeInBot(activeDb, {
+          rawCode: testerAfter.pendingBindCode,
+          fromUser,
+          bothJoined: true,
+        });
+        if (autoBoundRes.ok) {
+          binding = autoBoundRes.binding;
+          recordTelegramTester(activeDb, fromUser, { pendingBindCode: null });
+        }
+      }
       if (!db) writeDb(activeDb);
 
       const needsAdminAlert = Boolean(
@@ -869,16 +980,18 @@ export async function handleTelegramUpdate(
         'answerCallbackQuery',
         {
           callback_query_id: cq.id,
-          text: verifyRes.ok
-            ? verifyRes.bothJoined
-              ? wasAlreadyVerified
-                ? '✅ Already Verified! Aap dono pehle hi join kar chuke hain.'
-                : '🎉 Verified! Channel & Group dono join confirmed!'
-              : needsAdminAlert
-                ? '⚠️ Bot ko Channel/Group me Admin banana baaki hai!'
-                : '❌ Channel ya Group abhi join nahi hai!'
-            : verifyRes.error || 'Error',
-          show_alert: Boolean(verifyRes.ok && (!verifyRes.bothJoined || wasAlreadyVerified)),
+          text: autoBoundRes?.ok
+            ? `🎉 Verified & Auto-Bound! +₹${BOT_BIND_BONUS_INR} Bonus Unlocked!`
+            : verifyRes.ok
+              ? verifyRes.bothJoined
+                ? wasAlreadyVerified
+                  ? '✅ Already Verified! Aap dono pehle hi join kar chuke hain.'
+                  : '🎉 Verified! Channel & Group dono join confirmed!'
+                : needsAdminAlert
+                  ? '⚠️ Bot ko Channel/Group me Admin banana baaki hai!'
+                  : '❌ Channel ya Group abhi join nahi hai!'
+              : verifyRes.error || 'Error',
+          show_alert: Boolean(verifyRes.ok && (!verifyRes.bothJoined || wasAlreadyVerified || autoBoundRes?.ok)),
         },
         fetchImpl
       );
@@ -889,21 +1002,30 @@ export async function handleTelegramUpdate(
 
       // Strictly deliver messages ONLY in Private DM (fromUser.id), never into a group
       if (isPrivateMsg && fromUser.id) {
-        const replyText = verifyRes.ok
-          ? formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified, binding })
-          : `Error: ${verifyRes.error}`;
+        const replyText = autoBoundRes?.ok
+          ? formatBindSuccessHtml(autoBoundRes.binding)
+          : verifyRes.ok
+            ? formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified, binding })
+            : `Error: ${escapeHtml(verifyRes.error)}`;
         await callTelegramApi(
           activeToken,
           'sendMessage',
           {
             chat_id: fromUser.id,
+            parse_mode: 'HTML',
             text: replyText,
             reply_markup: verifyRes.ok && verifyRes.bothJoined ? buildPostVerifyKeyboard(binding) : joinKeyboard,
           },
           fetchImpl
         );
       }
-      return { ok: true, handled: 'callback_verify_both', verifyRes, wasAlreadyVerified };
+      return {
+        ok: true,
+        handled: autoBoundRes?.ok ? 'callback_verify_auto_bind' : 'callback_verify_both',
+        verifyRes,
+        wasAlreadyVerified,
+        binding: autoBoundRes?.binding || binding,
+      };
     }
 
     if (fromUser && isPrivateMsg) {
@@ -929,7 +1051,7 @@ export async function handleTelegramUpdate(
         await callTelegramApi(
           activeToken,
           'sendMessage',
-          { chat_id: fromUser.id, text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
+          { chat_id: fromUser.id, parse_mode: 'HTML', text: formatBotVerifyText(verifyRes, fromUser), reply_markup: joinKeyboard },
           fetchImpl
         );
         return { ok: true, handled: 'callback_needs_verify' };
@@ -943,9 +1065,10 @@ export async function handleTelegramUpdate(
           'sendMessage',
           {
             chat_id: fromUser.id,
+            parse_mode: 'HTML',
             text: binding
-              ? `🔒 Already Bound to ${binding.email || binding.uid} (${binding.appId}). 1 user sirf 1 baar bind kar sakta hai.`
-              : `🔗 Account Bind Kaise Karein (1-Time Only):\n1. OnlineEarning Website Dashboard open karein\n2. "Telegram Bot Bind Code" card par Generate Code dabayein\n3. Bot me command bhejein: /bind OEBIND-XXXX-XXXX\n\n(Code sirf 10 minute valid rehta hai aur 1 account sirf 1 baar bind hota hai.)`,
+              ? formatBindSuccessHtml(binding)
+              : `🔗 <b>Auto-Bind + ₹${BOT_BIND_BONUS_INR} Bonus:</b>\n1. OnlineEarning Website Dashboard open karein\n2. <b>"🚀 Join Bot &amp; Claim ₹${BOT_BIND_BONUS_INR}"</b> button dabayein — automatic bind ho jayega!`,
             reply_markup: buildPostVerifyKeyboard(binding),
           },
           fetchImpl
@@ -961,6 +1084,7 @@ export async function handleTelegramUpdate(
           'sendMessage',
           {
             chat_id: fromUser.id,
+            parse_mode: 'HTML',
             text: formatBotVerifyText(verifyRes, fromUser, { wasAlreadyVerified: true, binding }),
             reply_markup: buildPostVerifyKeyboard(binding),
           },
@@ -991,11 +1115,12 @@ export async function handleTelegramUpdate(
           'sendMessage',
           {
             chat_id: fromUser.id,
+            parse_mode: 'HTML',
             text: !chk.ok
-              ? chk.error
+              ? escapeHtml(chk.error)
               : chk.alreadyCheckedToday
-                ? `✅ Aaj ka Daily Check-In pehle hi ho chuka hai!\n🔥 Current 30-Day Streak: Day ${chk.streak.currentStreak}/30`
-                : `🎉 Daily Check-In Complete via Bot!\n🔥 Current 30-Day Streak: Day ${chk.streak.currentStreak}/30 (Best: ${chk.streak.longestStreak})`,
+                ? `✅ <b>Aaj ka Daily Check-In pehle hi ho chuka hai!</b>\n🔥 <b>Streak:</b> Day <b>${chk.streak.currentStreak}/30</b>\n${buildStreakBar(chk.streak.currentStreak)}`
+                : `🎉🔥 <b>Daily Check-In Complete via Bot!</b>\n🔥 <b>Current 30-Day Streak:</b> Day <b>${chk.streak.currentStreak}/30</b> (Best: ${chk.streak.longestStreak})\n${buildStreakBar(chk.streak.currentStreak)}`,
             reply_markup: buildPostVerifyKeyboard(binding),
           },
           fetchImpl
@@ -1067,7 +1192,8 @@ export async function handleTelegramUpdate(
             'sendMessage',
             {
               chat_id: fromUser.id,
-              text: `✅ Email Task Submitted!\n🆔 ID: ${subRes.submission.id}\n✉️ Gmail: ${subRes.submission.submittedEmail}\n💰 Reward: ₹${subRes.submission.amount} (Pending Admin Verification)`,
+              parse_mode: 'HTML',
+              text: `🎉 <b>Email Task Submitted Successfully!</b>\n🆔 <b>ID:</b> <code>${escapeHtml(subRes.submission.id)}</code>\n✉️ <b>Gmail:</b> <code>${escapeHtml(subRes.submission.submittedEmail)}</code>\n💰 <b>Reward:</b> ₹${subRes.submission.amount} (Pending Admin Verification)`,
               reply_markup: buildPostVerifyKeyboard(binding),
             },
             fetchImpl
@@ -1160,6 +1286,22 @@ export async function syncTelegramBotTransport({ fetchImpl = globalThis.fetch } 
   botRuntime.botInfo = meRes.result;
   botRuntime.lastSyncAt = new Date().toISOString();
   botRuntime.lastError = null;
+
+  // Register Telegram bottom-left command menu cleanly
+  void callTelegramApi(
+    cfg.botToken,
+    'setMyCommands',
+    {
+      commands: [
+        { command: 'start', description: '🚀 Bot Menu & Join Verification (+₹5 Bonus)' },
+        { command: 'checkin', description: '📅 Daily Check-In (30-Day Streak)' },
+        { command: 'gmail', description: '📧 Fresh Email (Gmail) Task' },
+        { command: 'status', description: '🔒 Account Bind & ₹5 Bonus Status' },
+        { command: 'id', description: '🆔 Check My Telegram Numeric ID' },
+      ],
+    },
+    fetchImpl
+  ).catch(() => {});
 
   const canUseWebhook =
     Boolean(cfg.publicUrl && cfg.publicUrl.startsWith('https://')) &&

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Copy, ExternalLink, Gift, Lock, Send, Unlock, Users } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Lock, Send, Unlock, Users } from 'lucide-react';
 import { COMPLAINT_CATEGORIES, PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
   AffiliateVideo,
@@ -39,12 +39,9 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
   bonusClaims = [],
   gatewayUrl,
   onBotDataSynced,
-  onSubmitTelegramBonus,
   onToast,
 }) => {
   const refLink = `https://onlineearning.cv/?ref=${user.referralCode}`;
-  const [tgHandle, setTgHandle] = useState('');
-  const [claimingTg, setClaimingTg] = useState(false);
 
   const pendingRefBonus = referrals
     .filter((r) => r.bonusStatus === 'Pending')
@@ -53,7 +50,6 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
     .filter((r) => r.bonusStatus === 'Credited')
     .reduce((s, r) => s + r.bonusAmount, 0);
   const tgClaim = bonusClaims.find((c) => c.type === 'telegram_join');
-  const tgBonusAmt = Number(settings.telegramBonus ?? 3);
   const signupBonusAmt = Number(settings.signupBonus ?? 5);
 
   const copyText = async (txt: string, label: string) => {
@@ -63,24 +59,6 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
       // Ignore clipboard restriction
     }
     onToast(`${label} copied`);
-  };
-
-  const handleTgClaim = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSubmitTelegramBonus) return;
-    const clean = tgHandle.trim();
-    if (clean.length < 3) {
-      onToast('Enter your Telegram @username or mobile number after joining.');
-      return;
-    }
-    setClaimingTg(true);
-    try {
-      const err = await onSubmitTelegramBonus(clean);
-      if (err) onToast(err);
-      else setTgHandle('');
-    } finally {
-      setClaimingTg(false);
-    }
   };
 
   return (
@@ -167,73 +145,31 @@ export const ReferSection: React.FC<ReferSectionProps> = ({
         </div>
       </div>
 
-      {/* Telegram Joining Bonus Card */}
-      <div className="bg-[#060d1b] border border-sky-400/25 rounded-lg p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold text-sky-400 flex items-center gap-1.5">
-              <Gift className="w-4 h-4" /> Telegram Joining Bonus Program
-            </p>
-            <h3 className="font-display text-base font-bold text-white mt-0.5">
-              Join Official Telegram &amp; Claim {formatINR(tgBonusAmt)} Bonus
-            </h3>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Join our official Telegram channel and submit your @username below. Bonus credits automatically once verified.
-            </p>
-          </div>
-          <a
-            href={PORTAL_CONFIG.tgChannel}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            Open Telegram <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        </div>
-
-        {tgClaim && tgClaim.status !== 'Rejected' ? (
-          <div className="p-3 rounded-md bg-[#030a17] border border-emerald-400/30 flex items-center justify-between gap-3 text-xs">
-            <span className="text-slate-200 inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              Telegram Handle: <strong className="text-white">{tgClaim.telegramHandle || 'Submitted'}</strong>
-            </span>
-            <span
-              className={`px-2.5 py-0.5 rounded font-bold ${
-                tgClaim.status === 'Credited'
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-amber-500/20 text-amber-300'
-              }`}
-            >
-              {tgClaim.status === 'Credited' ? `Credited ${formatINR(tgClaim.amount)}` : 'Pending Verify'}
-            </span>
-          </div>
-        ) : (
-          <form onSubmit={handleTgClaim} className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={tgHandle}
-              onChange={(e) => setTgHandle(e.target.value)}
-              placeholder="@YourTelegramUsername"
-              className="flex-1 min-w-[200px] h-10 px-3 rounded-md bg-[#030a17] border border-sky-400/25 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-            />
-            <button
-              type="submit"
-              disabled={claimingTg}
-              className="h-10 px-4 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {claimingTg ? 'Submitting...' : `Claim ₹${tgBonusAmt} Bonus`}
-            </button>
-          </form>
-        )}
-      </div>
-
+      {/* Unified Animated Telegram Join Bot + ₹5 Auto-Collect Card */}
       <TelegramBindCard
         user={user}
         gatewayUrl={gatewayUrl}
         onBotDataSynced={onBotDataSynced}
         onToast={onToast}
       />
+
+      {tgClaim && (
+        <div className="p-3 rounded-md bg-[#030a17] border border-emerald-400/30 flex items-center justify-between gap-3 text-xs">
+          <span className="text-slate-200 inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            Telegram Bonus Record: <strong className="text-white">{tgClaim.telegramHandle || 'Telegram Bot'}</strong>
+          </span>
+          <span
+            className={`px-2.5 py-0.5 rounded font-bold ${
+              tgClaim.status === 'Credited'
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-amber-500/20 text-amber-300'
+            }`}
+          >
+            {tgClaim.status === 'Credited' ? `Credited ${formatINR(tgClaim.amount)}` : 'Pending Verify'}
+          </span>
+        </div>
+      )}
 
       {/* Referred Friends & Contact Details */}
       <div className="bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg overflow-hidden">

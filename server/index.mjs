@@ -50,6 +50,8 @@ import {
   createBindCodeForUser,
   getActiveBindCodeForUid,
   getBindingByUid,
+  markTelegramBindBonusCredited,
+  unbindTelegramAccount,
   verifyFirebaseIdToken,
 } from './telegramSecurity.mjs';
 
@@ -1097,6 +1099,35 @@ app.post('/api/telegram/admin/mark-synced', requireApiKey, (req, res) => {
   }
   if (updated > 0) writeDb(db);
   return res.json({ ok: true, updated });
+});
+
+app.post('/api/telegram/bind/ack-bonus', async (req, res) => {
+  const authRes = await verifyFirebaseIdToken(req.body?.idToken);
+  if (!authRes.ok) {
+    return res.status(authRes.code || 401).json({ ok: false, error: authRes.error });
+  }
+  const db = readDb();
+  const binding = markTelegramBindBonusCredited(db, authRes.uid);
+  if (binding) writeDb(db);
+  return res.json({ ok: true, binding });
+});
+
+app.post('/api/telegram/admin/unbind', requireApiKey, (req, res) => {
+  const db = readDb();
+  const resUnbind = unbindTelegramAccount(db, {
+    uid: req.body?.uid,
+    telegramUserId: req.body?.telegramUserId,
+  });
+  writeDb(db);
+  return res.json(resUnbind);
+});
+
+app.post('/api/telegram/admin/mark-bonus-credited', requireApiKey, (req, res) => {
+  const db = readDb();
+  const binding = markTelegramBindBonusCredited(db, req.body?.uid);
+  if (!binding) return res.status(404).json({ ok: false, error: 'Binding not found' });
+  writeDb(db);
+  return res.json({ ok: true, binding });
 });
 
 app.post('/api/telegram/webhook', async (req, res) => {
