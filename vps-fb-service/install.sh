@@ -6,8 +6,10 @@ echo " OnlineEarning — Facebook VPS API Setup"
 echo "=========================================="
 
 SUDO=""
+SUDO_E=""
 if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
+  SUDO_E="sudo -E"
 fi
 
 export DEBIAN_FRONTEND=noninteractive
@@ -26,7 +28,7 @@ fi
 
 if [ "$NEED_NODE" -eq 1 ]; then
   echo "[2/5] Installing Node.js 22 LTS..."
-  curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+  curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO_E bash -
   $SUDO apt-get install -y nodejs
 else
   echo "[2/5] Node.js $(node -v) already installed."
