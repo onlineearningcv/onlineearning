@@ -51,27 +51,38 @@ async function getOrCreateVaultMasterSecret(): Promise<string> {
   }
 }
 
+const aesKeyCache = new Map<string, Promise<CryptoKey>>();
+
 async function deriveAesKey(saltStr: string): Promise<CryptoKey> {
-  const master = await getOrCreateVaultMasterSecret();
-  const baseKey = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(`${master}:${PEPPER}`),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveKey']
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: new TextEncoder().encode(saltStr),
-      iterations: 60000,
-      hash: 'SHA-256',
-    },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const existing = aesKeyCache.get(saltStr);
+  if (existing) return existing;
+  const derivedPromise = (async () => {
+    const master = await getOrCreateVaultMasterSecret();
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(`${master}:${PEPPER}`),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: new TextEncoder().encode(saltStr),
+        iterations: 60000,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  })().catch((err) => {
+    aesKeyCache.delete(saltStr);
+    throw err;
+  });
+  aesKeyCache.set(saltStr, derivedPromise);
+  return derivedPromise;
 }
 
 export interface EncryptedVaultBlob {

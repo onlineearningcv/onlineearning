@@ -31,10 +31,17 @@ import {
   createSalted12DigitPinHash,
   decryptAdminVaultJson,
   encryptAdminVaultJson,
+  type EncryptedVaultBlob,
   verifySalted12DigitPinHash,
 } from './adminCrypto';
+import {
+  buildUpdatedPasswordVaultState,
+  mergeAdminGmailSecurityRecords,
+  parseTotpInput,
+} from '../utils/gmailSecurityVault';
 import type {
   AdminBiometricConfig,
+  AdminGmailSecurityRecord,
   AffiliateVideo,
   AppSettings,
   BonusClaimRecord,
@@ -4514,6 +4521,30 @@ export async function adminAssignGmailsToBuyerBatch(
   );
   if (!eligible.length) return 0;
 
+  // Prefer Admin-hardened password from encrypted Admin Security Vault if one exists.
+  const vaultPasswordMap: Record<string, string> = {};
+  try {
+    const rtVault = await rtdbFetchJson<Record<string, Record<string, unknown>>>('adminSecurity/gmailVault');
+    const localVault = readLocalCacheMap<Record<string, unknown>>(LS_ADMIN_GMAIL_SECURITY);
+    const mergedRaw: Record<string, Record<string, unknown>> = { ...localVault, ...(rtVault || {}) };
+    await Promise.all(
+      eligible.map(async (sub) => {
+        const key = sanitizeId(sub.id);
+        const envelope = mergedRaw[key] || mergedRaw[sub.id];
+        if (envelope && typeof envelope === 'object' && 'encryptedVault' in envelope) {
+          const dec = await decryptAdminVaultJson<AdminGmailSecurityRecord>(
+            (envelope as Record<string, unknown>).encryptedVault
+          );
+          if (dec?.currentPassword) {
+            vaultPasswordMap[sub.id] = dec.currentPassword;
+          }
+        }
+      })
+    );
+  } catch {
+    // Fallback cleanly to submittedPassword
+  }
+
   const stamp = nowLabel();
   const ms = Date.now();
   let seq = startSeq;
@@ -4529,12 +4560,13 @@ export async function adminAssignGmailsToBuyerBatch(
     for (const sub of chunk) {
       seq += 1;
       const itemId = `BG-${buyer.uid}-${sub.id}`;
+      const effectivePassword = vaultPasswordMap[sub.id] || sub.submittedPassword || '';
       const record = {
         buyerUid: buyer.uid,
         submissionId: sub.id,
         seqNo: seq,
         email: clampStr(sub.submittedEmail || '', 160),
-        password: clampStr(sub.submittedPassword || '', 120),
+        password: clampStr(effectivePassword, 120),
         assignedAt: stamp,
         updatedAtMs: ms,
       };
@@ -5750,4 +5782,306 @@ export function subscribeBuyerFeedbackForUser(
     },
     () => onData([])
   );
+}
+
+// ---------------------------------------------------------------------------
+// ADMIN-ONLY APPROVED GMAIL SECURITY VAULT (Password Rotation + Backups + 2FA)
+// ---------------------------------------------------------------------------
+// Security boundary:
+//   * Regular workers can read their own `submissions/{subId}` docs per firestore.rules.
+//   * New strong passwords, old password backups, and TOTP secrets are NEVER written
+//     to `submissions/{subId}` — they live encrypted via AES-256-GCM inside
+//     `admins/GMAILSEC_{subId}` and RTDB `adminSecurity/gmailVault/{subId}` (isAdmin() only).
+
+const LS_ADMIN_GMAIL_SECURITY = 'oe_admin_gmail_security_v1';
+const gmailSecurityListeners = new Set<() => void>();
+
+function notifyGmailSecurityListeners() {
+  gmailSecurityListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
+}
+
+interface EncryptedGmailSecEnvelope {
+  subId: string;
+  email: string;
+  recordKind: 'gmail_security_vault';
+  hasUpdatedPassword: boolean;
+  authenticatorVerified: boolean;
+  backupCount: number;
+  updatedAtMs: number;
+  encryptedVault: EncryptedVaultBlob;
+}
+
+function normalizeDecryptedGmailSecRecord(
+  subId: string,
+  dec: Partial<AdminGmailSecurityRecord>
+): AdminGmailSecurityRecord {
+  return {
+    subId: String(dec.subId || subId),
+    email: String(dec.email || ''),
+    ...(dec.currentPassword ? { currentPassword: String(dec.currentPassword) } : {}),
+    ...(dec.passwordUpdatedAt ? { passwordUpdatedAt: String(dec.passwordUpdatedAt) } : {}),
+    ...(dec.passwordUpdatedAtMs ? { passwordUpdatedAtMs: Number(dec.passwordUpdatedAtMs) } : {}),
+    passwordBackups: Array.isArray(dec.passwordBackups)
+      ? dec.passwordBackups
+          .filter((b) => b && typeof b === 'object' && b.password)
+          .map((b) => ({
+            password: String(b.password),
+            backedUpAt: String(b.backedUpAt || ''),
+            backedUpAtMs: Number(b.backedUpAtMs || 0),
+            source: b.source === 'submitted' ? ('submitted' as const) : ('admin_change' as const),
+            ...(b.note ? { note: String(b.note) } : {}),
+          }))
+      : [],
+    authenticatorVerified: Boolean(dec.authenticatorVerified),
+    ...(dec.authenticatorLabel ? { authenticatorLabel: String(dec.authenticatorLabel) } : {}),
+    ...(dec.authenticatorSecret ? { authenticatorSecret: String(dec.authenticatorSecret) } : {}),
+    ...(dec.authenticatorRecoveryCodes
+      ? { authenticatorRecoveryCodes: String(dec.authenticatorRecoveryCodes) }
+      : {}),
+    ...(dec.authenticatorVerifiedAt
+      ? { authenticatorVerifiedAt: String(dec.authenticatorVerifiedAt) }
+      : {}),
+    ...(dec.authenticatorVerifiedAtMs
+      ? { authenticatorVerifiedAtMs: Number(dec.authenticatorVerifiedAtMs) }
+      : {}),
+    ...(dec.securityNote ? { securityNote: String(dec.securityNote) } : {}),
+    ...(dec.updatedAt ? { updatedAt: String(dec.updatedAt) } : {}),
+    ...(dec.updatedAtMs ? { updatedAtMs: Number(dec.updatedAtMs) } : {}),
+  };
+}
+
+export function subscribeAdminGmailSecurityVault(
+  onData: (recordsBySubId: Record<string, AdminGmailSecurityRecord>) => void
+) {
+  let active = true;
+  const fsEnvelopes: Record<string, EncryptedGmailSecEnvelope> = {};
+  let rtdbEnvelopes: Record<string, EncryptedGmailSecEnvelope> = {};
+
+  const emit = async () => {
+    if (!active) return;
+    const localEnvelopes = readLocalCacheMap<EncryptedGmailSecEnvelope>(LS_ADMIN_GMAIL_SECURITY);
+    const combinedByKey: Record<string, AdminGmailSecurityRecord> = {};
+    const allKeys = new Set([
+      ...Object.keys(localEnvelopes),
+      ...Object.keys(rtdbEnvelopes),
+      ...Object.keys(fsEnvelopes),
+    ]);
+
+    const nextCache: Record<string, EncryptedGmailSecEnvelope> = { ...localEnvelopes };
+
+    await Promise.all(
+      Array.from(allKeys).map(async (key) => {
+        const candidates = [localEnvelopes[key], rtdbEnvelopes[key], fsEnvelopes[key]].filter(
+          Boolean
+        ) as EncryptedGmailSecEnvelope[];
+        for (const env of candidates) {
+          if (!env.encryptedVault) continue;
+          const dec = await decryptAdminVaultJson<AdminGmailSecurityRecord>(env.encryptedVault);
+          if (!dec) continue;
+          const subId = String(dec.subId || env.subId || key.replace(/^GMAILSEC_/, ''));
+          const norm = normalizeDecryptedGmailSecRecord(subId, dec);
+          combinedByKey[subId] = combinedByKey[subId]
+            ? mergeAdminGmailSecurityRecords(combinedByKey[subId], norm)
+            : norm;
+          const curCached = nextCache[sanitizeId(subId)];
+          if (!curCached || Number(env.updatedAtMs || 0) >= Number(curCached.updatedAtMs || 0)) {
+            nextCache[sanitizeId(subId)] = env;
+          }
+        }
+      })
+    );
+
+    if (!active) return;
+    writeLocalCacheMap(LS_ADMIN_GMAIL_SECURITY, nextCache);
+    onData(combinedByKey);
+  };
+
+  void emit();
+
+  const pullRtdb = async () => {
+    const data = await rtdbFetchJson<Record<string, Record<string, unknown>>>(
+      'adminSecurity/gmailVault'
+    );
+    if (!active) return;
+    if (data && typeof data === 'object') {
+      const next: Record<string, EncryptedGmailSecEnvelope> = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (!v || typeof v !== 'object' || !v.encryptedVault) continue;
+        next[k] = v as unknown as EncryptedGmailSecEnvelope;
+      }
+      rtdbEnvelopes = next;
+    }
+    void emit();
+  };
+  void pullRtdb();
+
+  const unsubFs = onSnapshot(
+    query(collection(db, 'admins'), where('recordKind', '==', 'gmail_security_vault')),
+    (snap) => {
+      Object.keys(fsEnvelopes).forEach((k) => delete fsEnvelopes[k]);
+      snap.docs.forEach((d) => {
+        const x = d.data() as Partial<EncryptedGmailSecEnvelope>;
+        if (!x?.encryptedVault) return;
+        const cleanKey = sanitizeId(String(x.subId || d.id.replace(/^GMAILSEC_/, '')));
+        fsEnvelopes[cleanKey] = x as EncryptedGmailSecEnvelope;
+      });
+      void emit();
+    },
+    (err) => {
+      warnFirestoreListenerError(err, OperationType.LIST, 'admins/GMAILSEC_*');
+      void emit();
+    }
+  );
+
+  const onLocalBump = () => {
+    void emit();
+  };
+  gmailSecurityListeners.add(onLocalBump);
+
+  return () => {
+    active = false;
+    gmailSecurityListeners.delete(onLocalBump);
+    unsubFs();
+  };
+}
+
+async function persistAdminGmailSecurityRecord(record: AdminGmailSecurityRecord): Promise<void> {
+  const safeSubId = sanitizeId(record.subId);
+  const nowMs = record.updatedAtMs || Date.now();
+  const encryptedVault = await encryptAdminVaultJson(record);
+  const envelope: EncryptedGmailSecEnvelope = {
+    subId: record.subId,
+    email: clampStr(record.email, 160),
+    recordKind: 'gmail_security_vault',
+    hasUpdatedPassword: Boolean(record.currentPassword),
+    authenticatorVerified: Boolean(record.authenticatorVerified),
+    backupCount: record.passwordBackups.length,
+    updatedAtMs: nowMs,
+    encryptedVault,
+  };
+
+  // Persist local encrypted envelope immediately so Admin UI stays instant
+  const localCache = readLocalCacheMap<EncryptedGmailSecEnvelope>(LS_ADMIN_GMAIL_SECURITY);
+  localCache[safeSubId] = envelope;
+  writeLocalCacheMap(LS_ADMIN_GMAIL_SECURITY, localCache);
+  notifyGmailSecurityListeners();
+
+  const [rtOk, fsOk] = await Promise.all([
+    rtdbRequestJson(`adminSecurity/gmailVault/${safeSubId}`, 'PUT', envelope),
+    setDoc(doc(db, 'admins', `GMAILSEC_${safeSubId}`), {
+      ...envelope,
+      updatedAt: serverTimestamp(),
+    })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+
+  if (!rtOk && !fsOk) {
+    throw new Error('Could not save Admin Gmail Security Vault to cloud (check Admin auth).');
+  }
+}
+
+export async function adminChangeGmailPasswordWithBackupDoc(params: {
+  existing?: AdminGmailSecurityRecord | null;
+  subId: string;
+  email: string;
+  currentSubmittedPassword?: string;
+  newStrongPassword: string;
+  note?: string;
+  syncAssignedBuyerGmail?: BuyerGmailRecord | null;
+}): Promise<AdminGmailSecurityRecord> {
+  const nowStr = nowLabel();
+  const nowMs = Date.now();
+  const nextRecord = buildUpdatedPasswordVaultState({
+    existing: params.existing,
+    subId: params.subId,
+    email: params.email,
+    currentSubmittedPassword: params.currentSubmittedPassword,
+    newPassword: params.newStrongPassword,
+    note: params.note,
+    nowStr,
+    nowMs,
+  });
+
+  await persistAdminGmailSecurityRecord(nextRecord);
+
+  if (params.syncAssignedBuyerGmail && nextRecord.currentPassword) {
+    const bgId = params.syncAssignedBuyerGmail.id;
+    const cleanPw = clampStr(nextRecord.currentPassword, 120);
+    await Promise.all([
+      rtdbRequestJson(`buyerGmails/${bgId}`, 'PATCH', { password: cleanPw, updatedAtMs: nowMs }),
+      setDoc(
+        doc(db, 'buyerGmails', bgId),
+        { password: cleanPw, updatedAtMs: nowMs, updatedAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {}),
+    ]);
+    const cacheGmails = readLocalCacheMap<Record<string, unknown>>(LS_BUYER_GMAILS);
+    if (cacheGmails[bgId]) {
+      cacheGmails[bgId] = { ...cacheGmails[bgId], password: cleanPw, updatedAtMs: nowMs };
+      writeLocalCacheMap(LS_BUYER_GMAILS, cacheGmails);
+      notifyBuyerSyncListeners();
+    }
+  }
+
+  return nextRecord;
+}
+
+export async function adminUpdateGmailAuthenticatorDoc(params: {
+  existing?: AdminGmailSecurityRecord | null;
+  subId: string;
+  email: string;
+  authenticatorVerified: boolean;
+  authenticatorLabel?: string;
+  authenticatorSecret?: string;
+  authenticatorRecoveryCodes?: string;
+  securityNote?: string;
+}): Promise<AdminGmailSecurityRecord> {
+  const nowStr = nowLabel();
+  const nowMs = Date.now();
+  const parsed = parseTotpInput(params.authenticatorSecret || '');
+  const cleanLabel = clampStr(
+    params.authenticatorLabel || parsed.issuer || 'Google Authenticator (2FA)',
+    80
+  );
+  const cleanRecovery = clampStr(params.authenticatorRecoveryCodes || '', 600);
+  const cleanNote = clampStr(params.securityNote || '', 240);
+
+  const existing = params.existing;
+  const nextRecord: AdminGmailSecurityRecord = {
+    subId: params.subId,
+    email: params.email,
+    ...(existing?.currentPassword ? { currentPassword: existing.currentPassword } : {}),
+    ...(existing?.passwordUpdatedAt ? { passwordUpdatedAt: existing.passwordUpdatedAt } : {}),
+    ...(existing?.passwordUpdatedAtMs
+      ? { passwordUpdatedAtMs: existing.passwordUpdatedAtMs }
+      : {}),
+    passwordBackups: existing?.passwordBackups ? [...existing.passwordBackups] : [],
+    authenticatorVerified: Boolean(params.authenticatorVerified),
+    authenticatorLabel: cleanLabel,
+    ...(parsed.secret ? { authenticatorSecret: parsed.secret } : {}),
+    ...(cleanRecovery ? { authenticatorRecoveryCodes: cleanRecovery } : {}),
+    ...(params.authenticatorVerified
+      ? {
+          authenticatorVerifiedAt: existing?.authenticatorVerified
+            ? existing.authenticatorVerifiedAt || nowStr
+            : nowStr,
+          authenticatorVerifiedAtMs: existing?.authenticatorVerified
+            ? existing.authenticatorVerifiedAtMs || nowMs
+            : nowMs,
+        }
+      : {}),
+    ...(cleanNote ? { securityNote: cleanNote } : {}),
+    updatedAt: nowStr,
+    updatedAtMs: nowMs,
+  };
+
+  await persistAdminGmailSecurityRecord(nextRecord);
+  return nextRecord;
 }

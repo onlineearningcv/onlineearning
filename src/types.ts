@@ -561,6 +561,35 @@ export interface PortalState {
   settings: AppSettings;
 }
 
+export interface AdminGmailPasswordBackup {
+  password: string;
+  backedUpAt: string;
+  backedUpAtMs: number;
+  source?: 'submitted' | 'admin_change';
+  note?: string;
+}
+
+export interface AdminGmailSecurityRecord {
+  subId: string;
+  email: string;
+  /** Latest password saved in the Admin-only Security Vault (never written back to submissions). */
+  currentPassword?: string;
+  passwordUpdatedAt?: string;
+  passwordUpdatedAtMs?: number;
+  /** Chronological backup history of every old/previous password before replacement. */
+  passwordBackups: AdminGmailPasswordBackup[];
+  /** Whether Admin has verified & locked Authenticator (2FA) on this Google account. */
+  authenticatorVerified: boolean;
+  authenticatorLabel?: string;
+  authenticatorSecret?: string;
+  authenticatorRecoveryCodes?: string;
+  authenticatorVerifiedAt?: string;
+  authenticatorVerifiedAtMs?: number;
+  securityNote?: string;
+  updatedAt?: string;
+  updatedAtMs?: number;
+}
+
 export interface GeneratedIdentity {
   fullName: string;
   dob: string;

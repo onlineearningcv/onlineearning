@@ -34,6 +34,7 @@ import {
   RotateCcw,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Star,
@@ -46,8 +47,15 @@ import {
   X,
 } from 'lucide-react';
 import { REJECTION_REASONS, SUSPEND_REASON_PRESETS } from '../data/diagnostics';
-import { adminPushApkVersionsToRtdb, adminSaveSubmissionPhoneDoc } from '../services/firestoreSync';
+import {
+  adminPushApkVersionsToRtdb,
+  adminResetTelegramBindDoc,
+  adminSaveSubmissionPhoneDoc,
+  subscribeAdminGmailSecurityVault,
+  syncBotGmailSubmissionDoc,
+} from '../services/firestoreSync';
 import { loadAdminSecurityPinState, saveAdmin12DigitPin } from '../services/adminCrypto';
+import { evaluatePasswordStrength } from '../utils/gmailSecurityVault';
 import { normalizeBankAccountKey } from '../data/indianBanks';
 import { compareFaceVectors } from '../services/userFaceService';
 import { normalizeTaskDefinition } from '../utils/taskSync';
@@ -55,6 +63,7 @@ import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
   AdminBiometricConfig,
+  AdminGmailSecurityRecord,
   AdminTab,
   BonusClaimRecord,
   BuyerGmailRecord,
@@ -81,12 +90,9 @@ import type {
 } from '../types';
 import { AdminBiometricManager } from './AdminBiometricModal';
 import { AdminBuyerPanel } from './AdminBuyerPanel';
+import { AdminGmailSecurityModal } from './AdminGmailSecurityModal';
 import { AdminTelegramBotTester } from './AdminTelegramBotTester';
 import type { BotEmailSubmissionDto } from './TelegramBindCard';
-import {
-  adminResetTelegramBindDoc,
-  syncBotGmailSubmissionDoc,
-} from '../services/firestoreSync';
 import { BrandMark } from './BrandMark';
 import { EmailTesterModal } from './EmailTesterModal';
 import { FamAppGatewayTester } from './FamAppGatewayTester';
@@ -587,6 +593,21 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
   const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
   const [approvedVerifyFilter, setApprovedVerifyFilter] = useState<'all' | 'mobile' | 'web'>('all');
   const [mobileResultFilter, setMobileResultFilter] = useState<'all' | 'success' | 'fail'>('all');
+  const [approvedSecFilter, setApprovedSecFilter] = useState<
+    'all' | 'pw_updated' | 'auth_verified' | 'needs_security'
+  >('all');
+  const [gmailSecurityMap, setGmailSecurityMap] = useState<
+    Record<string, AdminGmailSecurityRecord>
+  >({});
+  const [securityModalSub, setSecurityModalSub] = useState<TaskSubmission | null>(null);
+  const [revealVaultPwDrawer, setRevealVaultPwDrawer] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeAdminGmailSecurityVault((map) => {
+      setGmailSecurityMap(map);
+    });
+    return () => unsub();
+  }, []);
   const [subCatFilter, setSubCatFilter] = useState<SubCategoryFilter>('all');
   const [subSearch, setSubSearch] = useState('');
   const [wdFilter, setWdFilter] = useState<'all' | WithdrawalStatus>('all');
@@ -848,6 +869,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         if (mobileResultFilter === 'success' && s.reviewPhoneStatus === 'fail') return false;
       }
       if (subStatusFilter === 'Approved' && approvedVerifyFilter === 'web' && Boolean(s.reviewPhone)) return false;
+      if (subStatusFilter === 'Approved' && approvedSecFilter !== 'all') {
+        const sec = gmailSecurityMap[s.id];
+        const hasUpdatedPw = Boolean(sec?.currentPassword);
+        const hasAuth2fa = Boolean(sec?.authenticatorVerified);
+        if (approvedSecFilter === 'pw_updated' && !hasUpdatedPw) return false;
+        if (approvedSecFilter === 'auth_verified' && !hasAuth2fa) return false;
+        if (approvedSecFilter === 'needs_security' && (!s.submittedEmail || (hasUpdatedPw && hasAuth2fa))) {
+          return false;
+        }
+      }
       if (subCatFilter !== 'all' && s.taskCode !== subCatFilter) return false;
       const q = subSearch.trim().toLowerCase();
       if (!q) return true;
@@ -860,7 +891,16 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         s.id.toLowerCase().includes(q)
       );
     });
-  }, [state.submissions, subStatusFilter, approvedVerifyFilter, mobileResultFilter, subCatFilter, subSearch]);
+  }, [
+    state.submissions,
+    subStatusFilter,
+    approvedVerifyFilter,
+    mobileResultFilter,
+    approvedSecFilter,
+    gmailSecurityMap,
+    subCatFilter,
+    subSearch,
+  ]);
 
   const filteredWds = useMemo(() => {
     return state.withdrawals.filter((w) => wdFilter === 'all' || w.status === wdFilter);
@@ -974,6 +1014,7 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
     setActiveSub(sub);
     setRevealDrawerEmail(false);
     setRevealDrawerPw(false);
+    setRevealVaultPwDrawer(false);
     setCopiedEmail(false);
     setCopiedPw(false);
     setPendingVerifyMode(sub.reviewPhone ? 'phone' : 'web');
@@ -2467,7 +2508,10 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         checked={subStatusFilter === item.key}
                         onChange={() => {
                           setSubStatusFilter(item.key);
-                          if (item.key !== 'Approved') setApprovedVerifyFilter('all');
+                          if (item.key !== 'Approved') {
+                            setApprovedVerifyFilter('all');
+                            setApprovedSecFilter('all');
+                          }
                         }}
                         className="accent-[#0284C7] cursor-pointer"
                       />
@@ -2568,6 +2612,51 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                         ))}
                       </div>
                     )}
+
+                    {/* Admin-Only Approved Gmail Security & 2FA Filters */}
+                    {(() => {
+                      const approvedWithEmail = approvedAll.filter((s) => Boolean(s.submittedEmail));
+                      const pwUpdatedCount = approvedWithEmail.filter(
+                        (s) => Boolean(gmailSecurityMap[s.id]?.currentPassword)
+                      ).length;
+                      const authVerifiedCount = approvedWithEmail.filter(
+                        (s) => Boolean(gmailSecurityMap[s.id]?.authenticatorVerified)
+                      ).length;
+                      const needsSecCount = approvedWithEmail.filter(
+                        (s) =>
+                          !gmailSecurityMap[s.id]?.currentPassword ||
+                          !gmailSecurityMap[s.id]?.authenticatorVerified
+                      ).length;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 text-xs pl-2 border-l-2 border-indigo-500/40">
+                          <span className="text-[11px] font-semibold text-indigo-300 mr-1">
+                            Gmail Vault Security:
+                          </span>
+                          {(
+                            [
+                              { key: 'all', label: 'All', count: approvedAll.length, cls: 'border-indigo-400 bg-indigo-600/25 text-indigo-100' },
+                              { key: 'pw_updated', label: '🔐 Pass Changed', count: pwUpdatedCount, cls: 'border-sky-400 bg-sky-600/25 text-sky-100' },
+                              { key: 'auth_verified', label: '🛡️ Authenticator Verified', count: authVerifiedCount, cls: 'border-emerald-400 bg-emerald-600/25 text-emerald-100' },
+                              { key: 'needs_security', label: '⚠️ Needs Pass / 2FA', count: needsSecCount, cls: 'border-amber-400 bg-amber-600/25 text-amber-100' },
+                            ] as const
+                          ).map((secOpt) => (
+                            <button
+                              key={secOpt.key}
+                              type="button"
+                              onClick={() => setApprovedSecFilter(secOpt.key)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer font-semibold transition-colors ${
+                                approvedSecFilter === secOpt.key
+                                  ? secOpt.cls
+                                  : 'border-slate-700 bg-[#060d1b] text-slate-300'
+                              }`}
+                            >
+                              <span>{secOpt.label}</span>
+                              <span className="text-[10px] font-mono">({secOpt.count})</span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
@@ -2672,6 +2761,43 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             💻 Web Verified
                           </div>
                         )}
+                        {sub.status === 'Approved' && sub.submittedEmail && (() => {
+                          const sec = gmailSecurityMap[sub.id];
+                          const effPw = sec?.currentPassword || sub.submittedPassword || '';
+                          const isWeak = evaluatePasswordStrength(effPw).isWeak;
+                          return (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {sec?.currentPassword ? (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[9px] font-bold">
+                                  🔐 Strong Pass ({sec.passwordBackups.length} bak)
+                                </span>
+                              ) : isWeak ? (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[9px] font-bold">
+                                  ⚠️ Weak Pass
+                                </span>
+                              ) : null}
+                              {sec?.authenticatorVerified ? (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[9px] font-bold">
+                                  🛡️ Authenticator Verified
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[9px] font-bold">
+                                  ⏳ 2FA Pending
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSecurityModalSub(sub);
+                                }}
+                                className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[9px] font-bold cursor-pointer"
+                              >
+                                🔐 Pass &amp; 2FA
+                              </button>
+                            </div>
+                          );
+                        })()}
                         <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
                           <span className="truncate text-slate-500">{sub.taskCode}</span>
                           <span className="font-bold tabular-nums">{maskMoney(sub.creditedAmount ?? sub.amount)}</span>
@@ -5566,6 +5692,85 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                 <span className="text-slate-400 block">Proof Summary:</span>
                 <div className="font-mono mt-0.5 break-all">{activeSub.proofSummary}</div>
               </div>
+              {activeSub.status === 'Approved' && activeSub.submittedEmail && (() => {
+                const sec = gmailSecurityMap[activeSub.id];
+                const effPw = sec?.currentPassword || activeSub.submittedPassword || '';
+                const strength = evaluatePasswordStrength(effPw);
+                return (
+                  <div className="rounded-lg border border-indigo-400/40 bg-indigo-950/30 p-3 space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-indigo-200 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-indigo-300" /> Admin Gmail Security Vault
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {sec?.authenticatorVerified ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 font-bold text-[10px]">
+                            <ShieldCheck className="w-3 h-3" /> Authenticator Verified
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-200 font-bold text-[10px]">
+                            ⏳ 2FA Not Verified
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${
+                            strength.isWeak
+                              ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                              : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                          }`}
+                        >
+                          {strength.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    {sec?.currentPassword && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#040914] rounded px-2.5 py-1.5 border border-slate-800">
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-sky-300 font-semibold">
+                            Updated Vault Password ({sec.passwordBackups.length} old backup
+                            {sec.passwordBackups.length === 1 ? '' : 's'}):
+                          </div>
+                          <div className="font-mono font-bold text-emerald-300 break-all">
+                            {revealVaultPwDrawer ? sec.currentPassword : '••••••••••••••••'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setRevealVaultPwDrawer((v) => !v)}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer"
+                          >
+                            {revealVaultPwDrawer ? 'Hide' : 'Show'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText(sec.currentPassword || '', 'Updated Vault Password')
+                            }
+                            className="px-2 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            Copy New
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSecurityModalSub(activeSub)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer shadow"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> Change Password &amp; Authenticator (2FA)
+                      </button>
+                      <span className="text-[10px] text-slate-400">
+                        Strong password suggester + auto old-password backup + 2FA Verified badge
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
               {activeSub.proofImage && (
                 <div className="rounded bg-[#030a17] border border-teal-400/30 p-2 space-y-1.5">
                   <div className="text-[11px] font-bold text-teal-300">Uploaded Image / Screenshot Proof:</div>
@@ -6286,17 +6491,34 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800">
                           <span className="font-bold tabular-nums text-emerald-300">
                             {formatINR(s.creditedAmount ?? s.amount)}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => openSubDrawer(s)}
-                            className="px-2.5 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white text-[10px] font-bold cursor-pointer"
-                          >
-                            Review
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {s.status === 'Approved' && s.submittedEmail && (
+                              <button
+                                type="button"
+                                onClick={() => setSecurityModalSub(s)}
+                                className={`px-2 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                                  gmailSecurityMap[s.id]?.authenticatorVerified
+                                    ? 'bg-emerald-600/25 border border-emerald-400/40 text-emerald-200'
+                                    : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                                }`}
+                              >
+                                {gmailSecurityMap[s.id]?.authenticatorVerified
+                                  ? '🛡️ Pass & 2FA ✓'
+                                  : '🔐 Change Pass / 2FA'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openSubDrawer(s)}
+                              className="px-2.5 py-1 rounded bg-[#0284C7] hover:bg-sky-500 text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              Review
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -6515,6 +6737,23 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
         initialEmail={emailTesterSeed}
         submissions={state.submissions}
       />
+
+      {securityModalSub && (() => {
+        const assigned = buyerGmailsList.find((g) => g.submissionId === securityModalSub.id);
+        const buyerObj = assigned
+          ? buyerProfilesList.find((b) => b.uid === assigned.buyerUid)
+          : undefined;
+        return (
+          <AdminGmailSecurityModal
+            submission={securityModalSub}
+            securityRecord={gmailSecurityMap[securityModalSub.id] || null}
+            assignedBuyerGmail={assigned || null}
+            assignedBuyerName={buyerObj?.userName}
+            onClose={() => setSecurityModalSub(null)}
+            onToast={onToast}
+          />
+        );
+      })()}
 
       {/* Broadcast Announcement Modal */}
       {broadcastOpen && (

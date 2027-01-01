@@ -16,7 +16,7 @@ import 'security_guard.dart';
 import 'admin_vault_and_bonus.dart';
 import 'admin_buyer_control.dart';
 
-const int kAdminVersionEpoch = 11;
+const int kAdminVersionEpoch = 12;
 
 Uint8List? decodeDataUrlBytes(dynamic raw) {
   final str = (raw ?? '').toString().trim();
