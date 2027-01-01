@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { createInitialState, formatINR } from '../store/portalStore';
+import { getVisibleUserTasks, UPCOMING_FACEBOOK_TASK } from '../utils/taskSync';
 import type {
   AffiliateVideo,
   AppSettings,
@@ -219,7 +220,7 @@ const SIDEBAR_ITEMS: {
 
 export const Dashboard: React.FC<DashboardProps> = (props) => {
   const { user, settings, tasks: rawTasks, submissions, withdrawals, isDark, onToggleTheme, onToast } = props;
-  const tasks = useMemo(() => (rawTasks || []).filter((t) => t.active !== false), [rawTasks]);
+  const tasks = useMemo(() => getVisibleUserTasks(rawTasks || []), [rawTasks]);
   const [tab, setTab] = useState<DashboardTab>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [taskSeed, setTaskSeed] = useState<TaskDefinition['code']>('smart_gmail');
@@ -759,11 +760,11 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 />
               </div>
 
-              {/* Scannable Active Tasks & Surveys Showcase */}
-              <div className="space-y-3">
+              {/* Scannable Active Tasks Showcase */}
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-lg font-extrabold text-white dark:text-white">
-                    Available Earning Tasks &amp; Surveys ({tasks.length})
+                    Available Earning Tasks ({tasks.length})
                   </h2>
                   <button
                     type="button"
@@ -778,7 +779,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     No tasks are currently published by Admin. Explore Spin &amp; Win, 30-Day Streak, or Referral rewards above!
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {tasks.map((t) => (
                       <button
                         key={t.id}
@@ -808,6 +809,30 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                         </div>
                       </button>
                     ))}
+
+                    {/* Upcoming Work Preview Card — View Only */}
+                    <div className="oe-theme-card text-left bg-[#071126] border border-indigo-400/40 rounded-2xl p-5 flex flex-col justify-between opacity-95">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-[10px] font-bold text-indigo-200">
+                            {UPCOMING_FACEBOOK_TASK.badge}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[10px] font-extrabold text-amber-200">
+                            ⏳ {UPCOMING_FACEBOOK_TASK.statusLabel}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-base font-extrabold text-white mt-2">
+                          {UPCOMING_FACEBOOK_TASK.title}
+                        </h3>
+                        <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                          {UPCOMING_FACEBOOK_TASK.description}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between font-mono-nums text-xs font-extrabold text-amber-300 mt-4 pt-3 border-t border-indigo-400/25">
+                        <span>{UPCOMING_FACEBOOK_TASK.rewardText}</span>
+                        <span className="text-indigo-200 font-sans">Coming Soon</span>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

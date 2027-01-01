@@ -191,7 +191,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </ul>
                   </div>
 
-                  {card.isApkCard ? (
+                  {card.isUpcoming ? (
+                    <div className="mt-5 w-full py-2.5 px-4 rounded-xl border border-amber-400/45 bg-amber-500/15 text-amber-200 text-xs font-extrabold flex items-center justify-between">
+                      <span>⏳ {card.upcomingRewardText || 'Coming Soon'}</span>
+                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-slate-950/60 text-amber-300">
+                        Upcoming
+                      </span>
+                    </div>
+                  ) : card.isApkCard ? (
                     <div className="mt-5 space-y-2">
                       <div className="grid grid-cols-2 gap-2">
                         <a

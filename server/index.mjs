@@ -1403,6 +1403,12 @@ app.post('/api/tg-app/gmail/submit', async (req, res) => {
 });
 
 app.post('/api/telegram/webhook', async (req, res) => {
+  const { resolveTelegramRuntimeConfig } = await import('./telegramBot.mjs');
+  const runtimeCfg = resolveTelegramRuntimeConfig();
+  if (!runtimeCfg.botToken) {
+    console.warn('[telegram] Webhook received while TELEGRAM_BOT_TOKEN is unset — returning 503 so Telegram retries after config sync.');
+    return res.status(503).json({ ok: false, error: 'Bot token not initialized on server yet' });
+  }
   const expectedSecret = getExpectedWebhookSecret();
   if (expectedSecret) {
     const providedSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');

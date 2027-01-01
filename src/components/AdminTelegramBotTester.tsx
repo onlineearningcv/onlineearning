@@ -158,6 +158,38 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanGw]);
 
+  // Auto-restore Bot webhook immediately on Tester open if Render rebooted & Firestore has a token
+  const [autoSyncAttempted, setAutoSyncAttempted] = useState(false);
+  useEffect(() => {
+    if (autoSyncAttempted) return;
+    if (!statusData || statusData.configured) return;
+    const tok = tgDraft.botToken.trim();
+    if (!tok) return;
+    setAutoSyncAttempted(true);
+    void (async () => {
+      try {
+        const res = await fetch(`${cleanGw}/api/telegram/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+          body: JSON.stringify({
+            botToken: tok,
+            channelUrl: tgDraft.channelUrl.trim(),
+            groupUrl: tgDraft.groupUrl.trim(),
+            publicUrl: cleanGw,
+            mode: 'auto',
+          }),
+        });
+        const json = (await res.json()) as TelegramBotStatusResponse;
+        if (res.ok && json.ok) {
+          setStatusData(json);
+          onToast(`Bot @${json.bot?.username || 'onlineearning_cv_bot'} auto-restored on Render!`);
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    })();
+  }, [statusData, autoSyncAttempted, tgDraft.botToken, tgDraft.channelUrl, tgDraft.groupUrl, cleanGw, apiKey, onToast]);
+
   const handleActivateBotOnRender = async () => {
     const cleanToken = tgDraft.botToken.trim();
     if (!cleanToken && !statusData?.configured) {
@@ -386,6 +418,22 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
             </span>
           )}
         </div>
+
+        {statusData && !statusData.configured && (
+          <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-100 space-y-1.5">
+            <div className="font-bold flex items-center gap-1.5 text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              Render Container Restarted — Bot Token Needed in Render Env
+            </div>
+            <p className="text-[11px] leading-relaxed text-amber-100/90">
+              Render&apos;s free disk resets after updates/restarts, clearing runtime tokens. Click{' '}
+              <strong>Sync &amp; Activate Bot on Render</strong> above to restore immediately, and add{' '}
+              <code className="px-1 rounded bg-slate-900">TELEGRAM_BOT_TOKEN</code>,{' '}
+              <code className="px-1 rounded bg-slate-900">PUBLIC_GATEWAY_URL</code>, and{' '}
+              <code className="px-1 rounded bg-slate-900">EMAILVALIDATION_KEY</code> inside Render → Environment so it never disconnects on restart!
+            </p>
+          </div>
+        )}
 
         {errMsg && (
           <div className="p-3 rounded bg-rose-500/10 border border-rose-400/40 text-rose-200 flex items-start gap-2">

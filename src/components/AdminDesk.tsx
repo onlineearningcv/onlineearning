@@ -58,7 +58,7 @@ import { loadAdminSecurityPinState, saveAdmin12DigitPin } from '../services/admi
 import { evaluatePasswordStrength } from '../utils/gmailSecurityVault';
 import { normalizeBankAccountKey } from '../data/indianBanks';
 import { compareFaceVectors } from '../services/userFaceService';
-import { normalizeTaskDefinition } from '../utils/taskSync';
+import { LEGACY_REMOVED_DEFAULT_TASK_IDS, normalizeTaskDefinition } from '../utils/taskSync';
 import type { SiteLookMode } from '../data/themes';
 import { PORTAL_CONFIG, formatINR } from '../store/portalStore';
 import type {
@@ -418,6 +418,73 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
       active = false;
     };
   }, [onToast]);
+
+  // 1-time Firestore migration (v2.0.2): clean legacy default tasks leaving only Email & WH Share tasks
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('oe_task_catalog_cleaned_v202') === '1') return;
+    } catch {
+      // ignore
+    }
+    const toRemove = state.tasks.filter((t) => LEGACY_REMOVED_DEFAULT_TASK_IDS.has(t.id));
+    if (state.tasks.length === 0) return;
+    try {
+      localStorage.setItem('oe_task_catalog_cleaned_v202', '1');
+    } catch {
+      // ignore
+    }
+    if (toRemove.length > 0) {
+      toRemove.forEach((t) => {
+        if (onPermanentDeleteTask) onPermanentDeleteTask(t);
+        else onDeleteTask(t);
+      });
+      onToast(`Cleaned ${toRemove.length} removed task(s); keeping Email & WhatsApp Share tasks.`);
+    }
+  }, [state.tasks, onDeleteTask, onPermanentDeleteTask, onToast]);
+
+  // Auto-heal Render Telegram Bot webhook on Admin login whenever Render reboot wiped ephemeral disk
+  useEffect(() => {
+    const cleanToken = telegramSettings.botToken?.trim();
+    if (!cleanToken) return;
+    let active = true;
+    const gwUrl = (state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+    const apiKey = (() => {
+      try {
+        return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+      } catch {
+        return 'oe-famapp-test-2026';
+      }
+    })();
+    void (async () => {
+      try {
+        const stRes = await fetch(`${gwUrl}/api/telegram/status?refresh=0`, {
+          headers: { 'x-api-key': apiKey },
+        });
+        if (!stRes.ok || !active) return;
+        const stJson = await stRes.json();
+        if (stJson?.configured && stJson?.mode === 'webhook') return;
+        const cfgRes = await fetch(`${gwUrl}/api/telegram/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+          body: JSON.stringify({
+            botToken: cleanToken,
+            channelUrl: telegramSettings.channelUrl,
+            groupUrl: telegramSettings.groupUrl,
+            publicUrl: gwUrl,
+            mode: 'auto',
+          }),
+        });
+        if (cfgRes.ok && active) {
+          onToast('Telegram Bot webhook auto-restored on Render!');
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [telegramSettings.botToken, telegramSettings.channelUrl, telegramSettings.groupUrl, state.buyerStoreConfig?.gatewayUrl, onToast]);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastMsg, setBroadcastMsg] = useState('');
@@ -4037,6 +4104,30 @@ export const AdminDesk: React.FC<AdminDeskProps> = (props) => {
                   onSubmit={(e) => {
                     e.preventDefault();
                     onSaveTelegramSettings(tgDraft);
+                    const tok = tgDraft.botToken.trim();
+                    if (tok) {
+                      const gwUrl = (state.buyerStoreConfig?.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
+                      const apiKey = (() => {
+                        try {
+                          return localStorage.getItem('oe_famapp_gateway_key_v1') || 'oe-famapp-test-2026';
+                        } catch {
+                          return 'oe-famapp-test-2026';
+                        }
+                      })();
+                      void fetch(`${gwUrl}/api/telegram/config`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+                        body: JSON.stringify({
+                          botToken: tok,
+                          channelUrl: tgDraft.channelUrl.trim(),
+                          groupUrl: tgDraft.groupUrl.trim(),
+                          publicUrl: gwUrl,
+                          mode: 'auto',
+                        }),
+                      })
+                        .then((r) => (r.ok ? onToast('Telegram Bot synced live to Render!') : null))
+                        .catch(() => {});
+                    }
                   }}
                   className="space-y-3"
                 >

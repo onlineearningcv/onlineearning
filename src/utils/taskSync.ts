@@ -1,12 +1,43 @@
 import type { TaskDefinition } from '../types';
 
 /**
- * Return strictly active tasks for user-facing Web/Mobile workspaces.
- * Paused (`active === false`) or removed tasks are never surfaced to users
- * or silently re-injected from defaults.
+ * Legacy pre-v2.0.2 default task IDs removed in favor of Email Task + WhatsApp Share Task ONLY.
+ * Admin-created custom tasks (`TASK-...`) remain supported cleanly.
+ */
+export const LEGACY_REMOVED_DEFAULT_TASK_IDS = new Set([
+  'task_special',
+  'task_tg',
+  'task_survey',
+  'task_image',
+]);
+
+export interface UpcomingTaskPreview {
+  id: string;
+  badge: string;
+  title: string;
+  rewardText: string;
+  statusLabel: string;
+  description: string;
+}
+
+export const UPCOMING_FACEBOOK_TASK: UpcomingTaskPreview = {
+  id: 'upcoming_facebook_account',
+  badge: 'UPCOMING WORK',
+  title: 'Facebook Account Creation',
+  rewardText: 'Earn ₹5 – ₹9 / Facebook Account',
+  statusLabel: 'Coming Soon',
+  description:
+    'This task (Facebook account creating) is coming soon! Once live, earn up to ₹5 to ₹9 per verified Facebook account.',
+};
+
+/**
+ * Return strictly active tasks for user-facing Web/Mobile workspaces,
+ * hiding paused tasks (`active === false`) and deprecated default tasks.
  */
 export function getVisibleUserTasks(allTasks: TaskDefinition[]): TaskDefinition[] {
-  return (allTasks || []).filter((t) => t.active !== false);
+  return (allTasks || []).filter(
+    (t) => t.active !== false && !LEGACY_REMOVED_DEFAULT_TASK_IDS.has(t.id)
+  );
 }
 
 /**

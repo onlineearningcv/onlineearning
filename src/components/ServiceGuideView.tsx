@@ -119,7 +119,14 @@ export const ServiceGuideView: React.FC<ServiceGuideViewProps> = ({
                 {isAuthenticated ? 'Session Active ✅' : 'Launch Workspace'}
               </div>
 
-              {service.isApkCard ? (
+              {service.isUpcoming ? (
+                <div className="w-full py-3 px-4 rounded-xl border border-amber-400/45 bg-amber-500/15 text-amber-200 text-xs font-black text-center space-y-1">
+                  <div>⏳ Coming Soon — Upcoming Work</div>
+                  <div className="text-[11px] font-bold text-white">
+                    {service.upcomingRewardText || 'Earn ₹5 – ₹9 / Facebook Account'}
+                  </div>
+                </div>
+              ) : service.isApkCard ? (
                 <div className="space-y-2">
                   <a
                     href={userApkUrl}

@@ -15,7 +15,7 @@ import { auth } from '../firebase';
 import { PORTAL_CONFIG, generateIndianIdentity } from '../store/portalStore';
 import { canonicalizeGmailAddress, isValidGmailFormat } from '../../shared/gmailIdentity.mjs';
 import type { GeneratedIdentity, TaskDefinition, TaskSubmission, UserAccount } from '../types';
-import { selectWorkspaceTask } from '../utils/taskSync';
+import { getVisibleUserTasks, selectWorkspaceTask, UPCOMING_FACEBOOK_TASK } from '../utils/taskSync';
 
 const SMART_GMAIL_STORAGE_KEY = 'oe_active_smart_gmail_v1';
 const USED_GMAILS_STORAGE_KEY = 'oe_used_gmails_v1';
@@ -86,9 +86,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   onResetShares,
   onToast,
 }) => {
+  const visibleTasks = useMemo(() => getVisibleUserTasks(tasks), [tasks]);
   const [subView, setSubView] = useState<'available' | 'tutorial' | 'history'>('available');
   const [activeTaskId, setActiveTaskId] = useState<string>(() => {
-    const resolved = selectWorkspaceTask(tasks, initialSelectedTaskId, initialSelectedTask);
+    const resolved = selectWorkspaceTask(visibleTasks, initialSelectedTaskId, initialSelectedTask);
     return resolved?.id || '';
   });
   const [lang, setLang] = useState<'hi' | 'en'>('en');
@@ -451,9 +452,10 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   };
 
   const mySubmissions = submissions.filter((s) => s.userId === user.id);
+  const [upcomingSelected, setUpcomingSelected] = useState(false);
   const selectedDef = useMemo(
-    () => selectWorkspaceTask(tasks, activeTaskId, initialSelectedTask),
-    [tasks, activeTaskId, initialSelectedTask]
+    () => selectWorkspaceTask(visibleTasks, activeTaskId, initialSelectedTask),
+    [visibleTasks, activeTaskId, initialSelectedTask]
   );
   const activeTask = selectedDef?.code;
 
@@ -526,7 +528,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
       </div>
 
       {subView === 'available' && (
-        tasks.length === 0 ? (
+        visibleTasks.length === 0 ? (
           <div className="oe-theme-card bg-[#060d1b] border border-sky-400/25 rounded-xl p-8 text-center space-y-2">
             <h2 className="font-display text-lg font-bold text-white">No Active Tasks Available Right Now</h2>
             <p className="text-xs text-slate-300 max-w-md mx-auto">
@@ -537,13 +539,14 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Task Picker List */}
           <div className="xl:col-span-4 space-y-2.5">
-            {tasks.map((task) => {
-              const selected = selectedDef?.id === task.id;
+            {visibleTasks.map((task) => {
+              const selected = !upcomingSelected && selectedDef?.id === task.id;
               return (
                 <button
                   key={task.id}
                   type="button"
                   onClick={() => {
+                    setUpcomingSelected(false);
                     setActiveTaskId(task.id);
                     setGenericProof('');
                     setGenericScreenshot(null);
@@ -570,10 +573,52 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                 </button>
               );
             })}
+
+            {/* Upcoming Facebook Account Creation Card (Coming Soon Preview Only) */}
+            <button
+              type="button"
+              onClick={() => setUpcomingSelected(true)}
+              className={`w-full text-left p-4 rounded-lg border transition-colors cursor-pointer ${
+                upcomingSelected
+                  ? 'bg-indigo-950/60 border-indigo-400 text-white'
+                  : 'bg-[#071126] border-indigo-400/35 text-slate-100 hover:border-amber-400/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-indigo-300 font-bold">{UPCOMING_FACEBOOK_TASK.badge}</span>
+                <span className="font-mono-nums font-bold text-amber-300">₹5 – ₹9 / Account</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 mt-1">
+                <p className="font-display font-bold text-sm truncate">{UPCOMING_FACEBOOK_TASK.title}</p>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200 shrink-0">
+                  ⏳ COMING SOON
+                </span>
+              </div>
+              <p className="text-xs mt-1 text-slate-300 line-clamp-2">
+                {UPCOMING_FACEBOOK_TASK.description}
+              </p>
+            </button>
           </div>
 
           {/* Active Task Workspace */}
           <div className="xl:col-span-8 oe-theme-card bg-[#060d1b] dark:bg-[#060d1b] border border-sky-400/25 dark:border-sky-400/25 rounded-lg p-5 sm:p-6">
+            {upcomingSelected ? (
+              <div className="rounded-xl border border-indigo-400/35 bg-indigo-950/25 p-6 text-center space-y-4">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold">
+                  <Clock className="w-4 h-4" /> UPCOMING WORK — COMING SOON
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-black text-white">
+                  {UPCOMING_FACEBOOK_TASK.title}
+                </h2>
+                <p className="text-sm font-bold text-emerald-300">
+                  {UPCOMING_FACEBOOK_TASK.rewardText}
+                </p>
+                <p className="text-xs text-slate-300 max-w-lg mx-auto leading-relaxed">
+                  {UPCOMING_FACEBOOK_TASK.description} Currently this card is only an upcoming preview — once launched by Admin, guided credentials and submission controls will open automatically.
+                </p>
+              </div>
+            ) : (
+            <>
             {activeTask === 'smart_gmail' && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-400/20 dark:border-sky-400/20 pb-4">
@@ -1057,6 +1102,8 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   </button>
                 </div>
               </form>
+            )}
+            </>
             )}
           </div>
         </div>

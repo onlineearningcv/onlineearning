@@ -41,6 +41,7 @@ const {
   isValidGmailFormat,
 } = await import('../shared/gmailIdentity.mjs');
 const { gatewayApp } = await import('../server/index.mjs');
+const { readDb: readStoreDb, writeDb: writeStoreDb } = await import('../server/store.mjs');
 // Isolate unit tests from developer local `.env` credentials loaded by dotenv
 process.env.TELEGRAM_BOT_TOKEN = '';
 process.env.EMAILVALIDATION_KEY = '';
@@ -1311,6 +1312,27 @@ test('Permanent Telegram login persists via Firestore idToken, /api/telegram/adm
     const markJson = (await markRes.json()) as Record<string, any>;
     assert.equal(markJson.ok, true);
     assert.equal(markJson.binding?.bonusStatus, 'Credited');
+
+    // Webhook must return 503 (so Telegram retries) if bot token is missing after container reboot
+    const prevEnvTok = process.env.TELEGRAM_BOT_TOKEN;
+    const savedDb = readStoreDb();
+    const prevDbTok = savedDb.telegramConfig?.botToken;
+    process.env.TELEGRAM_BOT_TOKEN = '';
+    if (savedDb.telegramConfig) {
+      savedDb.telegramConfig.botToken = '';
+      writeStoreDb(savedDb);
+    }
+    const unconfHook = await fetch(`http://127.0.0.1:${port}/api/telegram/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ update_id: 9999 }),
+    });
+    assert.equal(unconfHook.status, 503);
+    if (savedDb.telegramConfig && prevDbTok !== undefined) {
+      savedDb.telegramConfig.botToken = prevDbTok;
+      writeStoreDb(savedDb);
+    }
+    process.env.TELEGRAM_BOT_TOKEN = prevEnvTok || '';
   } finally {
     server.close();
   }

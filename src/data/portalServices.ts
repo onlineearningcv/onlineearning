@@ -53,6 +53,8 @@ export interface PortalServiceSpec {
   tab?: DashboardTab;
   taskCode?: TaskDefinition['code'];
   isApkCard?: boolean;
+  isUpcoming?: boolean;
+  upcomingRewardText?: string;
   /** Full Service Guide metadata shown when clicked before login. */
   overviewHeadline: string;
   whatIsIt: string;
@@ -850,14 +852,85 @@ export const PORTAL_SERVICES: PortalServiceSpec[] = [
       },
     ],
   },
+  {
+    id: 'facebook_upcoming',
+    shortNavLabel: 'Facebook (Soon)',
+    navSubtitle: 'Upcoming work • Earn ₹5–₹9 per account',
+    categoryPill: 'COMING SOON',
+    pillColor: 'border-indigo-400/45 bg-indigo-500/15 text-indigo-200',
+    iconBg: 'bg-indigo-500/15 border-indigo-400/35',
+    iconColor: 'text-indigo-400',
+    btnGradient: 'from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500',
+    accentHex: '#6366f1',
+    topRibbon: 'COMING SOON • EARN ₹5–₹9',
+    title: 'Facebook Account Creation',
+    description:
+      'Facebook account creation work is coming soon! Earn up to ₹5 to ₹9 per verified Facebook account.',
+    bullets: [
+      'Upcoming Task — Launching Shortly',
+      'Earn Up to ₹5 – ₹9 Per Facebook Account',
+      'Guided Setup & Fast Admin Verification',
+    ],
+    icon: Users,
+    isUpcoming: true,
+    upcomingRewardText: 'Earn ₹5 – ₹9 / Facebook Account',
+    overviewHeadline: 'Facebook Account Creation Task — Coming Soon (Earn Up to ₹5 to ₹9 Per Facebook Account)',
+    whatIsIt:
+      'Facebook Account Creation is an upcoming OnlineEarning micro-task opening soon. This preview notice informs members about the upcoming launch and expected ₹5 to ₹9 reward tier per verified Facebook account.',
+    workflowSteps: [
+      {
+        step: 'Step 1',
+        title: 'Task Launching Soon',
+        detail: 'Submissions are currently locked while final quality & payout checks finish.',
+      },
+      {
+        step: 'Step 2',
+        title: 'Earn ₹5 to ₹9 Per Account',
+        detail: 'Verified Facebook account submissions will earn up to ₹5 to ₹9 per approved account.',
+      },
+      {
+        step: 'Step 3',
+        title: 'Guided Profile Details',
+        detail: 'Just like Email Task, unique names and strong passwords will be provided once live.',
+      },
+      {
+        step: 'Step 4',
+        title: 'Telegram Alert On Launch',
+        detail: 'Enable Telegram channel alerts to get notified the moment Facebook Account Creation opens.',
+      },
+    ],
+    getMetrics: () => [
+      { label: 'Task Status', value: 'Coming Soon', badge: 'Upcoming' },
+      { label: 'Expected Payout', value: '₹5 – ₹9 / Account', badge: 'Per Account' },
+      { label: 'Availability', value: 'Preview Only', badge: 'Locked' },
+      { label: 'Current Active Tasks', value: 'Email + WH Share', badge: 'Live Now' },
+    ],
+    previewMock: {
+      heading: 'Upcoming Task Notice',
+      rows: [
+        { label: 'Task Name', value: 'Facebook Account Creation', badge: 'Coming Soon' },
+        { label: 'Reward Rate', value: 'Up to ₹5 – ₹9 per Facebook account', badge: '₹5–₹9' },
+      ],
+      footerHint: 'This task is coming soon — watch Official Announcements for launch day.',
+    },
+    importantRules: [
+      'Facebook Account Creation is not accepting submissions yet (Coming Soon preview only).',
+      'Only Email Task and WhatsApp Share Task are currently active for submissions.',
+    ],
+    faqs: [
+      {
+        q: 'When will Facebook Account Creation start and how much will it pay?',
+        a: 'It is marked Coming Soon in Upcoming Work and will pay up to ₹5 to ₹9 per verified Facebook account once launched.',
+      },
+    ],
+  },
 ];
 
 export const PORTAL_CARD_IDS = [
   'sell_gmail',
-  'buy_gmail',
-  'special_login',
-  'image_task',
   'whatsapp_share',
+  'facebook_upcoming',
+  'buy_gmail',
   'affiliate',
   'wallet_withdraw',
   'payments_complaints',

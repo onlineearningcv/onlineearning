@@ -3,9 +3,12 @@ import test from 'node:test';
 import type { TaskDefinition } from '../src/types';
 import {
   getVisibleUserTasks,
+  LEGACY_REMOVED_DEFAULT_TASK_IDS,
   normalizeTaskDefinition,
   selectWorkspaceTask,
+  UPCOMING_FACEBOOK_TASK,
 } from '../src/utils/taskSync';
+import { createInitialState } from '../src/store/portalStore';
 
 const SAMPLE_TASKS: TaskDefinition[] = [
   {
@@ -122,4 +125,48 @@ test('normalizeTaskDefinition sanitizes configurable fields cleanly', () => {
   assert.equal(normalized.rewardLabel, '₹25');
   assert.deepEqual(normalized.steps, ['Line 1', 'Line 2']);
   assert.equal(normalized.requiresScreenshot, true);
+});
+
+test('Default task catalog retains ONLY Email & WhatsApp Share tasks and surfaces Facebook Upcoming ₹5–₹9', () => {
+  const defaults = createInitialState().tasks;
+  assert.deepEqual(
+    defaults.map((t) => t.code),
+    ['smart_gmail', 'whatsapp_share']
+  );
+
+  // Legacy default docs should be filtered out automatically before/after Firestore cleanup
+  const mixedWithLegacy: TaskDefinition[] = [
+    ...defaults,
+    {
+      id: 'task_special',
+      code: 'special_login',
+      title: 'Legacy Special',
+      category: 'Daily',
+      rewardLabel: '₹200',
+      minReward: 2,
+      maxReward: 200,
+      shortDesc: 'Old',
+      active: true,
+      steps: [],
+    },
+    {
+      id: 'task_tg',
+      code: 'telegram_join',
+      title: 'Legacy TG',
+      category: 'Community',
+      rewardLabel: '₹10',
+      minReward: 10,
+      maxReward: 10,
+      shortDesc: 'Old',
+      active: true,
+      steps: [],
+    },
+  ];
+  const visible = getVisibleUserTasks(mixedWithLegacy);
+  assert.equal(visible.length, 2);
+  assert.ok(LEGACY_REMOVED_DEFAULT_TASK_IDS.has('task_special'));
+  assert.ok(LEGACY_REMOVED_DEFAULT_TASK_IDS.has('task_image'));
+  assert.equal(UPCOMING_FACEBOOK_TASK.statusLabel, 'Coming Soon');
+  assert.match(UPCOMING_FACEBOOK_TASK.title, /Facebook Account Creation/i);
+  assert.match(UPCOMING_FACEBOOK_TASK.rewardText, /₹5.*₹9/);
 });

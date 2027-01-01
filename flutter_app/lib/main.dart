@@ -18,8 +18,8 @@ import 'spin_streak_screen.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v2.0.1';
-const int kVersionEpoch = 12;
+const String kAppVersion = 'v2.0.2';
+const int kVersionEpoch = 13;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';
@@ -47,8 +47,13 @@ Future<void> main() async {
 String fmtINR(num value) => '₹${value.toDouble().toStringAsFixed(2)}';
 
 List<Map<String, dynamic>> ensureImageTaskPresent(List<Map<String, dynamic>> list) {
-  // Respect admin pause/delete state consistently across Web & Official App (never force-inject paused tasks)
-  return list.where((t) => t['active'] != false && t['deleted'] != true).toList();
+  const removedDefaultIds = {'task_special', 'task_tg', 'task_survey', 'task_image'};
+  return list
+      .where((t) =>
+          t['active'] != false &&
+          t['deleted'] != true &&
+          !removedDefaultIds.contains((t['id'] ?? '').toString()))
+      .toList();
 }
 
 // Semantic Version & Multi-Source (GitHub Releases + Firestore + RTDB) Update Checker
@@ -2523,6 +2528,53 @@ class _HomeTab extends StatelessWidget {
               ),
             ),
           ),
+        // Upcoming Facebook Account Creation Work Banner (Coming Soon)
+        Container(
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEEF2FF),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF818CF8)),
+          ),
+          child: Row(
+            children: [
+              const CircleAvatar(
+                backgroundColor: Color(0xFFE0E7FF),
+                child: Icon(Icons.hourglass_top_rounded, color: Color(0xFF4338CA)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      'UPCOMING WORK • COMING SOON',
+                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF4338CA), letterSpacing: 0.6),
+                    ),
+                    Text(
+                      'Facebook Account Creation',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Color(0xFF1E1B4B)),
+                    ),
+                    Text(
+                      'Coming Soon — Earn ₹5 to ₹9 per Facebook account',
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFF3730A3), fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFF59E0B)),
+                ),
+                child: const Text('₹5–₹9', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
+              ),
+            ],
+          ),
+        ),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance.collection('submissions').where('userId', isEqualTo: uid).snapshots(),
           builder: (context, snap) {
@@ -2647,14 +2699,8 @@ class _TasksTabState extends State<_TasksTab> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               children: [
                 {'k': 'all', 'l': 'All'},
-                {'k': 'recommended', 'l': '⭐ Recommended'},
-                {'k': 'smart_gmail', 'l': 'Gmail'},
-                {'k': 'image_task', 'l': '🖼️ Images'},
-                {'k': 'whatsapp_share', 'l': 'WhatsApp'},
-                {'k': 'instagram_video', 'l': 'Video'},
-                {'k': 'special_login', 'l': 'Special 100'},
-                {'k': 'telegram_join', 'l': 'Telegram'},
-                {'k': 'survey_link', 'l': 'Survey'},
+                {'k': 'smart_gmail', 'l': 'Email Task'},
+                {'k': 'whatsapp_share', 'l': 'WH Share'},
               ].map((c) {
                 return Padding(
                   padding: const EdgeInsets.only(right: 6),
@@ -2731,8 +2777,50 @@ class _TasksTabState extends State<_TasksTab> {
           onRefresh: widget.onRefresh,
           child: ListView.builder(
             padding: const EdgeInsets.all(14),
-            itemCount: filtered.length,
+            itemCount: filtered.length + 1,
             itemBuilder: (ctx, i) {
+              if (i == filtered.length) {
+                return Card(
+                  elevation: 0,
+                  color: const Color(0xFFEEF2FF),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(color: Color(0xFF818CF8)),
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    leading: const CircleAvatar(
+                      backgroundColor: Color(0xFFE0E7FF),
+                      child: Icon(Icons.hourglass_top_rounded, color: Color(0xFF4338CA)),
+                    ),
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const [
+                        Text(
+                          '⏳ COMING SOON • UPCOMING WORK',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF4338CA)),
+                        ),
+                        Text(
+                          'Facebook Account Creation',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF1E1B4B)),
+                        ),
+                      ],
+                    ),
+                    subtitle: const Text(
+                      'This task (Facebook Account Creating) is coming soon — earn up to ₹5 to ₹9 per Facebook account.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF3730A3)),
+                    ),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: const [
+                        Text('₹5 – ₹9', style: TextStyle(color: Color(0xFF4338CA), fontWeight: FontWeight.w900, fontSize: 13)),
+                        Text('Soon', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
+                      ],
+                    ),
+                  ),
+                );
+              }
               final d = filtered[i];
               final code = (d['code'] ?? '').toString();
               final isBest = i == 0 && _cat != 'smart_gmail';
