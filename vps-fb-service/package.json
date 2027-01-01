@@ -1,0 +1,19 @@
+{
+  "name": "oe-fb-vps-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OnlineEarning Facebook Task Verification, Profile Deduplication & Proof Hash API for Linux/Daytona VPS",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2"
+  },
+  "optionalDependencies": {
+    "sharp": "^0.33.5"
+  }
+}
