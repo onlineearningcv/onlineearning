@@ -2875,7 +2875,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && view !== 'admin' && (
+      {view !== 'auth' && !(view === 'dashboard' && hydratedUser) && view !== 'admin' && view !== 'tg_app' && (
         <PublicLayout
           currentView={view}
           activeServiceId={previewServiceId}
@@ -2936,7 +2936,7 @@ export default function App() {
         </PublicLayout>
       )}
 
-      {hydratedUser && showMandatoryProfileModal && (
+      {hydratedUser && view !== 'tg_app' && showMandatoryProfileModal && (
         <Suspense fallback={null}>
           <ProfileCompletionModal
             open={showMandatoryProfileModal}
@@ -2954,7 +2954,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {themeStudioOpen && (
+      {themeStudioOpen && view !== 'tg_app' && (
         <Suspense fallback={null}>
           <ThemeStudioModal
             open={themeStudioOpen}
@@ -2970,10 +2970,10 @@ export default function App() {
         </Suspense>
       )}
 
-      <InAppUpdatePopup currentVersion={settings.appVersion} />
+      {view !== 'tg_app' && <InAppUpdatePopup currentVersion={settings.appVersion} />}
 
       <NotificationCenterModal
-        open={notifOpen}
+        open={notifOpen && view !== 'tg_app'}
         onClose={() => setNotifOpen(false)}
         notices={notices}
       />
@@ -2991,7 +2991,7 @@ export default function App() {
         onClose={() => setPreviewState({ mode: 'none' })}
       />
 
-      {view !== 'admin' && <FloatingSupportBot />}
+      {view !== 'admin' && view !== 'tg_app' && <FloatingSupportBot />}
 
       {toast && (
         <div

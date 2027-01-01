@@ -76,6 +76,17 @@ interface TelegramBotStatusResponse {
   bindings?: TelegramBindingInfo[];
   botEmailSubmissions?: BotEmailSubmissionDto[];
   botDailyLogs?: BotDailyLogItem[];
+  telegramWithdrawals?: Array<{
+    id: string;
+    telegramUserId: string;
+    userName?: string;
+    amount: number;
+    taxAmount?: number;
+    totalDeducted?: number;
+    destination: string;
+    status: string;
+    requestedAt: string;
+  }>;
   error?: string;
 }
 
@@ -693,6 +704,83 @@ export const AdminTelegramBotTester: React.FC<AdminTelegramBotTesterProps> = ({
                 >
                   <span className="font-mono text-slate-200">{d.dateKey} · TG {d.telegramUserId}</span>
                   <span className="font-bold text-amber-300">Day {d.currentStreak}/30</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(statusData?.telegramWithdrawals?.length || 0) > 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-sky-400/15">
+            <p className="font-semibold text-emerald-300">
+              Telegram Mini App Withdrawals ({statusData!.telegramWithdrawals!.length})
+            </p>
+            <div className="max-h-48 overflow-y-auto space-y-1.5">
+              {statusData!.telegramWithdrawals!.map((wd) => (
+                <div
+                  key={wd.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded bg-[#030a17] border border-emerald-400/25 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-white">
+                      ₹{wd.amount} (+25% tax = ₹{wd.totalDeducted ?? wd.amount}) · TG {wd.telegramUserId}
+                    </p>
+                    <p className="text-slate-400 truncate max-w-md">{wd.destination}</p>
+                    <p className="text-[10px] text-slate-500">{wd.id} · {wd.requestedAt}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold ${
+                        wd.status === 'Paid'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : wd.status === 'Rejected'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {wd.status}
+                    </span>
+                    {wd.status === 'Pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetch(
+                              `${cleanGw}/api/telegram/admin/withdrawals/${encodeURIComponent(wd.id)}/resolve`,
+                              {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+                                body: JSON.stringify({ status: 'Paid' }),
+                              }
+                            );
+                            onToast(`Marked ${wd.id} as Paid!`);
+                            void fetchStatus(false);
+                          }}
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                        >
+                          Pay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetch(
+                              `${cleanGw}/api/telegram/admin/withdrawals/${encodeURIComponent(wd.id)}/resolve`,
+                              {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+                                body: JSON.stringify({ status: 'Rejected' }),
+                              }
+                            );
+                            onToast(`Rejected ${wd.id} (funds returned to TG wallet)`);
+                            void fetchStatus(false);
+                          }}
+                          className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

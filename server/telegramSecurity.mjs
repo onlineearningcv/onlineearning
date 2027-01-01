@@ -144,6 +144,8 @@ export function ensureSecurityCollections(db) {
   if (!Array.isArray(db.telegramEmailVerifyGuards)) db.telegramEmailVerifyGuards = [];
   if (!Array.isArray(db.telegramBotDailyLogs)) db.telegramBotDailyLogs = [];
   if (!Array.isArray(db.telegramWalletCredits)) db.telegramWalletCredits = [];
+  if (!Array.isArray(db.telegramBankAccounts)) db.telegramBankAccounts = [];
+  if (!Array.isArray(db.telegramWithdrawals)) db.telegramWithdrawals = [];
 }
 
 function deriveEncryptionKey() {
@@ -1369,7 +1371,59 @@ export function creditPaidTelegramOrder(db, order, nowMs = Date.now()) {
 }
 
 /**
- * Computes live Telegram Bot wallet breakdown (UPI Added Balance, Gmail Task Earnings, and Pending Holds).
+ * Signs a short-lived (24h) Telegram Mini App URL session token tied strictly to tgUser.id
+ * so clicking `Withdraw` inside any Telegram client syncs purely by Telegram ID without email/password login.
+ */
+export function createMiniAppAccessToken({ tgUser, botToken, nowSec = Math.floor(Date.now() / 1000) }) {
+  const tgUid = String(tgUser?.id || '').trim();
+  const cleanToken = String(botToken || '').trim();
+  if (!tgUid || !cleanToken) return null;
+  const key = crypto.createHmac('sha256', 'oe-tg-mini-app-v1').update(cleanToken).digest();
+  const sig = crypto.createHmac('sha256', key).update(`${tgUid}:${nowSec}`).digest('hex').slice(0, 32);
+  return {
+    tgUid,
+    tgTs: String(nowSec),
+    tgSig: sig,
+    tgName: String(tgUser?.first_name || '').trim().slice(0, 48),
+    tgUsername: String(tgUser?.username || '').trim().slice(0, 48),
+  };
+}
+
+export function verifyMiniAppAccessToken(
+  tokenPayload,
+  botToken,
+  nowSec = Math.floor(Date.now() / 1000)
+) {
+  const tgUid = String(tokenPayload?.tgUid || '').trim();
+  const tgTs = Number(tokenPayload?.tgTs || 0);
+  const tgSig = String(tokenPayload?.tgSig || '').trim().toLowerCase();
+  const cleanToken = String(botToken || '').trim();
+  if (!tgUid || !tgTs || !tgSig || !cleanToken) {
+    return { ok: false, code: 401, error: 'Missing Telegram Mini App session token.' };
+  }
+  if (nowSec - tgTs > 86400 || tgTs - nowSec > 300) {
+    return { ok: false, code: 401, error: 'Expired Telegram Mini App session. Reopen from Telegram Bot.' };
+  }
+  const key = crypto.createHmac('sha256', 'oe-tg-mini-app-v1').update(cleanToken).digest();
+  const expected = crypto.createHmac('sha256', key).update(`${tgUid}:${tgTs}`).digest('hex').slice(0, 32);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(tgSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, code: 403, error: 'Invalid Telegram Mini App session token.' };
+  }
+  return {
+    ok: true,
+    tgUser: {
+      id: Number(tgUid) || tgUid,
+      first_name: String(tokenPayload?.tgName || '').trim(),
+      username: String(tokenPayload?.tgUsername || '').trim(),
+    },
+    authDate: tgTs,
+  };
+}
+
+/**
+ * Computes live Telegram Bot wallet breakdown (Bind Bonus, UPI Added Balance, Gmail Earnings, and Withdrawals).
  */
 export function getTelegramBotWalletSummary(db, { uid = '', telegramUserId = '' } = {}) {
   ensureSecurityCollections(db);
@@ -1398,16 +1452,219 @@ export function getTelegramBotWalletSummary(db, { uid = '', telegramUserId = '' 
   );
   const approvedTaskAmt =
     Math.round(mySubs.filter((s) => s.status === 'Approved').reduce((a, b) => a + Number(b.amount || 0), 0) * 100) / 100;
-  const pendingAmt =
+  const pendingTaskAmt =
     Math.round(mySubs.filter((s) => s.status === 'Pending').reduce((a, b) => a + Number(b.amount || 0), 0) * 100) / 100;
+
+  const binding =
+    (strTgId ? db.telegramBindings.find((b) => String(b.telegramUserId) === strTgId) : null) ||
+    (strUid ? db.telegramBindings.find((b) => String(b.uid) === strUid) : null);
+  const bindBonusAmt = binding?.bonusStatus === 'Credited' ? BOT_BIND_BONUS_INR : 0;
+
+  const myWds = (db.telegramWithdrawals || []).filter((w) =>
+    (strTgId && String(w.telegramUserId || '') === strTgId) || (strUid && String(w.uid || '') === strUid)
+  );
+  const activeWds = myWds.filter((w) => w.status !== 'Rejected');
+  const settledWdTotal =
+    Math.round(activeWds.reduce((sum, w) => sum + Number(w.totalDeducted ?? w.amount ?? 0), 0) * 100) / 100;
+  const pendingWdHold =
+    Math.round(
+      myWds
+        .filter((w) => w.status === 'Pending')
+        .reduce((sum, w) => sum + Number(w.totalDeducted ?? w.amount ?? 0), 0) * 100
+    ) / 100;
+
+  const grossAvailable = addedBalance + approvedTaskAmt + bindBonusAmt;
+  const availableBalance = Math.max(0, Math.round((grossAvailable - settledWdTotal) * 100) / 100);
+  const pendingAmt = Math.round((pendingTaskAmt + pendingWdHold) * 100) / 100;
 
   return {
     addedBalance,
     approvedTaskAmt,
-    availableBalance: Math.round((addedBalance + approvedTaskAmt) * 100) / 100,
+    bindBonusAmt,
+    withdrawnTotal: settledWdTotal,
+    pendingWdHold,
+    availableBalance,
     pendingAmt,
     paidDepositsCount: myCredits.length,
     credits: myCredits.slice(0, 20),
     unsyncedCredits,
   };
+}
+
+export function getTelegramMiniAppWithdrawals(db, { telegramUserId = '', uid = '' } = {}) {
+  ensureSecurityCollections(db);
+  const strTgId = String(telegramUserId || '').trim();
+  const strUid = String(uid || '').trim();
+  return (db.telegramWithdrawals || [])
+    .filter(
+      (w) =>
+        (strTgId && String(w.telegramUserId || '') === strTgId) ||
+        (strUid && String(w.uid || '') === strUid)
+    )
+    .slice(0, 30);
+}
+
+export function getTelegramMiniAppBank(db, { telegramUserId = '', uid = '' } = {}) {
+  ensureSecurityCollections(db);
+  const strTgId = String(telegramUserId || '').trim();
+  const strUid = String(uid || '').trim();
+  return (
+    (db.telegramBankAccounts || []).find(
+      (b) =>
+        (strTgId && String(b.telegramUserId || '') === strTgId) ||
+        (strUid && String(b.uid || '') === strUid)
+    ) || null
+  );
+}
+
+export function saveTelegramMiniAppBank(
+  db,
+  { telegramUserId = '', uid = '', bankName = '', bankHolder = '', bankAccount = '', bankIfsc = '' }
+) {
+  ensureSecurityCollections(db);
+  const strTgId = String(telegramUserId || '').trim();
+  const strUid = String(uid || '').trim();
+  if (!strTgId && !strUid) {
+    return { ok: false, code: 400, error: 'Telegram ID missing.' };
+  }
+  const cleanName = String(bankName || '').trim().slice(0, 80);
+  const cleanHolder = String(bankHolder || '').trim().slice(0, 80);
+  const cleanAccount = String(bankAccount || '').replace(/\s+/g, '').slice(0, 32);
+  const cleanIfsc = String(bankIfsc || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+
+  if (!cleanHolder || cleanAccount.length < 6 || cleanIfsc.length !== 11) {
+    return {
+      ok: false,
+      code: 400,
+      error: 'Valid Bank Holder Name, Account No, aur 11-character IFSC code daalein.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const next = {
+    telegramUserId: strTgId,
+    uid: strUid,
+    bankName: cleanName || 'Indian Bank Transfer',
+    bankHolder: cleanHolder,
+    bankAccount: cleanAccount,
+    bankIfsc: cleanIfsc,
+    updatedAt: nowIso,
+  };
+  const idx = db.telegramBankAccounts.findIndex(
+    (b) =>
+      (strTgId && String(b.telegramUserId || '') === strTgId) ||
+      (strUid && String(b.uid || '') === strUid)
+  );
+  if (idx >= 0) db.telegramBankAccounts[idx] = next;
+  else db.telegramBankAccounts.unshift(next);
+  return { ok: true, bankAccount: next };
+}
+
+export function requestTelegramMiniAppWithdrawal(
+  db,
+  {
+    telegramUserId = '',
+    uid = '',
+    tgUsername = '',
+    tgFirstName = '',
+    bankName = '',
+    bankHolder = '',
+    bankAccount = '',
+    bankIfsc = '',
+    amount,
+  }
+) {
+  ensureSecurityCollections(db);
+  const strTgId = String(telegramUserId || '').trim();
+  const strUid = String(uid || '').trim();
+  if (!strTgId && !strUid) {
+    return { ok: false, code: 401, error: 'Telegram ID not detected. Reopen from Bot.' };
+  }
+
+  const bankRes = saveTelegramMiniAppBank(db, {
+    telegramUserId: strTgId,
+    uid: strUid,
+    bankName,
+    bankHolder,
+    bankAccount,
+    bankIfsc,
+  });
+  if (!bankRes.ok) return bankRes;
+  const savedBank = bankRes.bankAccount;
+
+  const numAmt = Math.round(Number(amount || 0) * 100) / 100;
+  if (!Number.isFinite(numAmt) || numAmt < 25) {
+    return { ok: false, code: 400, error: 'Minimum Bank withdrawal ₹25 hai.' };
+  }
+  if (![25, 50, 75, 100].includes(numAmt) && numAmt <= 100) {
+    return { ok: false, code: 400, error: '₹25 / ₹50 / ₹75 / ₹100 chunein ya ₹100 se zyada custom amount daalein.' };
+  }
+
+  const taxAmount = Math.round(numAmt * 25) / 100;
+  const totalDeducted = Math.round((numAmt + taxAmount) * 100) / 100;
+  const walletBefore = getTelegramBotWalletSummary(db, { uid: strUid, telegramUserId: strTgId });
+  if (walletBefore.availableBalance + 0.001 < totalDeducted) {
+    return {
+      ok: false,
+      code: 400,
+      error: `Insufficient Telegram Balance! ₹${totalDeducted.toFixed(2)} chahiye (Payout ₹${numAmt} + ₹${taxAmount.toFixed(2)} tax). Available: ₹${walletBefore.availableBalance.toFixed(2)}`,
+    };
+  }
+
+  const nowMs = Date.now();
+  const id = `TGWD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const requestedAt = new Date(nowMs).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const record = {
+    id,
+    telegramUserId: strTgId,
+    uid: strUid,
+    tgUsername: String(tgUsername || '').trim(),
+    userName: String(tgFirstName || savedBank.bankHolder || `TG ${strTgId}`),
+    method: 'Bank',
+    destination: `${savedBank.bankName} | ${savedBank.bankHolder} | A/C ${savedBank.bankAccount} | IFSC ${savedBank.bankIfsc}`,
+    bankName: savedBank.bankName,
+    bankHolder: savedBank.bankHolder,
+    bankAccount: savedBank.bankAccount,
+    bankIfsc: savedBank.bankIfsc,
+    amount: numAmt,
+    taxAmount,
+    totalDeducted,
+    status: 'Pending',
+    requestedAt,
+    requestedAtMs: nowMs,
+  };
+
+  db.telegramWithdrawals.unshift(record);
+  if (db.telegramWithdrawals.length > 500) {
+    db.telegramWithdrawals = db.telegramWithdrawals.slice(0, 500);
+  }
+
+  const botWallet = getTelegramBotWalletSummary(db, { uid: strUid, telegramUserId: strTgId });
+  const withdrawals = getTelegramMiniAppWithdrawals(db, { telegramUserId: strTgId, uid: strUid });
+  return {
+    ok: true,
+    withdrawal: record,
+    bankAccount: savedBank,
+    botWallet,
+    withdrawals,
+  };
+}
+
+export function resolveTelegramMiniAppWithdrawal(db, { id, status, adminNote = '' }) {
+  ensureSecurityCollections(db);
+  const wd = (db.telegramWithdrawals || []).find((w) => String(w.id) === String(id));
+  if (!wd) return { ok: false, code: 404, error: 'Telegram withdrawal not found.' };
+  if (status !== 'Paid' && status !== 'Rejected') {
+    return { ok: false, code: 400, error: 'Status must be Paid or Rejected.' };
+  }
+  wd.status = status;
+  wd.reviewedAt = new Date().toISOString();
+  if (adminNote) wd.adminNote = String(adminNote).slice(0, 200);
+  return { ok: true, withdrawal: wd };
 }

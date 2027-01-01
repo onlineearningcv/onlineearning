@@ -23,6 +23,7 @@ const {
 const {
   cancelTelegramEmailTaskSession,
   createBindCodeForUser,
+  createMiniAppAccessToken,
   normalizeBindCodeInput,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
@@ -711,7 +712,11 @@ test('Telegram Bot keeps main menu, FAQ, referrals, rewards, buyer, and payment 
   const balButtons = (balMsg?.body?.reply_markup?.inline_keyboard || []).flat();
   const webAppButtons = balButtons.filter((b: any) => Boolean(b.web_app));
   assert.equal(webAppButtons.length, 1);
-  assert.equal(webAppButtons[0].web_app.url, 'https://onlineearning-portal.onrender.com/tg-app');
+  assert.ok(
+    String(webAppButtons[0].web_app.url).startsWith('https://onlineearning-portal.onrender.com/tg-app?')
+  );
+  assert.ok(String(webAppButtons[0].web_app.url).includes('tg_uid=7368123191'));
+  assert.ok(String(webAppButtons[0].web_app.url).includes('tg_sig='));
 
   // 3. Help, Referrals, Rewards stayed pure Bot Chat (no web_app)
   for (const cb of ['tg_referrals', 'tg_rewards', 'tg_help', 'tg_settings']) {
@@ -1334,6 +1339,82 @@ test('Permanent Telegram login persists via Firestore idToken, /api/telegram/adm
     }
     process.env.TELEGRAM_BOT_TOKEN = prevEnvTok || '';
   } finally {
+    server.close();
+  }
+});
+
+test('Standalone TG Mini App authenticates solely by Telegram ID token, syncs ₹5+ balance & withdraws cleanly without website login', async () => {
+  const botToken = '99887766:TEST_TOKEN_TG_MINI_APP';
+  const prevTok = process.env.TELEGRAM_BOT_TOKEN;
+  process.env.TELEGRAM_BOT_TOKEN = botToken;
+
+  const tgUser = { id: 912345678, username: 'tg_only_user', first_name: 'Riya' };
+  const signedTok = createMiniAppAccessToken({ tgUser, botToken });
+  assert.ok(signedTok?.tgSig);
+
+  const db = readStoreDb();
+  // Credit a UPI deposit + ₹5 bind bonus strictly keyed by Telegram ID (even with zero Website session)
+  db.telegramBindings.unshift({
+    uid: 'uid_tg_standalone_1',
+    name: 'Riya',
+    email: '',
+    appId: 'OE-TG1',
+    telegramUserId: String(tgUser.id),
+    telegramUsername: tgUser.username,
+    bonusAmount: 5,
+    bonusStatus: 'Credited',
+    boundAt: new Date().toISOString(),
+  });
+  db.telegramWalletCredits.unshift({
+    id: 'TGPAY_STANDALONE_1',
+    orderId: 'FAM_STANDALONE_1',
+    uid: 'uid_tg_standalone_1',
+    telegramUserId: String(tgUser.id),
+    amount: 40,
+    paidAmount: 40,
+    status: 'Credited',
+    createdAtMs: Date.now(),
+    createdAt: new Date().toISOString(),
+  });
+  writeStoreDb(db);
+
+  const server = http.createServer(gatewayApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const bootRes = await fetch(`http://127.0.0.1:${port}/api/tg-app/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tgToken: signedTok }),
+    });
+    assert.equal(bootRes.status, 200);
+    const bootJson = (await bootRes.json()) as Record<string, any>;
+    assert.equal(bootJson.ok, true);
+    assert.equal(bootJson.botWallet?.bindBonusAmt, 5);
+    assert.equal(bootJson.botWallet?.availableBalance, 45); // ₹40 deposit + ₹5 bind bonus
+
+    // Save Bank + Withdraw ₹25 (₹25 + ₹6.25 tax = ₹31.25 deducted -> ₹13.75 left) purely with TG token
+    const wdRes = await fetch(`http://127.0.0.1:${port}/api/tg-app/withdraw`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tgToken: signedTok,
+        bankName: 'State Bank of India',
+        bankHolder: 'Riya Kumari',
+        bankAccount: '31234567890',
+        bankIfsc: 'SBIN0001234',
+        amount: 25,
+      }),
+    });
+    assert.equal(wdRes.status, 200);
+    const wdJson = (await wdRes.json()) as Record<string, any>;
+    assert.equal(wdJson.ok, true);
+    assert.equal(wdJson.withdrawal?.amount, 25);
+    assert.equal(wdJson.withdrawal?.totalDeducted, 31.25);
+    assert.equal(wdJson.botWallet?.availableBalance, 13.75);
+    assert.equal(wdJson.bankAccount?.bankIfsc, 'SBIN0001234');
+  } finally {
+    process.env.TELEGRAM_BOT_TOKEN = prevTok || '';
     server.close();
   }
 });

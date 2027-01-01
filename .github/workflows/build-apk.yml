@@ -65,13 +65,13 @@ jobs:
           flutter build apk --release --obfuscate --split-debug-info=build/debug-info
           ls -lh build/app/outputs/flutter-apk/app-release.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v2.0.2.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../OnlineEarning_v2.0.3.apk
 
       - name: Upload Native OnlineEarning APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OnlineEarning-Native-Flutter-APK
-          path: OnlineEarning_v2.0.2.apk
+          path: OnlineEarning_v2.0.3.apk
           retention-days: 30
 
       - name: Clean obsolete release APKs so Browser Download picks ONLY current User APK
@@ -80,7 +80,7 @@ jobs:
         run: |
           ASSETS=$(gh release view latest-apk --repo "${{ github.repository }}" --json assets -q '.assets[].name' 2>/dev/null || true)
           for a in $ASSETS; do
-            if [ "$a" != "OnlineEarning.apk" ] && [ "$a" != "OnlineEarning_v2.0.2.apk" ]; then
+            if [ "$a" != "OnlineEarning.apk" ] && [ "$a" != "OnlineEarning_v2.0.3.apk" ]; then
               gh release delete-asset latest-apk "$a" --repo "${{ github.repository }}" -y || true
             fi
           done
@@ -89,10 +89,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Online Earning Official App APK (v2.0.2)
-          body: Online Earning Official App v2.0.2 — Active Email & WhatsApp Share Tasks Only + Upcoming Facebook Account Creation (Coming Soon, ₹5–₹9/account) + Auto-Healing TG Bot Webhook.
+          name: Online Earning Official App APK (v2.0.3)
+          body: Online Earning Official App v2.0.3 — Synchronized Release with Standalone Withdraw-Only Telegram Mini App (TG-ID Auto-Sync), Active Email & WH Share Tasks, Upcoming Facebook ₹5–₹9 Preview.
           files: |
             OnlineEarning.apk
-            OnlineEarning_v2.0.2.apk
+            OnlineEarning_v2.0.3.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

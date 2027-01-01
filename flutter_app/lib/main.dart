@@ -18,8 +18,8 @@ import 'spin_streak_screen.dart';
 import 'user_face_verify.dart';
 
 // Current installed User APK version — compared semantically against GitHub + Firestore + RTDB
-const String kAppVersion = 'v2.0.2';
-const int kVersionEpoch = 13;
+const String kAppVersion = 'v2.0.3';
+const int kVersionEpoch = 14;
 const String kExpectedPackage = 'cv.onlineearning.app';
 const String kTrustedReleasePrefix = 'https://github.com/onlineearningcv/onlineearning/releases/';
 const String kTgChannel = 'https://t.me/onlineearningdesk';

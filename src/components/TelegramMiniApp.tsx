@@ -1,17 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Copy,
   Landmark,
-  LogIn,
   RefreshCw,
   Send,
-  Share2,
   Wallet,
-  X,
 } from 'lucide-react';
-import { auth, googleProvider } from '../firebase';
-import { signInWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
 import { INDIAN_BANKS } from '../data/indianBanks';
 import { formatINR } from '../store/portalStore';
 import type {
@@ -43,6 +37,35 @@ declare global {
       };
     };
   }
+}
+
+interface TgBotWalletDto {
+  addedBalance: number;
+  approvedTaskAmt: number;
+  bindBonusAmt?: number;
+  withdrawnTotal?: number;
+  pendingWdHold?: number;
+  availableBalance: number;
+  pendingAmt: number;
+}
+
+interface TgMiniAppBankDto {
+  telegramUserId?: string;
+  bankName: string;
+  bankHolder: string;
+  bankAccount: string;
+  bankIfsc: string;
+}
+
+interface TgWithdrawalDto {
+  id: string;
+  method: string;
+  destination: string;
+  amount: number;
+  taxAmount?: number;
+  totalDeducted?: number;
+  status: 'Pending' | 'Paid' | 'Rejected';
+  requestedAt: string;
 }
 
 interface TelegramMiniAppProps {
@@ -87,164 +110,221 @@ interface TelegramMiniAppProps {
   onToast: (msg: string) => void;
 }
 
+function readSignedUrlToken(): {
+  tgUid: string;
+  tgTs: string;
+  tgSig: string;
+  tgName: string;
+  tgUsername: string;
+} | null {
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const tgUid = qs.get('tg_uid') || '';
+    const tgTs = qs.get('tg_ts') || '';
+    const tgSig = qs.get('tg_sig') || '';
+    if (!tgUid || !tgTs || !tgSig) return null;
+    return {
+      tgUid,
+      tgTs,
+      tgSig,
+      tgName: qs.get('tg_name') || '',
+      tgUsername: qs.get('tg_user') || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Dedicated Withdraw-Only Telegram Mini App (`/tg-app`).
- * Launched exclusively when the user taps "Withdraw" inside the Telegram Bot.
- * All other user flows remain inside Telegram Bot chat or the main Website.
+ * Dedicated Standalone Withdraw-Only Telegram Mini App (`/tg-app`).
+ * Syncs strictly by Telegram User ID (`Telegram.WebApp.initData` / signed bot session),
+ * completely separate from Website Login, Website Chrome, and Website Verifications.
  */
 export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
-  user,
-  authReady,
-  withdrawals,
   buyerStoreConfig,
-  onSavePayment,
-  onRequestWithdrawal,
-  onBotDataSynced,
-  onGoWebDashboard,
   onToast,
 }) => {
-  const gatewayUrl = (buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com').replace(/\/+$/, '');
-  const [tgWebAppReady, setTgWebAppReady] = useState(false);
-  const [bootLoading, setBootLoading] = useState(false);
+  const gatewayUrl = (
+    buyerStoreConfig.gatewayUrl || 'https://onlineearning-portal.onrender.com'
+  ).replace(/\/+$/, '');
+
+  const [bootLoading, setBootLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [tgUser, setTgUser] = useState<{
+    id?: number | string;
+    username?: string;
+    first_name?: string;
+  } | null>(() => {
+    const unsafeUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+    if (unsafeUser?.id) return unsafeUser;
+    const urlTok = readSignedUrlToken();
+    return urlTok ? { id: urlTok.tgUid, username: urlTok.tgUsername, first_name: urlTok.tgName } : null;
+  });
+  const [botUsername, setBotUsername] = useState('onlineearning_cv_bot');
   const [bootBinding, setBootBinding] = useState<TelegramBindingInfo | null>(null);
+  const [botWallet, setBotWallet] = useState<TgBotWalletDto>({
+    addedBalance: 0,
+    approvedTaskAmt: 0,
+    bindBonusAmt: 0,
+    availableBalance: 0,
+    pendingAmt: 0,
+  });
+  const [tgWithdrawals, setTgWithdrawals] = useState<TgWithdrawalDto[]>([]);
 
-  // Compact Sign-In fallback inside Telegram WebView if user isn't authenticated yet
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPass, setLoginPass] = useState('');
-  const [loginBusy, setLoginBusy] = useState(false);
-
-  // Bank Withdraw states (preserving real ₹25/50/75/100/>100 + 25% Tax Reserve rules)
+  // Bank Withdraw states (pure Telegram-ID sync — zero website verification required)
   const [wdAmount, setWdAmount] = useState<number>(25);
   const [customWdStr, setCustomWdStr] = useState('');
   const [wdPrivacyOk, setWdPrivacyOk] = useState(true);
   const [wdBusy, setWdBusy] = useState(false);
+  const [bankSaveBusy, setBankSaveBusy] = useState(false);
   const [wdSuccessAmt, setWdSuccessAmt] = useState<number | null>(null);
   const [editingBank, setEditingBank] = useState(false);
-  const [bankName, setBankName] = useState(
-    user?.savedPayment?.bankName || INDIAN_BANKS[0]?.name || 'State Bank of India'
+
+  const [bankName, setBankName] = useState<string>(
+    INDIAN_BANKS[0]?.name || 'State Bank of India'
   );
-  const [bankHolder, setBankHolder] = useState(user?.savedPayment?.bankHolder || user?.name || '');
-  const [bankAccount, setBankAccount] = useState(user?.savedPayment?.bankAccount || '');
-  const [bankIfsc, setBankIfsc] = useState(user?.savedPayment?.bankIfsc || '');
+  const [bankHolder, setBankHolder] = useState('');
+  const [bankAccount, setBankAccount] = useState('');
+  const [bankIfsc, setBankIfsc] = useState('');
+
+  const buildAuthPayload = () => {
+    const initData = window.Telegram?.WebApp?.initData || '';
+    const tgToken = readSignedUrlToken();
+    return { initData, ...(tgToken ? { tgToken } : {}) };
+  };
+
+  const applyServerBank = (bank?: TgMiniAppBankDto | null) => {
+    if (!bank) return;
+    if (bank.bankName) setBankName(bank.bankName);
+    if (bank.bankHolder) setBankHolder(bank.bankHolder);
+    if (bank.bankAccount) setBankAccount(bank.bankAccount);
+    if (bank.bankIfsc) setBankIfsc(bank.bankIfsc);
+  };
+
+  const syncTelegramWallet = useCallback(async () => {
+    const authPayload = buildAuthPayload();
+    if (!authPayload.initData && !authPayload.tgToken) {
+      setBootLoading(false);
+      setSyncError('Open directly from Telegram Bot → Balance → Withdraw to auto-sync your Telegram ID.');
+      return;
+    }
+
+    setBootLoading(true);
+    setSyncError(null);
+    try {
+      const res = await fetch(`${gatewayUrl}/api/tg-app/bootstrap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(authPayload),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        setSyncError(json?.error || 'Could not sync Telegram Wallet.');
+        return;
+      }
+      if (json.tgUser) setTgUser(json.tgUser);
+      if (json.botUsername) setBotUsername(json.botUsername);
+      setBootBinding(json.binding || null);
+      if (json.botWallet) setBotWallet(json.botWallet);
+      if (Array.isArray(json.withdrawals)) setTgWithdrawals(json.withdrawals);
+      if (json.bankAccount) applyServerBank(json.bankAccount);
+    } catch {
+      setSyncError('Network error while syncing Telegram wallet.');
+    } finally {
+      setBootLoading(false);
+    }
+  }, [gatewayUrl]);
 
   useEffect(() => {
-    const initSdk = () => {
+    const configureWebApp = () => {
       const wa = window.Telegram?.WebApp;
       if (wa) {
         wa.ready?.();
         wa.expand?.();
         wa.setHeaderColor?.('#040b1d');
         wa.setBackgroundColor?.('#040b1d');
-        setTgWebAppReady(true);
-      }
-    };
-    if (window.Telegram?.WebApp) {
-      initSdk();
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://telegram.org/js/telegram-web-app.js';
-    script.async = true;
-    script.onload = initSdk;
-    document.head.appendChild(script);
-  }, []);
-
-  const syncTelegramContext = async () => {
-    setBootLoading(true);
-    try {
-      const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
-      const initData = window.Telegram?.WebApp?.initData || '';
-      if (!idToken && !initData) return;
-
-      const res = await fetch(`${gatewayUrl}/api/tg-app/bootstrap`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken, initData }),
-      });
-      const json = await res.json();
-      if (res.ok && json?.ok) {
-        setBootBinding(json.binding || null);
-        if (onBotDataSynced && user) {
-          void onBotDataSynced({
-            binding: json.binding || null,
-            streak: json.streak || null,
-            botSubmissions: json.botSubmissions || [],
-          });
+        if (wa.initDataUnsafe?.user?.id) {
+          setTgUser(wa.initDataUnsafe.user);
         }
       }
-    } catch {
-      // ignore offline sync noise
-    } finally {
-      setBootLoading(false);
-    }
-  };
+    };
 
-  useEffect(() => {
-    if (authReady || tgWebAppReady) {
-      void syncTelegramContext();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, user?.id, tgWebAppReady]);
+    configureWebApp();
+    void syncTelegramWallet();
 
-  useEffect(() => {
-    if (user?.savedPayment) {
-      setBankName(user.savedPayment.bankName || INDIAN_BANKS[0]?.name || 'State Bank of India');
-      setBankHolder(user.savedPayment.bankHolder || user.name || '');
-      setBankAccount(user.savedPayment.bankAccount || '');
-      setBankIfsc(user.savedPayment.bankIfsc || '');
-    }
-  }, [user?.savedPayment, user?.name]);
+    // If Telegram Desktop injects initData asynchronously milliseconds after mount, retry briefly
+    let attempts = 0;
+    const iv = window.setInterval(() => {
+      attempts += 1;
+      configureWebApp();
+      const hasInit = Boolean(window.Telegram?.WebApp?.initData);
+      if (hasInit) {
+        window.clearInterval(iv);
+        void syncTelegramWallet();
+      } else if (attempts >= 12) {
+        window.clearInterval(iv);
+      }
+    }, 200);
 
-  const effectiveAvail = Number(user?.balance ?? 0);
-  const effectiveHold = Number(user?.pendingHold ?? 0);
+    return () => window.clearInterval(iv);
+  }, [syncTelegramWallet]);
+
+  const effectiveAvail = Number(botWallet.availableBalance ?? 0);
+  const effectiveHold = Number(botWallet.pendingAmt ?? 0);
   const chosenAmt = customWdStr ? Number(customWdStr || 0) : wdAmount;
   const taxReserve = Math.round(chosenAmt * 25) / 100;
   const totalRequired = Math.round((chosenAmt + taxReserve) * 100) / 100;
-  const hasSufficientBalance = effectiveAvail >= totalRequired && chosenAmt >= 25;
+  const hasSufficientBalance = effectiveAvail + 0.001 >= totalRequired && chosenAmt >= 25;
 
-  const inviteLink = user?.id
-    ? `https://onlineearning.cv/?ref=${encodeURIComponent(user.id)}`
-    : 'https://onlineearning.cv';
-
-  const handleCloseMiniApp = () => {
-    if (window.Telegram?.WebApp?.close) {
-      window.Telegram.WebApp.close();
+  const handleSaveBank = async () => {
+    if (!bankHolder.trim() || bankAccount.trim().length < 6 || bankIfsc.trim().length !== 11) {
+      onToast('Valid Bank Holder, Account No aur 11-char IFSC daalein.');
       return;
     }
-    onGoWebDashboard();
-  };
-
-  const handleShareInvite = async () => {
+    const authPayload = buildAuthPayload();
+    if (!authPayload.initData && !authPayload.tgToken) {
+      onToast('Open from Telegram Bot to save Bank account.');
+      return;
+    }
+    setBankSaveBusy(true);
     try {
-      if (navigator.share) {
-        await navigator.share({
-          title: 'OnlineEarning',
-          text: 'Join OnlineEarning! Earn on verified accounts + ₹2 & +1 Spin referral rewards:',
-          url: inviteLink,
-        });
+      const res = await fetch(`${gatewayUrl}/api/tg-app/bank`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...authPayload,
+          bankName,
+          bankHolder: bankHolder.trim(),
+          bankAccount: bankAccount.trim(),
+          bankIfsc: bankIfsc.trim().toUpperCase(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        onToast(json?.error || 'Could not save Bank account.');
         return;
       }
+      applyServerBank(json.bankAccount);
+      setEditingBank(false);
+      onToast('Bank account saved for Telegram Wallet!');
     } catch {
-      // fallback to clipboard
+      onToast('Network error saving Bank details.');
+    } finally {
+      setBankSaveBusy(false);
     }
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-    } catch {
-      // ignore
-    }
-    onToast('Invite link copied!');
   };
 
   const handleWithdrawSubmit = async () => {
-    if (!user) {
-      onToast('Pehle apna OnlineEarning account Sign In karein.');
+    const authPayload = buildAuthPayload();
+    if (!authPayload.initData && !authPayload.tgToken) {
+      onToast('Open from Telegram Bot → Balance → Withdraw.');
       return;
     }
     if (!wdPrivacyOk) {
       onToast('Confirmation checkbox tick karein.');
       return;
     }
-    if (!bankAccount.trim() || bankIfsc.trim().length < 11 || !bankHolder.trim()) {
+    if (!bankAccount.trim() || bankIfsc.trim().length !== 11 || !bankHolder.trim()) {
       setEditingBank(true);
       onToast('Pehle apna Bank Holder, Account No aur 11-char IFSC save karein.');
       return;
@@ -259,29 +339,47 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
     }
     setWdBusy(true);
     try {
-      const err = await onRequestWithdrawal({
-        method: 'Bank',
-        destination: `${bankName} | ${bankHolder} | A/C ${bankAccount} | IFSC ${bankIfsc.toUpperCase()}`,
-        amount: chosenAmt,
-        bankName,
-        bankAccount,
-        bankIfsc: bankIfsc.toUpperCase(),
+      const res = await fetch(`${gatewayUrl}/api/tg-app/withdraw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...authPayload,
+          bankName,
+          bankHolder: bankHolder.trim(),
+          bankAccount: bankAccount.trim(),
+          bankIfsc: bankIfsc.trim().toUpperCase(),
+          amount: chosenAmt,
+        }),
       });
-      if (err) {
-        onToast(err);
-      } else {
-        setWdSuccessAmt(chosenAmt);
-        onToast(`✅ ₹${chosenAmt} Bank Withdrawal Submitted!`);
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        onToast(json?.error || 'Withdrawal failed.');
+        return;
       }
+      if (json.botWallet) setBotWallet(json.botWallet);
+      if (Array.isArray(json.withdrawals)) setTgWithdrawals(json.withdrawals);
+      if (json.bankAccount) applyServerBank(json.bankAccount);
+      setWdSuccessAmt(chosenAmt);
+      onToast(`✅ ₹${chosenAmt} Bank Withdrawal Submitted!`);
+    } catch {
+      onToast('Network error submitting withdrawal.');
     } finally {
       setWdBusy(false);
     }
   };
 
+  const displayTgHandle =
+    tgUser?.username
+      ? `@${tgUser.username}`
+      : bootBinding?.telegramUsername
+        ? `@${bootBinding.telegramUsername}`
+        : tgUser?.first_name || 'Telegram Wallet';
+  const displayTgId = tgUser?.id || bootBinding?.telegramUserId || '';
+
   return (
-    <div className="oe-neon-shell min-h-screen text-slate-100 pb-8">
+    <div className="oe-neon-shell min-h-screen text-slate-100 pb-6">
       <div className="max-w-md mx-auto px-3.5 pt-3 space-y-3.5">
-        {/* Focused Withdraw Mini App Header (Image 4 Style) */}
+        {/* Clean Standalone Withdraw Mini App Header (No extra X button or website nav) */}
         <header className="oe-neon-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#229ED9] via-indigo-500 to-emerald-500 flex items-center justify-center shadow-lg shrink-0">
@@ -293,109 +391,41 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                   OnlineEarning
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/45 text-[9.5px] font-extrabold text-sky-200">
-                  VERIFIED
+                  TG WALLET
                 </span>
               </div>
               <p className="text-[11px] text-sky-200 font-semibold truncate">
-                {user?.appId
-                  ? `${user.appId} · Withdraw Mini App`
-                  : bootBinding?.telegramUsername
-                    ? `@${bootBinding.telegramUsername} · Withdraw Mini App`
-                    : 'Bank Withdraw Mini App'}
+                {displayTgHandle}
+                {displayTgId ? ` · ID ${displayTgId}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => void syncTelegramContext()}
-              disabled={bootLoading}
-              aria-label="Sync wallet"
-              className="p-2 rounded-xl bg-[#030a17] border border-sky-400/30 text-sky-200 hover:text-white cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${bootLoading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={handleCloseMiniApp}
-              aria-label="Close Withdraw Mini App"
-              className="p-2 rounded-xl bg-[#030a17] border border-sky-400/30 text-slate-200 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void syncTelegramWallet()}
+            disabled={bootLoading}
+            aria-label="Sync Telegram wallet"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#030a17] border border-sky-400/30 text-xs font-bold text-sky-200 hover:text-white cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${bootLoading ? 'animate-spin' : ''}`} />
+            <span>Sync</span>
+          </button>
         </header>
 
-        {/* Compact Sign-In Fallback ONLY when Firebase user isn't logged in yet inside Telegram WebView */}
-        {!user && (
-          <div className="oe-neon-panel rounded-2xl p-4 space-y-3 text-xs border-amber-400/40">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
-                <LogIn className="w-4 h-4" />
-                Sign In to Withdraw Wallet
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  setLoginBusy(true);
-                  try {
-                    await signInWithPopup(auth, googleProvider);
-                    onToast('Signed in!');
-                  } catch (err) {
-                    onToast(err instanceof Error ? err.message : 'Popup blocked — use email & password below');
-                  } finally {
-                    setLoginBusy(false);
-                  }
-                }}
-                disabled={loginBusy}
-                className="px-3 py-1.5 rounded-lg oe-neon-pill oe-neon-pill-green text-white font-bold cursor-pointer"
-              >
-                Google Login
-              </button>
-            </div>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!loginEmail || !loginPass) return;
-                setLoginBusy(true);
-                try {
-                  await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPass);
-                  onToast('Signed in cleanly!');
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Invalid credentials');
-                } finally {
-                  setLoginBusy(false);
-                }
-              }}
-              className="grid grid-cols-2 gap-2"
+        {syncError && (
+          <div className="oe-neon-panel rounded-2xl p-4 text-xs border-amber-400/45 bg-amber-950/25 space-y-2 text-center">
+            <p className="font-bold text-amber-200">{syncError}</p>
+            <a
+              href={`https://t.me/${botUsername}?start=withdraw`}
+              className="inline-flex items-center justify-center px-4 py-2 rounded-xl oe-neon-pill oe-neon-pill-blue font-bold text-white"
             >
-              <input
-                type="email"
-                placeholder="Account Email"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                className="h-9 px-2.5 rounded-lg bg-[#030a17] border border-sky-400/30 text-white"
-              />
-              <input
-                type="password"
-                placeholder="Password"
-                value={loginPass}
-                onChange={(e) => setLoginPass(e.target.value)}
-                className="h-9 px-2.5 rounded-lg bg-[#030a17] border border-sky-400/30 text-white"
-              />
-              <button
-                type="submit"
-                disabled={loginBusy}
-                className="col-span-2 h-9 rounded-lg oe-neon-pill oe-neon-pill-blue text-white font-bold cursor-pointer"
-              >
-                {loginBusy ? 'Signing In...' : 'Sign In & Load Withdraw Balance'}
-              </button>
-            </form>
+              Open @{botUsername}
+            </a>
           </div>
         )}
 
-        {/* Withdraw Flow (Image 4 Side-A Request & Image 4 Side-B Celebration) */}
+        {/* Withdraw-Only Flow Synced Directly by Telegram ID */}
         <div className="space-y-3.5 text-xs">
           {wdSuccessAmt !== null ? (
             <div className="oe-neon-panel rounded-3xl p-5 text-center space-y-4 border-emerald-400/50">
@@ -404,38 +434,13 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
               </div>
 
               <div>
-                <p className="text-slate-300 font-semibold">You&apos;ve withdrawn</p>
+                <p className="text-slate-300 font-semibold">Withdrawal Request Submitted</p>
                 <p className="font-display text-4xl font-extrabold text-emerald-300 mt-1">
                   ₹{wdSuccessAmt.toFixed(2)}
                 </p>
                 <p className="text-[11px] text-slate-300 mt-1.5">
                   Bank Payout · {bankName} · 24–48 hrs processing
                 </p>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-left space-y-1">
-                <p className="font-bold text-white">Let your friends earn too!</p>
-                <p className="text-[11px] text-emerald-200">
-                  Earn ₹2 Referral Bonus + 1 Extra Spin on every verified friend.
-                </p>
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleShareInvite()}
-                  className="flex-1 py-2.5 rounded-xl oe-neon-pill oe-neon-pill-green font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4" /> Share &amp; invite friends
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleShareInvite()}
-                  aria-label="Copy invite link"
-                  className="p-2.5 rounded-xl bg-[#030a17] border border-sky-400/35 text-sky-200 cursor-pointer"
-                >
-                  <Copy className="w-4 h-4" />
-                </button>
               </div>
 
               <button
@@ -448,7 +453,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
             </div>
           ) : (
             <>
-              {/* Hero Available Balance Card (Image 4 Top) */}
+              {/* Hero Available Balance Card */}
               <div className="oe-neon-panel rounded-3xl p-5 text-center space-y-2">
                 <p className="text-[11px] uppercase tracking-wider font-extrabold text-sky-300">
                   Available Balance
@@ -456,19 +461,22 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                 <p className="font-display text-4xl font-extrabold text-white tracking-tight">
                   {formatINR(effectiveAvail)}
                 </p>
-                <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10.5px] font-bold text-amber-200">
+                <div className="flex items-center justify-center gap-2 flex-wrap pt-1 text-[10.5px] font-bold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200">
                     ⏳ On Hold: {formatINR(effectiveHold)}
                   </span>
-                  {bootBinding && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-bold text-emerald-200">
-                      🎁 +₹5 TG Bonus {bootBinding.bonusStatus === 'Credited' ? 'Synced ✅' : 'Pending'}
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
+                    🎁 Bind Bonus: {formatINR(botWallet.bindBonusAmt ?? 0)}
+                  </span>
+                  {botWallet.addedBalance > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                      💳 Added: {formatINR(botWallet.addedBalance)}
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* ⚡ QUICK WITHDRAW Card (Bank-Only Real Rules Preserved) */}
+              {/* Quick Withdraw Card */}
               <div className="oe-neon-panel rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-sky-300 flex items-center gap-1.5">
@@ -516,19 +524,11 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => {
-                        onSavePayment({
-                          bankName,
-                          bankHolder,
-                          bankAccount,
-                          bankIfsc: bankIfsc.toUpperCase(),
-                        });
-                        setEditingBank(false);
-                        onToast('Bank account details saved!');
-                      }}
-                      className="w-full py-2 rounded-lg oe-neon-pill oe-neon-pill-blue font-bold cursor-pointer"
+                      disabled={bankSaveBusy}
+                      onClick={() => void handleSaveBank()}
+                      className="w-full py-2 rounded-lg oe-neon-pill oe-neon-pill-blue font-bold cursor-pointer disabled:opacity-50"
                     >
-                      Save Bank Account
+                      {bankSaveBusy ? 'Saving Bank...' : 'Save Bank Account'}
                     </button>
                   </div>
                 ) : (
@@ -545,7 +545,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                         <p className="font-bold text-white truncate">{bankName || 'Indian Bank Transfer'}</p>
                         <p className="font-mono text-[10.5px] text-slate-300 truncate">
                           {bankAccount
-                            ? `${bankHolder || 'Verified'} · ****${bankAccount.slice(-4)} · ${bankIfsc}`
+                            ? `${bankHolder || 'Saved'} · ****${bankAccount.slice(-4)} · ${bankIfsc}`
                             : 'Tap to add Bank A/C & IFSC'}
                         </p>
                       </div>
@@ -600,7 +600,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                     onChange={(e) => setWdPrivacyOk(e.target.checked)}
                     className="mt-0.5"
                   />
-                  <span>I confirm genuine Bank payout request (25% Tax Reserve &amp; 1-account lock applies).</span>
+                  <span>I confirm genuine Bank payout request (25% Tax Reserve applies).</span>
                 </label>
 
                 <button
@@ -613,28 +613,19 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({
                   {wdBusy ? 'Submitting Bank Payout...' : `Withdraw ₹${chosenAmt} to Bank`}
                 </button>
               </div>
-
-              {/* Bright Green Invite Strip (Image 4 Middle Pill) */}
-              <button
-                type="button"
-                onClick={() => void handleShareInvite()}
-                className="w-full py-3 px-4 rounded-2xl oe-neon-pill oe-neon-pill-green font-extrabold text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-500/20"
-              >
-                <Share2 className="w-4 h-4" /> Share &amp; invite friends (+₹2 &amp; +1 Spin)
-              </button>
             </>
           )}
 
-          {/* Recent Payouts Card (Image 4 Bottom) */}
+          {/* Recent Payouts Card */}
           <div className="oe-neon-panel rounded-2xl p-4 space-y-2">
             <div className="flex items-center justify-between">
               <p className="font-extrabold text-sky-300">RECENT PAYOUTS</p>
-              <span className="text-[10.5px] text-slate-400">{withdrawals.length} total</span>
+              <span className="text-[10.5px] text-slate-400">{tgWithdrawals.length} total</span>
             </div>
-            {withdrawals.length === 0 ? (
+            {tgWithdrawals.length === 0 ? (
               <p className="text-slate-400">No withdrawals yet. Minimum Bank payout is ₹25.</p>
             ) : (
-              withdrawals.slice(0, 6).map((w) => (
+              tgWithdrawals.slice(0, 6).map((w) => (
                 <div
                   key={w.id}
                   className="p-2.5 rounded-xl bg-[#030a17] border border-sky-400/20 flex items-center justify-between gap-2"

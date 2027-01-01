@@ -59,17 +59,23 @@ import {
   getBindingByTelegramId,
   getBindingByUid,
   getTelegramBotWalletSummary,
+  getTelegramMiniAppBank,
+  getTelegramMiniAppWithdrawals,
   markTelegramBindBonusCredited,
   performTelegramDailyCheckIn,
   purgeCompletedEmailDetails,
+  requestTelegramMiniAppWithdrawal,
+  resolveTelegramMiniAppWithdrawal,
   restoreAllBindingsFromFirestore,
   restoreTelegramBindingForUser,
   sanitizeBotSubmissionForClient,
+  saveTelegramMiniAppBank,
   startTelegramEmailTaskSession,
   unbindTelegramAccount,
   validateAndSubmitTelegramEmailTask,
   verifyCreatedEmailWithGuard,
   verifyFirebaseIdToken,
+  verifyMiniAppAccessToken,
   verifyTelegramWebAppInitData,
 } from './telegramSecurity.mjs';
 
@@ -1267,19 +1273,28 @@ app.post('/api/telegram/admin/restore-bindings', requireApiKey, (req, res) => {
   });
 });
 
-/* ── Telegram Mini App (`/tg-app`) Verified Bootstrap & Task Endpoints ── */
+app.post('/api/telegram/admin/withdrawals/:id/resolve', requireApiKey, (req, res) => {
+  const db = readDb();
+  const status = String(req.body?.status || '').trim();
+  const adminNote = String(req.body?.adminNote || '').trim();
+  const resWd = resolveTelegramMiniAppWithdrawal(db, {
+    id: req.params.id,
+    status,
+    adminNote,
+  });
+  if (!resWd.ok) return res.status(resWd.code || 400).json(resWd);
+  writeDb(db);
+  return res.json(resWd);
+});
+
+/* ── Telegram Mini App (`/tg-app`) Verified Bootstrap & Standalone Withdraw Endpoints ── */
 async function authenticateMiniAppCaller(req) {
   const db = readDb();
   const idToken = String(req.body?.idToken || '').trim();
   const initData = String(req.body?.initData || '').trim();
+  const tgToken = req.body?.tgToken && typeof req.body.tgToken === 'object' ? req.body.tgToken : null;
   const botToken = String(process.env.TELEGRAM_BOT_TOKEN || db.telegramConfig?.botToken || '').trim();
 
-  if (idToken) {
-    const fb = await verifyFirebaseIdToken(idToken);
-    if (fb.ok) {
-      return { ok: true, authSource: 'firebase', uid: fb.uid, email: fb.email, binding: getBindingByUid(db, fb.uid), db };
-    }
-  }
   if (initData && botToken) {
     const tgAuth = verifyTelegramWebAppInitData(initData, botToken);
     if (tgAuth.ok) {
@@ -1293,9 +1308,30 @@ async function authenticateMiniAppCaller(req) {
         db,
       };
     }
-    return tgAuth;
+    if (!tgToken && !idToken) return tgAuth;
   }
-  return { ok: false, code: 401, error: 'Sign in with OnlineEarning or launch from Telegram Bot Mini App.' };
+  if (tgToken && botToken) {
+    const tokAuth = verifyMiniAppAccessToken(tgToken, botToken);
+    if (tokAuth.ok) {
+      const binding = getBindingByTelegramId(db, tokAuth.tgUser.id);
+      return {
+        ok: true,
+        authSource: 'telegram_signed_url',
+        tgUser: tokAuth.tgUser,
+        uid: binding?.uid || null,
+        binding,
+        db,
+      };
+    }
+    if (!idToken) return tokAuth;
+  }
+  if (idToken) {
+    const fb = await verifyFirebaseIdToken(idToken);
+    if (fb.ok) {
+      return { ok: true, authSource: 'firebase', uid: fb.uid, email: fb.email, binding: getBindingByUid(db, fb.uid), db };
+    }
+  }
+  return { ok: false, code: 401, error: 'Open directly from @onlineearning_cv_bot → Balance → Withdraw.' };
 }
 
 app.post('/api/tg-app/bootstrap', async (req, res) => {
@@ -1304,27 +1340,37 @@ app.post('/api/tg-app/bootstrap', async (req, res) => {
     return res.status(caller.code || 401).json({ ok: false, error: caller.error });
   }
   const { db, uid, binding, tgUser } = caller;
+  const tgId = String(tgUser?.id || binding?.telegramUserId || '');
   const streak = uid ? (db.streakProfiles || []).find((s) => s.uid === uid) || null : null;
-  const botSubmissions = uid
+  const botSubmissions = uid || tgId
     ? (db.telegramEmailSubmissions || [])
-        .filter((s) => String(s.uid) === String(uid))
+        .filter((s) => (uid ? String(s.uid) === String(uid) : String(s.telegramUserId) === tgId))
         .slice(0, 30)
         .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: !s.syncedToFirestore }))
     : [];
-  const activeEmailSession = uid
+  const activeEmailSession = uid || tgId
     ? (db.telegramEmailSessions || []).find(
-        (s) => String(s.uid) === String(uid) && !s.submitted && Number(s.expiresAtMs || 0) > Date.now()
+        (s) =>
+          (uid ? String(s.uid) === String(uid) : String(s.telegramUserId) === tgId) &&
+          !s.submitted &&
+          Number(s.expiresAtMs || 0) > Date.now()
       ) || null
     : null;
-  const recentOrders = uid
+  const recentOrders = uid || tgId
     ? (db.orders || [])
-        .filter((o) => String(o.metadata?.userId || o.metadata?.buyerUid || '') === String(uid))
+        .filter((o) =>
+          uid
+            ? String(o.metadata?.userId || o.metadata?.buyerUid || '') === String(uid)
+            : String(o.metadata?.telegramUserId || '') === tgId
+        )
         .slice(0, 12)
     : [];
   const botWallet = getTelegramBotWalletSummary(db, {
     uid: uid || '',
-    telegramUserId: binding?.telegramUserId || tgUser?.id || '',
+    telegramUserId: tgId,
   });
+  const bankAccount = getTelegramMiniAppBank(db, { telegramUserId: tgId, uid: uid || '' });
+  const withdrawals = getTelegramMiniAppWithdrawals(db, { telegramUserId: tgId, uid: uid || '' });
   const snap = await getTelegramStatusSnapshot({ refreshChats: false });
 
   return res.json({
@@ -1340,9 +1386,48 @@ app.post('/api/tg-app/bootstrap', async (req, res) => {
     streak,
     botSubmissions,
     botWallet,
+    bankAccount,
+    withdrawals,
     activeEmailSession,
     recentOrders,
   });
+});
+
+app.post('/api/tg-app/bank', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  const tgId = String(caller.tgUser?.id || caller.binding?.telegramUserId || '');
+  const saved = saveTelegramMiniAppBank(caller.db, {
+    telegramUserId: tgId,
+    uid: caller.uid || '',
+    bankName: req.body?.bankName,
+    bankHolder: req.body?.bankHolder,
+    bankAccount: req.body?.bankAccount,
+    bankIfsc: req.body?.bankIfsc,
+  });
+  if (!saved.ok) return res.status(saved.code || 400).json(saved);
+  writeDb(caller.db);
+  return res.json(saved);
+});
+
+app.post('/api/tg-app/withdraw', async (req, res) => {
+  const caller = await authenticateMiniAppCaller(req);
+  if (!caller.ok) return res.status(caller.code || 401).json({ ok: false, error: caller.error });
+  const tgId = String(caller.tgUser?.id || caller.binding?.telegramUserId || '');
+  const wdRes = requestTelegramMiniAppWithdrawal(caller.db, {
+    telegramUserId: tgId,
+    uid: caller.uid || '',
+    tgUsername: caller.tgUser?.username || caller.binding?.telegramUsername || '',
+    tgFirstName: caller.tgUser?.first_name || caller.binding?.name || '',
+    bankName: req.body?.bankName,
+    bankHolder: req.body?.bankHolder,
+    bankAccount: req.body?.bankAccount,
+    bankIfsc: req.body?.bankIfsc,
+    amount: req.body?.amount,
+  });
+  if (!wdRes.ok) return res.status(wdRes.code || 400).json(wdRes);
+  writeDb(caller.db);
+  return res.json(wdRes);
 });
 
 app.post('/api/tg-app/checkin', async (req, res) => {

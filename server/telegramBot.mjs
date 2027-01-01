@@ -11,6 +11,7 @@ import { pollGmailOnce, setEmailPollerHooks } from './emailPoller.mjs';
 import {
   BOT_BIND_BONUS_INR,
   cancelTelegramEmailTaskSession,
+  createMiniAppAccessToken,
   creditPaidTelegramOrder,
   getBindingByTelegramId,
   getTelegramBotWalletSummary,
@@ -479,13 +480,22 @@ function buildJoinButtons({ channelUrl, groupUrl, hasPendingCode = false }) {
 
 const DEFAULT_MINI_APP_BASE = 'https://onlineearning-portal.onrender.com';
 
-function resolveMiniAppUrl(cfg = null) {
+function resolveMiniAppUrl(cfg = null, tgUser = null, botToken = '') {
   const base = String(
     cfg?.publicUrl || process.env.PUBLIC_GATEWAY_URL || process.env.RENDER_EXTERNAL_URL || DEFAULT_MINI_APP_BASE
   )
     .trim()
     .replace(/\/+$/, '');
-  return `${base}/tg-app`;
+  const signed = tgUser?.id && botToken ? createMiniAppAccessToken({ tgUser, botToken }) : null;
+  if (!signed) return `${base}/tg-app`;
+  const qs = new URLSearchParams({
+    tg_uid: signed.tgUid,
+    tg_ts: signed.tgTs,
+    tg_sig: signed.tgSig,
+    ...(signed.tgName ? { tg_name: signed.tgName } : {}),
+    ...(signed.tgUsername ? { tg_user: signed.tgUsername } : {}),
+  });
+  return `${base}/tg-app?${qs.toString()}`;
 }
 
 function buildPostVerifyKeyboard(binding, _cfg = null) {
@@ -1892,9 +1902,8 @@ export async function handleTelegramUpdate(
           telegramUserId: fromUser.id,
         });
         if (!db) writeDb(activeDb);
-        const bindBonusAmt = binding?.bonusStatus === 'Credited' ? BOT_BIND_BONUS_INR : 0;
-        const totalAvail = Math.round((wallet.availableBalance + bindBonusAmt) * 100) / 100;
-        const miniUrl = resolveMiniAppUrl(cfg);
+        const totalAvail = Math.round(Number(wallet.availableBalance || 0) * 100) / 100;
+        const miniUrl = resolveMiniAppUrl(cfg, fromUser, activeToken);
         await callTelegramApi(activeToken, 'answerCallbackQuery', { callback_query_id: cq.id }, fetchImpl);
         await callTelegramApi(
           activeToken,
@@ -1935,7 +1944,7 @@ export async function handleTelegramUpdate(
         const mySubs = (activeDb.telegramEmailSubmissions || []).filter((s) =>
           binding?.uid ? String(s.uid) === String(binding.uid) : String(s.telegramUserId) === String(fromUser.id)
         );
-        const miniUrl = resolveMiniAppUrl(cfg);
+        const miniUrl = resolveMiniAppUrl(cfg, fromUser, activeToken);
         const payLines = (wallet.credits || []).slice(0, 5).map(
           (c) => `💳 <b>+₹${Number(c.amount || 0).toFixed(2)}</b> · <code>${escapeHtml(c.orderId)}</code>`
         );
@@ -2578,6 +2587,7 @@ export async function getTelegramStatusSnapshot({ refreshChats = true, fetchImpl
       .slice(0, 50)
       .map((s) => sanitizeBotSubmissionForClient(s, { includeDecryptedPassword: false })),
     botDailyLogs: (db.telegramBotDailyLogs || []).slice(0, 50),
+    telegramWithdrawals: (db.telegramWithdrawals || []).slice(0, 50),
   };
 }
 
